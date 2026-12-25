@@ -27,7 +27,23 @@ jobs:
         uses: ilammy/msvc-dev-cmd@v1
 
       - name: Check formatting
-        run: cargo fmt --check
+        shell: bash
+        run: |
+          set -o pipefail
+          cargo fmt --check 2>&1 | tee "$RUNNER_TEMP/cargo-fmt.log"
+
+      - name: Emit formatter diagnostics
+        if: failure()
+        shell: bash
+        run: |
+          log="$RUNNER_TEMP/cargo-fmt.log"
+          if [ -f "$log" ]; then
+            sed -n '1,160p' "$log" | while IFS= read -r line; do
+              line=${line//'%'/'%25'}
+              line=${line//$'\r'/'%0D'}
+              printf '::error::%s\n' "$line"
+            done
+          fi
 
       - name: Check workspace
         run: cargo check --workspace --locked
