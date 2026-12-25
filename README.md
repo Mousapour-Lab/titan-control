@@ -1,43 +1,61 @@
 # TITAN Control
 
-TITAN Control is a native Windows hardware-monitoring and gaming-control application under staged development. This repository contains the Milestone 1 shell and an in-progress Milestone 2 read-only hardware telemetry path. Game detection, history, recording, and system controls are not implemented.
+TITAN Control is a lightweight native Windows hardware-monitoring and gaming-control application under staged development. The repository contains the Milestone 1 shell and an integrated Milestone 2 **read-only preview**. Game detection, history, recording, and system controls are not implemented.
 
-## Current milestone: Milestone 2 hardware MVP preview
+## Current status
 
-Implemented in source: a typed telemetry contract that distinguishes valid zero from unavailable/error/unsupported data; one bounded sampling worker and latest-only snapshot mailbox; read-only CPU identity and total utilization, physical memory, system commit and TITAN working set adapters; optional runtime-loaded NVIDIA NVML telemetry; WMI inventory for motherboard, BIOS and physical storage; and live CPU/GPU/RAM dashboard cards with freshness states.
+The source baseline now includes `8c0f5c6` (read-only telemetry) and `e92aa2a` (the Persian Milestone 2 report), with follow-up lifecycle and documentation edits in the working tree.
 
-The target Windows 11 PC is not available in this development environment. Milestone 2 is **not accepted or hardware-verified**: a Windows cross-target `cargo check` is not a Windows link or runtime test, and no values have yet been compared with a trusted independent tool. Unsupported CPU/DIMM/board/drive sensors remain explicit; fan control is not implemented. See [`docs/HARDWARE_SUPPORT.md`](docs/HARDWARE_SUPPORT.md).
+Implemented in source:
+
+- typed telemetry snapshots with explicit `Valid`, `Unsupported`, `Unavailable`, `Error`, and `Stale` status variants;
+- one sampling worker, a bounded control channel, and latest-only shared snapshot storage;
+- provider panic recovery that retains the last snapshot and retries the next interval;
+- read-only Windows CPU, memory, commit, process-working-set, optional NVIDIA NVML, and WMI inventory adapters;
+- CPU/GPU/RAM dashboard cards with freshness labels;
+- a Hardware Center page connected to real device inventory and sensor readings, including unavailable, error, unsupported, and stale states;
+- test-only provider injection for scheduler lifecycle tests.
+
+Milestone 2 is **not accepted or hardware-verified**. A Windows Release build, Windows runtime launch, comparison with independent tools, and resource measurements are still required. Unsupported CPU, DIMM, motherboard, and storage sensors must not be inferred from component names.
+
+## Verification environment
+
+This workspace is Linux x86_64 and has Git and Python, but no `cargo`, `rustc`, or `rustup`. No Cargo build or test command has succeeded here. The Persian report records passes from a separate Linux aarch64 environment; those claims have not been reproduced in this workspace. See `docs/VERIFICATION.md` for the exact distinction between static inspection, executed commands, and target-PC validation.
 
 ## Prerequisites
 
-- Rust stable 1.95 or newer.
-- Windows 11 x64 and Visual Studio 2022 C++ Build Tools (MSVC) for the intended target runtime/release build.
-- Slint 1.19.1 is pinned through `Cargo.lock`.
-
-The current verification environment is Linux aarch64. It can compile-check the `x86_64-pc-windows-msvc` Rust target, but does not provide a Windows runtime or the target PC.
+- Rust stable 1.95 or newer for the declared Slint 1.19.1 baseline; record the exact tested toolchain on the target machine.
+- Windows 11 x64 and Visual Studio 2022 Build Tools with **Desktop development with C++** and a recent Windows SDK.
+- The intended Rust target is `x86_64-pc-windows-msvc`.
 
 ## Commands
 
+Run these from the repository root on the actual Windows development machine:
+
 ```sh
-cargo fmt --all -- --check
-cargo test --workspace
-cargo clippy --workspace --all-targets -- -D warnings
-cargo check -p titan-desktop --target x86_64-pc-windows-msvc
-cargo run -p titan-desktop
-cargo build --release -p titan-desktop --target x86_64-pc-windows-msvc
+cargo fmt --check
+cargo check --workspace --locked
+cargo test --workspace --locked
+cargo clippy --workspace --all-targets --locked -- -D warnings
+cargo build --release --workspace --locked --target x86_64-pc-windows-msvc
 ```
 
-The first four commands pass in the current sandbox. `cargo run` on non-Windows uses the explicit unsupported-platform adapter and does not report host measurements as target-PC data. The Windows Release command still needs a Windows/MSVC toolchain and a subsequent runtime test on the target PC. Set `RUST_LOG` to adjust structured logs, for example `RUST_LOG=titan_desktop=debug`.
+`cargo run -p titan-desktop` starts the app on a configured development host. On non-Windows hosts the explicit fallback provider reports unavailable data and does not present host measurements as target-PC telemetry. Set `RUST_LOG` to adjust the default `info` filter, for example `RUST_LOG=titan_desktop=debug`.
+
+Exact installation, transcript, and exit-code instructions are in `docs/VERIFICATION.md`.
 
 ## Configuration and logging
 
-The app creates `settings.toml` on first launch under `%APPDATA%/TITAN Control/` on Windows, or `$XDG_CONFIG_HOME/TITAN Control/` / `$HOME/.config/TITAN Control/` on Linux. The initial keys are `language`, `start_minimized`, and `launch_at_startup`; the latter two remain settings only and do not trigger system changes in this milestone. Structured logs are JSON on stderr. Persistent/rotating log files are deferred until a product policy is selected.
+On first launch the app creates `settings.toml` under `%APPDATA%/TITAN Control/` on Windows, or `$XDG_CONFIG_HOME/TITAN Control/` / `$HOME/.config/TITAN Control/` on Linux. The initial keys are `language`, `start_minimized`, and `launch_at_startup`; the latter two are settings only and do not change OS behavior. This first-launch write must be included in disk-activity measurements.
+
+Tracing events are JSON on `stderr`. There is no persistent telemetry history or rotating log file in this preview. Configuration error paths and future provider diagnostics need sanitization before sensitive local details are logged.
 
 ## Scope boundaries
 
-- Default posture is read-only; no administrator requirement or system modification is introduced.
+- Default posture is read-only; no administrator requirement or system modification is introduced by the telemetry adapters.
 - No production mock readings, persistent telemetry history, game detection, FPS/frame-time path, recording path, or background service.
-- Sampling currently starts in Normal mode (3 seconds). Idle (10 seconds) and Gaming (1 second) rates exist but automatic transitions await game/visibility detection.
+- Sampling starts in Normal mode (3 seconds). Idle (10 seconds) and Gaming (1 second) intervals exist, but automatic transitions await game/visibility detection.
 - No capability is claimed as verified until tested on the exact Windows 11 target and compared with an independent tool.
+- Fan control, GPU tuning, overclocking, voltage modification, game injection, and recording remain prohibited in this stage.
 
-See `docs/ARCHITECTURE.md`, `docs/HARDWARE_SUPPORT.md`, `docs/RESOURCE_BUDGET.md`, and `docs/ADR/` for architecture, support status, measurement requirements, and decisions.
+See `docs/ARCHITECTURE.md`, `docs/HARDWARE_SUPPORT.md`, `docs/RESOURCE_BUDGET.md`, `docs/VERIFICATION.md`, and `docs/ADR/` for current decisions and open validation work.

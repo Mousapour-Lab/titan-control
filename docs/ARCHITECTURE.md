@@ -1,43 +1,67 @@
-# Architecture (Milestone 2 hardware MVP preview)
+# Architecture
+
+## Status and scope
+
+This document describes the integrated Milestone 2 read-only preview and the follow-up lifecycle correction in the working tree. It is not a claim of Windows runtime or hardware acceptance. The application remains a modular monolith: one Rust process, one Slint window, no helper service, embedded browser, database, or privileged control path.
 
 ## Current shape
 
-The repository is a Cargo workspace with one application member (`apps/titan-desktop`). The desktop app remains a modular monolith: one Rust process, one Slint window, no helper service, embedded browser, database, or privileged control path.
-
 ```text
-Slint UI (main.slint)
+Slint UI (apps/titan-desktop/ui/main.slint)
   ├── navigation callback → typed AppEvent / AppState
-  └── 1 s UI timer → latest-only snapshot mailbox → read-only view update
+  ├── Overview → CPU/GPU/memory summary cards
+  ├── Hardware → device inventory and sensor-reading view
+  └── 1 s UI timer → latest-only shared snapshot slot → read-only view update
 
 Rust bootstrap
   ├── config.rs → per-user TOML settings
-  ├── scheduler.rs → one named sampling worker, bounded control channel
+  ├── scheduler.rs → one named sampling worker and bounded control channel
   ├── provider.rs → platform provider selection
+  ├── providers/windows.rs → target-gated read-only Windows adapters
   └── tracing → structured JSON to stderr
-
-WindowsProvider (Windows 11 x64 only)
-  ├── GetSystemTimes + CPUID → system CPU identity / utilization
-  ├── GlobalMemoryStatusEx + GetPerformanceInfo + GetProcessMemoryInfo → RAM / commit / process working set
-  ├── optional runtime-loaded NVIDIA NVML → GPU utilization, memory, core temperature
-  └── local WMI queries → baseboard, BIOS, and physical disk inventory
 ```
 
-The Linux/aarch64 build uses an explicit unsupported-platform provider; it does not inspect the host or return host measurements as target-PC telemetry. All hardware APIs are kept outside the UI.
+`build.rs` compiles `ui/main.slint` with `slint-build`; `main.rs` includes the generated module with `slint::include_modules!()`. The UI does not call hardware APIs. Overview and Hardware are connected to the latest snapshot; other navigation destinations remain placeholders. Hardware formats the provider's device inventory and readings without inventing missing values or controls.
 
 ## Telemetry contract
 
-A `TelemetrySnapshot` contains device inventory, sampled readings, capture time, and a short summary. Readings carry device/sensor IDs, display name, optional numeric value, unit, source, timestamp, and a `Valid`, `Stale`, `Unsupported`, `Unavailable`, or `Error` state. A missing numeric value is `None`; a measured zero remains `Some(0.0)`. Non-finite provider values become errors.
+A `TelemetrySnapshot` contains device inventory, readings, capture time, and a short summary. A `SensorReading` currently contains string device/sensor IDs, display name, optional numeric value, a `Unit` enum, source string, timestamp, and a `ReadingStatus`.
 
-CPU utilization uses deltas of Windows kernel, user, and idle time counters. Windows kernel time includes idle time, so busy time is `(delta(kernel + user) - delta(idle)) / delta(kernel + user)`. The first sample only establishes a baseline. Physical memory, available memory, system commit, commit limit, and TITAN's own working set are separate readings; `ullTotalPageFile` is not used as system commit.
+The status variants are `Valid`, `Stale`, `Unsupported`, `Unavailable`, and `Error`. Missing numeric values are `None`, never numeric zero. A real zero remains `Some(0.0)`, and non-finite provider values become errors. Providers do not currently emit a core `ReadingStatus::Stale` reading themselves. When fresh snapshots stop arriving, the UI creates a stale display snapshot with `into_stale`, preserving numeric values and original timestamps while leaving unsupported, unavailable, and error statuses intact.
 
-NVML is optional and dynamically loaded. If the DLL or NVIDIA runtime is unavailable, the GPU reports unavailable; failed NVML queries report errors; GPU-memory temperature remains unsupported unless a verified source is added. WMI is queried for identity/capacity only and does not request serial numbers. Board and BIOS query results are represented independently so a BIOS query failure does not hide a successfully discovered board.
+The snapshot slot is an `Arc<Mutex<Option<Arc<TelemetrySnapshot>>>>`. The UI clones the shared snapshot handle rather than taking the value, so a slow UI coalesces intermediate snapshots instead of growing a queue and repeated timer ticks do not reset the freshness clock. This is suitable for the current single consumer, but it is not yet a general multi-subscriber event system.
 
 ## Sampling and lifecycle
 
-One named `titan-telemetry` worker owns the provider and samples once for all consumers. The control mailbox is a bounded `sync_channel(4)`; the UI data mailbox is `Arc<Mutex<Option<TelemetrySnapshot>>>`, which retains only the latest snapshot and bounds memory independently of UI speed. Current startup mode is Normal (3 s); Idle (10 s) and Gaming (1 s) intervals and a mode-change command exist, but automatic transitions are not wired because active-game/visibility detection is not implemented yet. The UI polls the mailbox once per second. If no snapshot arrives for three Normal intervals, live readings are marked stale; before the first snapshot, the UI reports unavailable. Closing the window stops the timer and joins the worker.
+One named `titan-telemetry` worker owns the provider and samples once for the current consumer. The control mailbox is a bounded `sync_channel(4)`. Startup uses Normal mode (3 seconds); Idle (10 seconds) and Gaming (1 second) are defined, but automatic game/visibility transitions are not wired. Static WMI inventory is discovered once and NVML is initialized once. A provider panic is caught at the collection boundary: the worker retains the last snapshot, logs the failure, and tries again at the next interval instead of silently stopping telemetry.
 
-There is no history database, disk logging, game detection, frame-time sampling, overclocking, fan control, or other system-changing operation in this milestone preview. The setup/startup config keys remain settings only.
+Shutdown is idempotent and uses a stop flag, a non-blocking `try_send(Stop)`, and closure of the command sender. A bounded completion channel lets the owner wait for at most one second before joining the worker. If the worker has finished, it is joined and a panic is logged. If a provider call does not finish within the timeout, the worker is detached and a warning is logged rather than blocking application shutdown forever.
+
+A vendor call cannot be cancelled safely from another thread. The detach fallback is intended for application process shutdown: process exit terminates any remaining thread. It does not provide a general cancellation guarantee for a provider that remains alive while the process continues. This limitation must be considered before adding more providers or a long-running service.
+
+Scheduler tests use a provider factory only under `cfg(test)`. Test providers are not compiled into the production telemetry path.
+
+## Windows adapters
+
+The Windows provider uses documented read-only APIs:
+
+- x86_64 CPUID for CPU brand identity and `GetSystemTimes` deltas for total busy time; the first sample establishes a baseline. Windows kernel time includes idle time. On systems with more than 64 logical processors, `GetSystemTimes` covers the calling thread's primary processor group, not necessarily the whole machine.
+- `GlobalMemoryStatusEx` for physical total/available memory, with used memory derived as total minus available.
+- `GetPerformanceInfo` for system commit, limit, and available commit, kept separate from physical memory and `ullTotalPageFile`.
+- `GetProcessMemoryInfo` for TITAN's own working set, kept separate from system memory.
+- Optional runtime-loaded NVIDIA NVML for GPU utilization, VRAM used/total, and core temperature when supported. Missing DLLs, devices, and failed queries produce unavailable/error states.
+- Local WMI queries for baseboard, BIOS, and physical disk identity/capacity. The app does not request disk serial numbers.
+
+CPU temperature/power, DIMM temperature, motherboard temperature/fan RPM, storage temperature, and VRAM temperature are explicitly unsupported unless a verified provider is added later. The dashboard currently selects the first GPU reading; multiple-GPU presentation is not implemented.
+
+## Configuration and logging
+
+A missing configuration file causes a first-launch settings write. Existing malformed configuration returns an error and is not overwritten. Saving uses a temporary file and rename, but Windows replacement, ACL behavior, crash durability, and concurrent saves still need target-machine tests.
+
+Tracing emits JSON to `stderr`; there is no persistent telemetry log. Configuration errors can contain full local paths, so path-bearing errors and future provider diagnostics need an allowlist/redaction policy before sensitive details are logged.
 
 ## Verification status
 
-`cargo test --workspace`, strict host Clippy, and `cargo check -p titan-desktop --target x86_64-pc-windows-msvc` pass in the current sandbox. The latter checks the Windows target's Rust/API bindings but is not a Windows link, launch, sensor test, or performance measurement. This environment is Linux aarch64 and the specified Windows 11 target PC is not connected. Runtime behavior, source accuracy, target comparison against independent tools, and resource acceptance remain open. See `HARDWARE_SUPPORT.md` and `RESOURCE_BUDGET.md`.
+No Cargo build or test command has succeeded in this workspace because Rust/Cargo is not installed. Static inspection, Git whitespace checks, lockfile parsing, and source-scope checks are not substitutes for compilation, tests, Windows linking, hardware validation, or resource measurement. The historical Persian report's claims from another Linux environment remain unverified here.
+
+See `docs/VERIFICATION.md` for commands and `docs/ADR/0003-telemetry-provider-architecture.md` for the remaining architecture decisions.

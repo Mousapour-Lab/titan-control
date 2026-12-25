@@ -1,28 +1,43 @@
 # ADR 0001: Foundation stack and Slint licensing
 
-- Status: accepted for the foundation; distribution license requires owner confirmation before release.
+- Status: accepted for the foundation; the owner approved integration of the read-only Milestone 2 preview. Distribution licensing still requires owner confirmation before release.
 - Date: 2026-12-25
+- Verification update: 2026-12-25; static review only, with no Cargo build/test or Windows runtime result in this workspace.
 
 ## Context
 
-The project specification selects stable Rust, Slint, a modular monolith and a native Windows x64 target. The first task asks for a minimal shell, structured logging, graceful shutdown, a minimal test, and documentation before starting hardware telemetry.
+The project specification selects stable Rust, Slint, a modular monolith, and a native Windows x64 target. The first checkpoint asked for a minimal shell, structured logging, graceful shutdown, a minimal test, and documentation before hardware telemetry. The later owner-approved preview adds read-only platform adapters without changing that architectural boundary.
+
+The workspace has one application member, `apps/titan-desktop`, with `slint` and `slint-build` declared as 1.19.1. Static inspection of the integrated lockfile found both packages at 1.19.1 and 574 package entries. The Slint manifest requirements use Cargo caret syntax rather than exact `=1.19.1` pins, and `rust-toolchain.toml` selects the moving stable channel. A recorded Windows toolchain/lockfile verification is still required before reproducibility can be claimed.
 
 ## Decision
 
-Use a single Cargo workspace member (`titan-desktop`) with Slint 1.19.1, `tracing`/`tracing-subscriber` for structured diagnostics, and `serde`/`toml` for a small user configuration. Keep Rust state and UI navigation in the app crate until additional working modules justify crate boundaries. The UI uses the Windows-targeted native Slint integration; no webview, service, daemon, or sensor provider is introduced.
+Use a single Cargo workspace member (`titan-desktop`) with Slint 1.19.1, `tracing`/`tracing-subscriber` for structured diagnostics, and `serde`/`toml` for a small user configuration. Keep Rust state, telemetry contracts, and platform adapters in the app crate until a concrete boundary justifies another crate. The UI uses native Slint integration; no webview, service, daemon, or privileged helper is introduced.
 
-The current official Slint license page states that the framework is triple licensed: royalty-free, GPLv3, or commercial. For a proprietary general-purpose desktop app, its royalty-free license is available without cost if Slint use is disclosed; otherwise a commercial license is required. Before distribution, the owner must confirm whether TITAN is open source or proprietary and ensure the correct terms and disclosure. The app's project license is deliberately marked `UNLICENSED` until that decision is made. This is an engineering note, not legal advice.
+The Milestone 2 preview adds target-gated `nvml-wrapper =0.13.0`, `wmi =0.18.4`, and `windows-sys =0.101.0` dependencies for read-only Windows/NVIDIA access. These dependencies have a concrete provider reason; they are not a feature-count expansion. Their compilation, licensing, redistribution, and target behavior still require review.
+
+The versioned Slint 1.19.1 license offers the framework under a royalty-free license, GNU GPLv3, or a commercial license. For a proprietary general-purpose desktop application, the royalty-free route can be used at no cost with the required Slint disclosure; without that disclosure, a commercial license is required. GPLv3 is an option for an appropriately open-source distribution. Embedded use has different commercial-license requirements. The owner must choose and document the distribution model before release; this is an engineering note, not legal advice.
+
+The project remains `UNLICENSED`, and no Slint About/badge disclosure has been added. If the royalty-free route is selected, add the required visible disclosure and review all direct and transitive dependency notices before distribution.
+
+## Dependency and verification notes
+
+Static inspection found current uses for the direct dependencies: `anyhow` for contextual errors, `serde`/`toml` for configuration, `slint`/`slint-build` for the UI, `tracing`/`tracing-subscriber` for logging, and the target-specific provider crates for their adapters. No direct crate was removed merely to make the tree smaller.
+
+Slint 1.19.1's default features include a default backend, renderers, accessibility, compatibility features, and system-tray support. This is broader than the current shell requires. A future feature reduction needs a successful Windows build and an accessibility/tray decision; do not remove features blindly. Target-specific packages in the lockfile do not prove that they are compiled into the Windows executable.
+
+Use `--locked` for verification and CI until dependency policy is decided. Consider an exact, tested Rust toolchain pin after the first successful Windows build; the current `stable` channel is not an exact reproducibility guarantee.
 
 ## Consequences
 
-- The small dependency graph is appropriate for the current scope and Rust 1.95+ baseline.
-- `Cargo.lock` will record exact resolved versions after dependency resolution.
-- A visible “Powered by Slint” notice/About entry must be added if the royalty-free route is selected and requires disclosure; this has not yet been added to this foundation shell.
-- Windows MSVC build and user-machine validation are still required.
+- The direct dependency graph has a clear use, but Slint and provider transitive graphs are substantial.
+- `Cargo.lock` was parsed statically; it was not regenerated or validated by Cargo in this environment.
+- A visible Slint disclosure and the project's distribution license remain owner decisions. No release or commercial-distribution claim is made.
+- Windows MSVC compilation, tests, runtime behavior, and user-machine validation remain required.
 
 ## Sources checked
 
-- Slint Get Started: https://docs.slint.dev/latest/docs/slint/guide/getting-started/
-- Slint Windows build guide: https://github.com/slint-ui/slint/blob/master/docs/building.md
-- Slint license: https://github.com/slint-ui/slint/blob/master/LICENSE.md
-- `tracing-subscriber` crate metadata: https://crates.io/crates/tracing-subscriber
+- Slint 1.19.1 build guide: https://github.com/slint-ui/slint/blob/v1.19.1/docs/building.md
+- Slint 1.19.1 license: https://github.com/slint-ui/slint/blob/v1.19.1/LICENSE.md
+- Slint 1.19.1 crate features: https://github.com/slint-ui/slint/blob/v1.19.1/api/rs/slint/Cargo.toml
+- Microsoft Windows Rust setup: https://learn.microsoft.com/en-us/windows/dev-environment/rust/setup
