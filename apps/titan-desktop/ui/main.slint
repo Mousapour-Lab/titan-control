@@ -1,3 +1,39 @@
+// TITAN Control — Vice City-inspired shared visual system
+// Deep black/dark purple surfaces, neon pink & cyan accents, glass-like panels.
+// No fake telemetry, FPS, temperature, or network statistics are shown.
+// Unavailable features remain explicitly unavailable/planned.
+
+// ---------------------------------------------------------------------------
+// Design tokens (shared across all 11 pages)
+// ---------------------------------------------------------------------------
+
+// Surfaces
+//   background: #0a0a14  (deep black-purple)
+//   sidebar:    #12122a  (dark purple)
+//   card:       #1a1a35  (glass panel base)
+//   card-hover: #22224a
+//   border:     #2d2d5a  (subtle purple border)
+//   border-glow:#3d3d7a
+
+// Accents
+//   pink:  #ff2d95  (neon pink — primary accent)
+//   cyan:  #00e5ff  (neon cyan — secondary accent)
+//   purple:#8b5cf6  (gradient mid-tone)
+
+// Text
+//   primary:   #ffffff
+//   secondary: #c8c8e0
+//   muted:     #8a8ab0
+//   faint:     #5a5a80
+
+// Spacing scale: 4, 8, 12, 16, 20, 24, 32, 40
+// Border radius: 8 (small), 12 (card), 16 (large panel)
+// Font sizes: 11 (label), 12 (secondary), 13 (body), 14 (entry), 16 (card title), 24-28 (page title)
+
+// ---------------------------------------------------------------------------
+// Shared components
+// ---------------------------------------------------------------------------
+
 component SidebarEntry inherits Rectangle {
     in property <string> caption;
     in property <int> page-id;
@@ -7,16 +43,39 @@ component SidebarEntry inherits Rectangle {
     width: 204px;
     height: 40px;
     border-radius: 8px;
-    background: selected-page == page-id ? #22344a : transparent;
+
+    // Active page: neon pink gradient effect via layered rectangles
+    background: selected-page == page-id ? #2a1a3a : transparent;
+
+    // Left accent bar for active page
+    Rectangle {
+        x: 0px;
+        y: 8px;
+        width: 3px;
+        height: parent.height - 16px;
+        border-radius: 2px;
+        background: root.selected-page == root.page-id ? #ff2d95 : transparent;
+    }
+
+    // Subtle glow behind active entry
+    Rectangle {
+        x: 4px;
+        y: 4px;
+        width: parent.width - 8px;
+        height: parent.height - 8px;
+        border-radius: 6px;
+        background: root.selected-page == root.page-id ? #ff2d9514 : transparent;
+    }
 
     Text {
-        x: 14px;
+        x: 16px;
         y: 0px;
         height: parent.height;
         vertical-alignment: center;
         text: root.caption;
-        color: root.selected-page == root.page-id ? #e8eef5 : #a9b7c8;
+        color: root.selected-page == root.page-id ? #ffffff : #8a8ab0;
         font-size: 14px;
+        font-weight: root.selected-page == root.page-id ? 600 : 400;
     }
 
     TouchArea {
@@ -24,11 +83,156 @@ component SidebarEntry inherits Rectangle {
     }
 }
 
+component GlassCard inherits Rectangle {
+    // Shared glass-like panel used across all pages
+    border-radius: 12px;
+    background: #1a1a35cc;  // semi-transparent for glass effect
+    border-width: 1px;
+    border-color: #2d2d5a;
+
+    // Subtle top highlight (simulated gradient)
+    Rectangle {
+        x: 0px;
+        y: 0px;
+        width: parent.width;
+        height: 1px;
+        background: #ffffff08;
+    }
+}
+
+component SectionLabel inherits Text {
+    color: #8a8ab0;
+    font-size: 11px;
+    letter-spacing: 1.2px;
+    font-weight: 600;
+}
+
+component StatusText inherits Text {
+    color: #c8c8e0;
+    font-size: 12px;
+}
+
+component PlaceholderPanel inherits Rectangle {
+    in property <string> title;
+    in property <string> message;
+
+    border-radius: 12px;
+    background: #1a1a35cc;
+    border-width: 1px;
+    border-color: #2d2d5a;
+
+    VerticalLayout {
+        x: 24px;
+        y: 24px;
+        width: parent.width - 48px;
+        spacing: 12px;
+
+        Text {
+            text: root.title;
+            color: #ffffff;
+            font-size: 18px;
+            font-weight: 600;
+        }
+
+        Rectangle {
+            width: 48px;
+            height: 2px;
+            background: #ff2d95;
+        }
+
+        Text {
+            text: root.message;
+            color: #8a8ab0;
+            font-size: 13px;
+            wrap: word-wrap;
+        }
+
+        Text {
+            text: "Status: Planned · Not implemented in this milestone";
+            color: #00e5ff;
+            font-size: 11px;
+            font-weight: 600;
+            letter-spacing: 0.8px;
+        }
+    }
+}
+
+component NoticeBar inherits Rectangle {
+    in property <string> text;
+
+    border-radius: 10px;
+    background: #1a1a35cc;
+    border-width: 1px;
+    border-color: #2d2d5a;
+
+    // Left accent
+    Rectangle {
+        x: 0px;
+        y: 0px;
+        width: 3px;
+        height: parent.height;
+        border-radius: 2px;
+        background: #00e5ff;
+    }
+
+    Text {
+        x: 16px;
+        y: 0px;
+        height: parent.height;
+        vertical-alignment: center;
+        text: root.text;
+        color: #c8c8e0;
+        font-size: 13px;
+    }
+}
+
+component MetricCard inherits GlassCard {
+    in property <string> label;
+    in property <string> value;
+    in property <string> status;
+    in property <color> accent;
+
+    VerticalLayout {
+        x: 16px;
+        y: 16px;
+        spacing: 8px;
+
+        SectionLabel { text: root.label; }
+
+        Text {
+            text: root.value;
+            color: #ffffff;
+            font-size: 25px;
+            font-weight: 700;
+        }
+
+        Text {
+            text: root.status;
+            color: root.accent;
+            font-size: 11px;
+        }
+    }
+
+    // Bottom accent line
+    Rectangle {
+        x: 16px;
+        y: parent.height - 3px;
+        width: 32px;
+        height: 2px;
+        border-radius: 1px;
+        background: root.accent;
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Main window
+// ---------------------------------------------------------------------------
+
 export component MainWindow inherits Window {
     title: "TITAN Control";
     width: 1240px;
     height: 780px;
-    background: #101722;
+    background: #0a0a14;
 
     in-out property <int> active-page: 0;
     in-out property <string> active-page-title: "Overview";
@@ -49,32 +253,64 @@ export component MainWindow inherits Window {
     Rectangle {
         width: parent.width;
         height: parent.height;
-        background: #101722;
+        background: #0a0a14;
 
+        // Subtle background gradient simulation (layered rectangles)
+        Rectangle {
+            x: 0px;
+            y: 0px;
+            width: parent.width;
+            height: parent.height;
+            background: #0d0d1a;
+        }
+        Rectangle {
+            x: 0px;
+            y: 0px;
+            width: parent.width;
+            height: 200px;
+            background: #14142b80;
+        }
+
+        // -------------------------------------------------------------------
+        // Sidebar
+        // -------------------------------------------------------------------
         Rectangle {
             x: 0px;
             y: 0px;
             width: 236px;
             height: parent.height;
-            background: #141f2c;
+            background: #12122a;
 
+            // Right border accent
+            Rectangle {
+                x: parent.width - 1px;
+                y: 0px;
+                width: 1px;
+                height: parent.height;
+                background: #2d2d5a;
+            }
+
+            // Logo / Brand
             Text {
                 x: 22px;
                 y: 22px;
                 text: "TITAN";
-                color: #e8eef5;
+                color: #ffffff;
                 font-size: 24px;
                 font-weight: 700;
+                letter-spacing: 2px;
             }
             Text {
                 x: 23px;
                 y: 52px;
                 text: "CONTROL CENTER";
-                color: #8b9bb0;
+                color: #ff2d95;
                 font-size: 10px;
-                letter-spacing: 1.2px;
+                letter-spacing: 1.5px;
+                font-weight: 600;
             }
 
+            // Navigation
             VerticalLayout {
                 x: 16px;
                 y: 104px;
@@ -94,176 +330,153 @@ export component MainWindow inherits Window {
                 SidebarEntry { caption: "Settings"; page-id: 10; selected-page: root.active-page; activated(id) => { root.navigate(id); } }
             }
 
+            // Footer
             Rectangle {
                 x: 16px;
                 y: parent.height - 74px;
                 width: 204px;
                 height: 1px;
-                background: #2b3a4c;
+                background: #2d2d5a;
             }
             Text {
                 x: 20px;
                 y: parent.height - 58px;
                 text: "Milestone 2 · Preview";
-                color: #8191a6;
+                color: #5a5a80;
                 font-size: 11px;
+            }
+            Text {
+                x: 20px;
+                y: parent.height - 42px;
+                text: "Read-only · No fake data";
+                color: #00e5ff;
+                font-size: 10px;
+                letter-spacing: 0.5px;
             }
         }
 
+        // -------------------------------------------------------------------
+        // Header
+        // -------------------------------------------------------------------
         Text {
             x: 270px;
             y: 30px;
             text: "TITAN Control";
-            color: #8b9bb0;
+            color: #8a8ab0;
             font-size: 12px;
+            letter-spacing: 1px;
         }
         Text {
             x: 270px;
             y: 62px;
             text: root.active-page-title;
-            color: #e8eef5;
+            color: #ffffff;
             font-size: 28px;
             font-weight: 700;
         }
+
+        // Accent underline for page title
         Rectangle {
             x: 270px;
-            y: 112px;
-            width: parent.width - 310px;
-            height: 58px;
-            border-radius: 10px;
-            background: #182434;
-            border-width: 1px;
-            border-color: #2b3a4c;
-            Text {
-                x: 16px;
-                y: 0px;
-                height: parent.height;
-                vertical-alignment: center;
-                text: root.module-notice;
-                color: #bdc9d7;
-                font-size: 13px;
-            }
+            y: 100px;
+            width: 64px;
+            height: 3px;
+            border-radius: 2px;
+            background: #ff2d95;
         }
 
-        Text {
+        NoticeBar {
             x: 270px;
-            y: 198px;
+            y: 116px;
+            width: parent.width - 310px;
+            height: 48px;
+            text: root.module-notice;
+        }
+
+        // -------------------------------------------------------------------
+        // Overview page (0) — real telemetry data
+        // -------------------------------------------------------------------
+        SectionLabel {
+            x: 270px;
+            y: 192px;
             visible: root.active-page == 0;
             text: "SYSTEM SNAPSHOT";
-            color: #8b9bb0;
-            font-size: 11px;
-            letter-spacing: 1px;
         }
 
         HorizontalLayout {
             x: 270px;
-            y: 224px;
+            y: 216px;
             width: parent.width - 310px;
             height: 122px;
             spacing: 12px;
             visible: root.active-page == 0;
 
-            Rectangle {
-                background: #182434;
-                border-radius: 12px;
-                border-width: 1px;
-                border-color: #2b3a4c;
-                VerticalLayout {
-                    x: 16px; y: 16px; spacing: 8px;
-                    Text { text: "CPU"; color: #8b9bb0; font-size: 12px; }
-                    Text { text: root.cpu-value; color: #e8eef5; font-size: 25px; }
-                    Text { text: root.cpu-status; color: #e8aa50; font-size: 11px; }
-                }
+            MetricCard {
+                label: "CPU";
+                value: root.cpu-value;
+                status: root.cpu-status;
+                accent: #ff2d95;
             }
-            Rectangle {
-                background: #182434;
-                border-radius: 12px;
-                border-width: 1px;
-                border-color: #2b3a4c;
-                VerticalLayout {
-                    x: 16px; y: 16px; spacing: 8px;
-                    Text { text: "GPU"; color: #8b9bb0; font-size: 12px; }
-                    Text { text: root.gpu-value; color: #e8eef5; font-size: 25px; }
-                    Text { text: root.gpu-status; color: #e8aa50; font-size: 11px; }
-                }
+            MetricCard {
+                label: "GPU";
+                value: root.gpu-value;
+                status: root.gpu-status;
+                accent: #00e5ff;
             }
-            Rectangle {
-                background: #182434;
-                border-radius: 12px;
-                border-width: 1px;
-                border-color: #2b3a4c;
-                VerticalLayout {
-                    x: 16px; y: 16px; spacing: 8px;
-                    Text { text: "MEMORY"; color: #8b9bb0; font-size: 12px; }
-                    Text { text: root.memory-value; color: #e8eef5; font-size: 25px; }
-                    Text { text: root.memory-status; color: #e8aa50; font-size: 11px; }
-                }
+            MetricCard {
+                label: "MEMORY";
+                value: root.memory-value;
+                status: root.memory-status;
+                accent: #8b5cf6;
             }
-            Rectangle {
-                background: #182434;
-                border-radius: 12px;
-                border-width: 1px;
-                border-color: #2b3a4c;
-                VerticalLayout {
-                    x: 16px; y: 16px; spacing: 8px;
-                    Text { text: "ACTIVE GAME"; color: #8b9bb0; font-size: 12px; }
-                    Text { text: "—"; color: #e8eef5; font-size: 25px; }
-                    Text { text: "Detection not enabled"; color: #8b9bb0; font-size: 11px; }
-                }
+            MetricCard {
+                label: "ACTIVE GAME";
+                value: "—";
+                status: "Detection not enabled";
+                accent: #5a5a80;
             }
         }
 
-        Rectangle {
+        GlassCard {
             x: 270px;
-            y: 372px;
+            y: 362px;
             width: parent.width - 310px;
-            height: parent.height - 408px;
+            height: parent.height - 398px;
             visible: root.active-page == 0;
-            border-radius: 12px;
-            background: #182434;
-            border-width: 1px;
-            border-color: #2b3a4c;
-            Text {
+
+            VerticalLayout {
                 x: 20px;
                 y: 18px;
-                text: "Telemetry status";
-                color: #e8eef5;
-                font-size: 16px;
-                font-weight: 600;
-            }
-            Text {
-                x: 20px;
-                y: 54px;
-                text: root.telemetry-summary;
-                color: #bdc9d7;
-                font-size: 13px;
-            }
-            Text {
-                x: 20px;
-                y: 78px;
-                text: root.inventory-summary;
-                color: #8b9bb0;
-                font-size: 12px;
-            }
-            Text {
-                x: 20px;
-                y: 102px;
-                text: "Temperatures and controls are shown only when an installed provider explicitly reports them.";
-                color: #8191a6;
-                font-size: 11px;
+                width: parent.width - 40px;
+                spacing: 12px;
+
+                Text {
+                    text: "Telemetry status";
+                    color: #ffffff;
+                    font-size: 16px;
+                    font-weight: 600;
+                }
+
+                StatusText { text: root.telemetry-summary; }
+                StatusText { text: root.inventory-summary; color: #8a8ab0; font-size: 12px; }
+
+                Text {
+                    text: "Temperatures and controls are shown only when an installed provider explicitly reports them.";
+                    color: #5a5a80;
+                    font-size: 11px;
+                }
             }
         }
 
-        Rectangle {
+        // -------------------------------------------------------------------
+        // Hardware page (1) — real device inventory & sensor readings
+        // -------------------------------------------------------------------
+        GlassCard {
             x: 270px;
-            y: 198px;
+            y: 192px;
             width: parent.width - 310px;
-            height: parent.height - 232px;
+            height: parent.height - 226px;
             visible: root.active-page == 1;
-            border-radius: 12px;
-            background: #182434;
-            border-width: 1px;
-            border-color: #2b3a4c;
 
             Text {
                 x: 20px;
@@ -271,18 +484,16 @@ export component MainWindow inherits Window {
                 width: parent.width - 40px;
                 height: 42px;
                 text: root.hardware-summary;
-                color: #bdc9d7;
+                color: #c8c8e0;
                 font-size: 12px;
                 wrap: word-wrap;
                 overflow: clip;
             }
-            Text {
+
+            SectionLabel {
                 x: 20px;
                 y: 68px;
                 text: "DEVICE INVENTORY";
-                color: #8b9bb0;
-                font-size: 11px;
-                letter-spacing: 1px;
             }
             Text {
                 x: 20px;
@@ -290,25 +501,24 @@ export component MainWindow inherits Window {
                 width: 300px;
                 height: parent.height - 150px;
                 text: root.hardware-devices;
-                color: #e8eef5;
+                color: #ffffff;
                 font-size: 12px;
                 wrap: word-wrap;
                 overflow: clip;
             }
+
             Rectangle {
                 x: 340px;
                 y: 68px;
                 width: 1px;
                 height: parent.height - 88px;
-                background: #2b3a4c;
+                background: #2d2d5a;
             }
-            Text {
+
+            SectionLabel {
                 x: 364px;
                 y: 68px;
                 text: "SENSOR READINGS";
-                color: #8b9bb0;
-                font-size: 11px;
-                letter-spacing: 1px;
             }
             Text {
                 x: 364px;
@@ -316,40 +526,113 @@ export component MainWindow inherits Window {
                 width: parent.width - 384px;
                 height: parent.height - 150px;
                 text: root.hardware-sensors;
-                color: #e8eef5;
+                color: #ffffff;
                 font-size: 12px;
                 wrap: word-wrap;
                 overflow: clip;
             }
+
             Text {
                 x: 20px;
                 y: parent.height - 28px;
                 width: parent.width - 40px;
                 text: "Read-only provider output · unavailable, error, and stale states are shown explicitly.";
-                color: #8191a6;
+                color: #5a5a80;
                 font-size: 11px;
             }
         }
 
-        Rectangle {
+        // -------------------------------------------------------------------
+        // Placeholder pages (2-10) — unavailable/planned, no fake data
+        // -------------------------------------------------------------------
+        PlaceholderPanel {
             x: 270px;
-            y: 198px;
+            y: 192px;
             width: parent.width - 310px;
-            height: parent.height - 232px;
-            visible: root.active-page > 1;
-            border-radius: 12px;
-            background: #182434;
-            border-width: 1px;
-            border-color: #2b3a4c;
-            Text {
-                x: 20px;
-                y: 20px;
-                width: parent.width - 40px;
-                text: "This section is reserved for a later milestone. Read-only hardware sampling remains available in Overview and Hardware.";
-                color: #bdc9d7;
-                font-size: 14px;
-                wrap: word-wrap;
-            }
+            height: parent.height - 226px;
+            visible: root.active-page == 2;
+            title: "Gaming";
+            message: "Gaming features are planned for a later milestone. No game detection, FPS, or performance data is shown until a verified provider is integrated.";
+        }
+
+        PlaceholderPanel {
+            x: 270px;
+            y: 192px;
+            width: parent.width - 310px;
+            height: parent.height - 226px;
+            visible: root.active-page == 3;
+            title: "Performance";
+            message: "Performance monitoring is planned for a later milestone. No performance metrics are shown until verified providers are available.";
+        }
+
+        PlaceholderPanel {
+            x: 270px;
+            y: 192px;
+            width: parent.width - 310px;
+            height: parent.height - 226px;
+            visible: root.active-page == 4;
+            title: "Cooling & GPU";
+            message: "Cooling and GPU controls are planned for a later milestone. No fan control, overclocking, or voltage modification is implemented.";
+        }
+
+        PlaceholderPanel {
+            x: 270px;
+            y: 192px;
+            width: parent.width - 310px;
+            height: parent.height - 226px;
+            visible: root.active-page == 5;
+            title: "Network";
+            message: "Network features are planned for a later milestone. No network statistics, DNS changes, or configuration modifications are implemented.";
+        }
+
+        PlaceholderPanel {
+            x: 270px;
+            y: 192px;
+            width: parent.width - 310px;
+            height: parent.height - 226px;
+            visible: root.active-page == 6;
+            title: "Overlay";
+            message: "Overlay features are planned for a later milestone. No overlay or injection functionality is implemented.";
+        }
+
+        PlaceholderPanel {
+            x: 270px;
+            y: 192px;
+            width: parent.width - 310px;
+            height: parent.height - 226px;
+            visible: root.active-page == 7;
+            title: "Recording";
+            message: "Recording features are planned for a later milestone. No recording or capture functionality is implemented.";
+        }
+
+        PlaceholderPanel {
+            x: 270px;
+            y: 192px;
+            width: parent.width - 310px;
+            height: parent.height - 226px;
+            visible: root.active-page == 8;
+            title: "System";
+            message: "System controls are planned for a later milestone. No system modifications are implemented in this read-only preview.";
+        }
+
+        PlaceholderPanel {
+            x: 270px;
+            y: 192px;
+            width: parent.width - 310px;
+            height: parent.height - 226px;
+            visible: root.active-page == 9;
+            title: "History";
+            message: "History features are planned for a later milestone. No persistent telemetry history is stored in this preview.";
+        }
+
+        PlaceholderPanel {
+            x: 270px;
+            y: 192px;
+            width: parent.width - 310px;
+            height: parent.height - 226px;
+            visible: root.active-page == 10;
+            title: "Settings";
+            message: "Settings are stored in a per-user configuration file. Advanced settings are planned for a later milestone.";
         }
     }
 }
