@@ -1,0 +1,236 @@
+component SidebarEntry inherits Rectangle {
+    in property <string> caption;
+    in property <int> page-id;
+    in property <int> selected-page;
+    callback activated(int);
+
+    width: 204px;
+    height: 40px;
+    border-radius: 8px;
+    background: selected-page == page-id ? #22344a : transparent;
+
+    Text {
+        x: 14px;
+        y: 0px;
+        height: parent.height;
+        vertical-alignment: center;
+        text: root.caption;
+        color: root.selected-page == root.page-id ? #e8eef5 : #a9b7c8;
+        font-size: 14px;
+    }
+
+    TouchArea {
+        clicked => { root.activated(root.page-id); }
+    }
+}
+
+export component MainWindow inherits Window {
+    title: "TITAN Control";
+    width: 1240px;
+    height: 780px;
+    background: #101722;
+
+    in-out property <int> active-page: 0;
+    in-out property <string> active-page-title: "Overview";
+    in-out property <string> module-notice: "No hardware provider is connected. Sensor values are intentionally not fabricated.";
+    callback navigate(int);
+
+    Rectangle {
+        width: parent.width;
+        height: parent.height;
+        background: #101722;
+
+        Rectangle {
+            x: 0px;
+            y: 0px;
+            width: 236px;
+            height: parent.height;
+            background: #141f2c;
+
+            Text {
+                x: 22px;
+                y: 22px;
+                text: "TITAN";
+                color: #e8eef5;
+                font-size: 24px;
+                font-weight: 700;
+            }
+            Text {
+                x: 23px;
+                y: 52px;
+                text: "CONTROL CENTER";
+                color: #8b9bb0;
+                font-size: 10px;
+                letter-spacing: 1.2px;
+            }
+
+            VerticalLayout {
+                x: 16px;
+                y: 104px;
+                width: 204px;
+                spacing: 6px;
+
+                SidebarEntry { caption: "Overview"; page-id: 0; selected-page: root.active-page; activated(id) => { root.navigate(id); } }
+                SidebarEntry { caption: "Hardware"; page-id: 1; selected-page: root.active-page; activated(id) => { root.navigate(id); } }
+                SidebarEntry { caption: "Gaming"; page-id: 2; selected-page: root.active-page; activated(id) => { root.navigate(id); } }
+                SidebarEntry { caption: "Performance"; page-id: 3; selected-page: root.active-page; activated(id) => { root.navigate(id); } }
+                SidebarEntry { caption: "Cooling & GPU"; page-id: 4; selected-page: root.active-page; activated(id) => { root.navigate(id); } }
+                SidebarEntry { caption: "Network"; page-id: 5; selected-page: root.active-page; activated(id) => { root.navigate(id); } }
+                SidebarEntry { caption: "Overlay"; page-id: 6; selected-page: root.active-page; activated(id) => { root.navigate(id); } }
+                SidebarEntry { caption: "Recording"; page-id: 7; selected-page: root.active-page; activated(id) => { root.navigate(id); } }
+                SidebarEntry { caption: "System"; page-id: 8; selected-page: root.active-page; activated(id) => { root.navigate(id); } }
+                SidebarEntry { caption: "History"; page-id: 9; selected-page: root.active-page; activated(id) => { root.navigate(id); } }
+                SidebarEntry { caption: "Settings"; page-id: 10; selected-page: root.active-page; activated(id) => { root.navigate(id); } }
+            }
+
+            Rectangle {
+                x: 16px;
+                y: parent.height - 74px;
+                width: 204px;
+                height: 1px;
+                background: #2b3a4c;
+            }
+            Text {
+                x: 20px;
+                y: parent.height - 58px;
+                text: "Foundation build · v0.1.0";
+                color: #8191a6;
+                font-size: 11px;
+            }
+        }
+
+        Text {
+            x: 270px;
+            y: 30px;
+            text: "TITAN Control";
+            color: #8b9bb0;
+            font-size: 12px;
+        }
+        Text {
+            x: 270px;
+            y: 62px;
+            text: root.active-page-title;
+            color: #e8eef5;
+            font-size: 28px;
+            font-weight: 700;
+        }
+        Rectangle {
+            x: 270px;
+            y: 112px;
+            width: parent.width - 310px;
+            height: 58px;
+            border-radius: 10px;
+            background: #182434;
+            border-width: 1px;
+            border-color: #2b3a4c;
+            Text {
+                x: 16px;
+                y: 0px;
+                height: parent.height;
+                vertical-alignment: center;
+                text: root.module-notice;
+                color: #bdc9d7;
+                font-size: 13px;
+            }
+        }
+
+        Text {
+            x: 270px;
+            y: 198px;
+            text: "SYSTEM SNAPSHOT";
+            color: #8b9bb0;
+            font-size: 11px;
+            letter-spacing: 1px;
+        }
+
+        HorizontalLayout {
+            x: 270px;
+            y: 224px;
+            width: parent.width - 310px;
+            height: 122px;
+            spacing: 12px;
+
+            Rectangle {
+                background: #182434;
+                border-radius: 12px;
+                border-width: 1px;
+                border-color: #2b3a4c;
+                VerticalLayout {
+                    x: 16px; y: 16px; spacing: 8px;
+                    Text { text: "CPU"; color: #8b9bb0; font-size: 12px; }
+                    Text { text: "—"; color: #e8eef5; font-size: 25px; }
+                    Text { text: "Not connected"; color: #e8aa50; font-size: 11px; }
+                }
+            }
+            Rectangle {
+                background: #182434;
+                border-radius: 12px;
+                border-width: 1px;
+                border-color: #2b3a4c;
+                VerticalLayout {
+                    x: 16px; y: 16px; spacing: 8px;
+                    Text { text: "GPU"; color: #8b9bb0; font-size: 12px; }
+                    Text { text: "—"; color: #e8eef5; font-size: 25px; }
+                    Text { text: "Not connected"; color: #e8aa50; font-size: 11px; }
+                }
+            }
+            Rectangle {
+                background: #182434;
+                border-radius: 12px;
+                border-width: 1px;
+                border-color: #2b3a4c;
+                VerticalLayout {
+                    x: 16px; y: 16px; spacing: 8px;
+                    Text { text: "MEMORY"; color: #8b9bb0; font-size: 12px; }
+                    Text { text: "—"; color: #e8eef5; font-size: 25px; }
+                    Text { text: "Not connected"; color: #e8aa50; font-size: 11px; }
+                }
+            }
+            Rectangle {
+                background: #182434;
+                border-radius: 12px;
+                border-width: 1px;
+                border-color: #2b3a4c;
+                VerticalLayout {
+                    x: 16px; y: 16px; spacing: 8px;
+                    Text { text: "ACTIVE GAME"; color: #8b9bb0; font-size: 12px; }
+                    Text { text: "—"; color: #e8eef5; font-size: 25px; }
+                    Text { text: "Detection not enabled"; color: #8b9bb0; font-size: 11px; }
+                }
+            }
+        }
+
+        Rectangle {
+            x: 270px;
+            y: 372px;
+            width: parent.width - 310px;
+            height: parent.height - 408px;
+            border-radius: 12px;
+            background: #182434;
+            border-width: 1px;
+            border-color: #2b3a4c;
+            Text {
+                x: 20px;
+                y: 18px;
+                text: "Telemetry status";
+                color: #e8eef5;
+                font-size: 16px;
+                font-weight: 600;
+            }
+            Text {
+                x: 20px;
+                y: 54px;
+                text: "No sensor provider has been configured in this foundation milestone.";
+                color: #bdc9d7;
+                font-size: 13px;
+            }
+            Text {
+                x: 20px;
+                y: 78px;
+                text: "Unsupported, unavailable, stale, and zero readings will be distinguished when telemetry is added.";
+                color: #8b9bb0;
+                font-size: 12px;
+            }
+        }
+    }
+}
