@@ -14,5 +14,15 @@ toml = "0.9"
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter", "fmt", "json"] }
 
+[target.'cfg(windows)'.dependencies]
+nvml-wrapper = "=0.13.0"
+windows-sys = { version = "=0.101.0", features = [
+    "Win32_Foundation",
+    "Win32_System_ProcessStatus",
+    "Win32_System_SystemInformation",
+    "Win32_System_Threading",
+] }
+wmi = "=0.18.4"
+
 [build-dependencies]
 slint-build = "1.19.1"

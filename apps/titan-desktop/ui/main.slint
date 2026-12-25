@@ -33,6 +33,14 @@ export component MainWindow inherits Window {
     in-out property <int> active-page: 0;
     in-out property <string> active-page-title: "Overview";
     in-out property <string> module-notice: "No hardware provider is connected. Sensor values are intentionally not fabricated.";
+    in-out property <string> cpu-value: "—";
+    in-out property <string> cpu-status: "Waiting for provider";
+    in-out property <string> gpu-value: "—";
+    in-out property <string> gpu-status: "Waiting for provider";
+    in-out property <string> memory-value: "—";
+    in-out property <string> memory-status: "Waiting for provider";
+    in-out property <string> telemetry-summary: "Waiting for the first hardware snapshot.";
+    in-out property <string> inventory-summary: "No device inventory has been received.";
     callback navigate(int);
 
     Rectangle {
@@ -93,7 +101,7 @@ export component MainWindow inherits Window {
             Text {
                 x: 20px;
                 y: parent.height - 58px;
-                text: "Foundation build · v0.1.0";
+                text: "Milestone 2 · Preview";
                 color: #8191a6;
                 font-size: 11px;
             }
@@ -158,8 +166,8 @@ export component MainWindow inherits Window {
                 VerticalLayout {
                     x: 16px; y: 16px; spacing: 8px;
                     Text { text: "CPU"; color: #8b9bb0; font-size: 12px; }
-                    Text { text: "—"; color: #e8eef5; font-size: 25px; }
-                    Text { text: "Not connected"; color: #e8aa50; font-size: 11px; }
+                    Text { text: root.cpu-value; color: #e8eef5; font-size: 25px; }
+                    Text { text: root.cpu-status; color: #e8aa50; font-size: 11px; }
                 }
             }
             Rectangle {
@@ -170,8 +178,8 @@ export component MainWindow inherits Window {
                 VerticalLayout {
                     x: 16px; y: 16px; spacing: 8px;
                     Text { text: "GPU"; color: #8b9bb0; font-size: 12px; }
-                    Text { text: "—"; color: #e8eef5; font-size: 25px; }
-                    Text { text: "Not connected"; color: #e8aa50; font-size: 11px; }
+                    Text { text: root.gpu-value; color: #e8eef5; font-size: 25px; }
+                    Text { text: root.gpu-status; color: #e8aa50; font-size: 11px; }
                 }
             }
             Rectangle {
@@ -182,8 +190,8 @@ export component MainWindow inherits Window {
                 VerticalLayout {
                     x: 16px; y: 16px; spacing: 8px;
                     Text { text: "MEMORY"; color: #8b9bb0; font-size: 12px; }
-                    Text { text: "—"; color: #e8eef5; font-size: 25px; }
-                    Text { text: "Not connected"; color: #e8aa50; font-size: 11px; }
+                    Text { text: root.memory-value; color: #e8eef5; font-size: 25px; }
+                    Text { text: root.memory-status; color: #e8aa50; font-size: 11px; }
                 }
             }
             Rectangle {
@@ -220,16 +228,23 @@ export component MainWindow inherits Window {
             Text {
                 x: 20px;
                 y: 54px;
-                text: "No sensor provider has been configured in this foundation milestone.";
+                text: root.telemetry-summary;
                 color: #bdc9d7;
                 font-size: 13px;
             }
             Text {
                 x: 20px;
                 y: 78px;
-                text: "Unsupported, unavailable, stale, and zero readings will be distinguished when telemetry is added.";
+                text: root.inventory-summary;
                 color: #8b9bb0;
                 font-size: 12px;
+            }
+            Text {
+                x: 20px;
+                y: 102px;
+                text: "Temperatures and controls are shown only when an installed provider explicitly reports them.";
+                color: #8191a6;
+                font-size: 11px;
             }
         }
     }
