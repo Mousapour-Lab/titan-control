@@ -175,6 +175,18 @@ impl TelemetrySnapshot {
             .iter()
             .find(|reading| reading.sensor_id == sensor_id)
     }
+
+    /// Mark current numeric readings as stale while preserving their values and timestamps.
+    /// Unsupported, unavailable, and error readings keep their original status.
+    pub fn into_stale(mut self, reason: impl Into<String>) -> Self {
+        let reason = reason.into();
+        for reading in &mut self.readings {
+            if reading.status == ReadingStatus::Valid {
+                reading.status = ReadingStatus::Stale(reason.clone());
+            }
+        }
+        self
+    }
 }
 
 #[cfg(test)]
@@ -224,5 +236,44 @@ mod tests {
         );
         assert_eq!(reading.value, None);
         assert!(matches!(reading.status, ReadingStatus::Error(_)));
+    }
+
+    #[test]
+    fn stale_snapshot_preserves_values_and_original_timestamps() {
+        let timestamp = SystemTime::UNIX_EPOCH;
+        let reading = SensorReading::valid(
+            "gpu:example",
+            "gpu.utilization",
+            "GPU utilization",
+            0.0,
+            Unit::Percent,
+            "test provider",
+            timestamp,
+        );
+        let unsupported = SensorReading::unsupported(
+            "gpu:example",
+            "gpu.temperature",
+            "GPU temperature",
+            Unit::Celsius,
+            "test provider",
+            timestamp,
+            "not exposed",
+        );
+        let snapshot = TelemetrySnapshot {
+            sampled_at: timestamp,
+            devices: vec![],
+            readings: vec![reading, unsupported],
+            summary: "test".to_owned(),
+        };
+
+        let stale = snapshot.into_stale("provider paused");
+        let reading = stale.reading("gpu.utilization").expect("reading exists");
+        assert_eq!(reading.value, Some(0.0));
+        assert_eq!(reading.timestamp, timestamp);
+        assert!(matches!(&reading.status, ReadingStatus::Stale(_)));
+
+        let unsupported = stale.reading("gpu.temperature").expect("reading exists");
+        assert_eq!(unsupported.value, None);
+        assert!(matches!(&unsupported.status, ReadingStatus::Unsupported(_)));
     }
 }

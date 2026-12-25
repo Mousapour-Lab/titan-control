@@ -10,6 +10,7 @@ use config::AppConfig;
 use scheduler::{SamplingMode, SamplingWorker};
 use slint::{ComponentHandle, Timer, TimerMode};
 use state::{AppEvent, AppState, Page};
+use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime};
 use telemetry::{DeviceClass, DeviceStatus, ReadingStatus, SensorReading, TelemetrySnapshot};
 use tracing::{info, warn};
@@ -57,35 +58,48 @@ fn main() -> Result<()> {
         .context("failed to start bounded telemetry worker")?;
     let ui_weak = ui.as_weak();
     let timer = Timer::default();
-    let mut last_snapshot: Option<TelemetrySnapshot> = None;
+    let mut last_snapshot: Option<Arc<TelemetrySnapshot>> = None;
     let mut last_update = Instant::now();
     let mut stale_notice_shown = false;
     timer.start(TimerMode::Repeated, Duration::from_secs(1), move || {
         let snapshot = match latest_snapshot.lock() {
-            Ok(mut slot) => slot.take(),
+            Ok(slot) => slot.as_ref().cloned(),
             Err(_) => {
                 warn!("telemetry mailbox lock poisoned; UI update skipped");
                 None
             }
         };
+        let mut received_new_snapshot = false;
         if let Some(snapshot) = snapshot {
-            last_update = Instant::now();
-            stale_notice_shown = false;
-            if let Some(ui) = ui_weak.upgrade() {
-                apply_snapshot(&ui, &snapshot, false);
-            }
-            last_snapshot = Some(snapshot);
-        } else if !stale_notice_shown
-            && last_update.elapsed() >= SamplingMode::Normal.interval() * 3
-        {
-            if let Some(ui) = ui_weak.upgrade() {
-                if let Some(snapshot) = last_snapshot.as_ref() {
-                    apply_snapshot(&ui, snapshot, true);
-                } else {
-                    apply_no_snapshot(&ui);
+            let is_new = match last_snapshot.as_ref() {
+                Some(previous) => !Arc::ptr_eq(previous, &snapshot),
+                None => true,
+            };
+            if is_new {
+                received_new_snapshot = true;
+                last_update = Instant::now();
+                stale_notice_shown = false;
+                last_snapshot = Some(snapshot.clone());
+                if let Some(ui) = ui_weak.upgrade() {
+                    apply_snapshot(&ui, snapshot.as_ref(), false);
                 }
             }
-            stale_notice_shown = true;
+        }
+
+        if !received_new_snapshot && last_update.elapsed() >= SamplingMode::Normal.interval() * 3 {
+            if let Some(ui) = ui_weak.upgrade() {
+                if let Some(snapshot) = last_snapshot.as_ref() {
+                    if !stale_notice_shown {
+                        apply_snapshot(&ui, snapshot.as_ref(), true);
+                        stale_notice_shown = true;
+                    } else {
+                        update_stale_age(&ui, snapshot.as_ref());
+                    }
+                } else if !stale_notice_shown {
+                    apply_no_snapshot(&ui);
+                    stale_notice_shown = true;
+                }
+            }
         }
     });
 
@@ -96,7 +110,7 @@ fn main() -> Result<()> {
     let result = ui.run().context("Slint event loop failed");
     timer.stop();
     drop(worker);
-    info!("application shutdown complete");
+    info!("application event loop ended");
     result
 }
 
@@ -112,7 +126,7 @@ fn initialize_logging() -> Result<()> {
 
 fn module_notice(page: Page) -> &'static str {
     match page {
-        Page::Overview => {
+        Page::Overview | Page::Hardware => {
             "Read-only provider data is provisional until compared with independent tools on the target PC."
         }
         _ => {
@@ -122,40 +136,68 @@ fn module_notice(page: Page) -> &'static str {
 }
 
 fn apply_snapshot(ui: &MainWindow, snapshot: &TelemetrySnapshot, is_stale: bool) {
+    let stale_snapshot = if is_stale {
+        Some(
+            (*snapshot)
+                .clone()
+                .into_stale("last provider snapshot retained"),
+        )
+    } else {
+        None
+    };
+    let snapshot = stale_snapshot.as_ref().unwrap_or(snapshot);
+
     let cpu = snapshot.reading("cpu.utilization");
     let (cpu_value, cpu_status) = format_percent(cpu);
     ui.set_cpu_value(cpu_value.into());
-    ui.set_cpu_status(with_freshness(cpu, cpu_status, is_stale).into());
+    ui.set_cpu_status(cpu_status.into());
 
     let gpu = snapshot.readings.iter().find(|reading| {
         reading.device_id.starts_with("gpu:") && reading.display_name == "GPU utilization"
     });
     let (gpu_value, gpu_status) = format_percent(gpu);
     ui.set_gpu_value(gpu_value.into());
-    ui.set_gpu_status(with_freshness(gpu, gpu_status, is_stale).into());
+    ui.set_gpu_status(gpu_status.into());
 
     let used = snapshot.reading("memory.physical_used");
     let total = snapshot.reading("memory.physical_total");
     let available = snapshot.reading("memory.physical_available");
     let (memory_value, memory_status) = format_memory(used, total, available);
     ui.set_memory_value(memory_value.into());
-    let memory_status = if is_stale && valid_value(used).is_some() && valid_value(total).is_some() {
-        "Stale · last provider snapshot retained".to_owned()
-    } else {
-        memory_status
-    };
     ui.set_memory_status(memory_status.into());
 
+    ui.set_telemetry_summary(telemetry_summary(snapshot, is_stale).into());
+    ui.set_inventory_summary(summarize_inventory(snapshot).into());
+    ui.set_hardware_summary(hardware_summary(snapshot, is_stale).into());
+    ui.set_hardware_devices(format_device_inventory(snapshot).into());
+    ui.set_hardware_sensors(format_sensor_inventory(snapshot).into());
+}
+
+fn apply_no_snapshot(ui: &MainWindow) {
+    ui.set_cpu_value("—".into());
+    ui.set_cpu_status("Unavailable · no telemetry snapshot received".into());
+    ui.set_gpu_value("—".into());
+    ui.set_gpu_status("Unavailable · no telemetry snapshot received".into());
+    ui.set_memory_value("—".into());
+    ui.set_memory_status("Unavailable · no telemetry snapshot received".into());
+    ui.set_telemetry_summary("Unavailable · telemetry worker has not delivered a snapshot.".into());
+    ui.set_inventory_summary("No device inventory has been received.".into());
+    ui.set_hardware_summary("Unavailable · no hardware snapshot has been received.".into());
+    ui.set_hardware_devices("Unavailable · device inventory has not been received.".into());
+    ui.set_hardware_sensors("Unavailable · sensor readings have not been received.".into());
+}
+
+fn telemetry_summary(snapshot: &TelemetrySnapshot, is_stale: bool) -> String {
+    let age_seconds = SystemTime::now()
+        .duration_since(snapshot.sampled_at)
+        .unwrap_or_default()
+        .as_secs();
     let available_devices = snapshot
         .devices
         .iter()
         .filter(|device| device.status == DeviceStatus::Available)
         .count();
-    let age_seconds = SystemTime::now()
-        .duration_since(snapshot.sampled_at)
-        .unwrap_or_default()
-        .as_secs();
-    let summary = if is_stale {
+    if is_stale {
         format!(
             "Stale · last snapshot {age_seconds}s ago · {available_devices}/{} devices available · target-PC verification pending.",
             snapshot.devices.len()
@@ -165,40 +207,30 @@ fn apply_snapshot(ui: &MainWindow, snapshot: &TelemetrySnapshot, is_stale: bool)
             "Snapshot {age_seconds}s ago · {available_devices}/{} devices available · not independently verified on target PC.",
             snapshot.devices.len()
         )
-    };
-    ui.set_telemetry_summary(summary.into());
-    ui.set_inventory_summary(summarize_inventory(snapshot).into());
-}
-
-fn apply_no_snapshot(ui: &MainWindow) {
-    ui.set_cpu_status("Unavailable · no telemetry snapshot received".into());
-    ui.set_gpu_status("Unavailable · no telemetry snapshot received".into());
-    ui.set_memory_status("Unavailable · no telemetry snapshot received".into());
-    ui.set_telemetry_summary("Unavailable · telemetry worker has not delivered a snapshot.".into());
-}
-
-fn with_freshness(reading: Option<&SensorReading>, status: String, is_stale: bool) -> String {
-    if is_stale
-        && matches!(
-            reading.map(|reading| &reading.status),
-            Some(ReadingStatus::Valid)
-        )
-    {
-        "Stale · last provider snapshot retained".to_owned()
-    } else {
-        status
     }
+}
+
+fn update_stale_age(ui: &MainWindow, snapshot: &TelemetrySnapshot) {
+    // Avoid re-cloning and re-formatting every reading on each UI timer tick.
+    ui.set_telemetry_summary(telemetry_summary(snapshot, true).into());
+    ui.set_hardware_summary(hardware_summary(snapshot, true).into());
 }
 
 fn format_percent(reading: Option<&SensorReading>) -> (String, String) {
     match reading {
-        Some(reading) if reading.status == ReadingStatus::Valid => match reading.value {
-            Some(value) => (
-                format!("{value:.0}%"),
-                "Live · provider-reported".to_owned(),
-            ),
-            None => ("—".to_owned(), "Error · missing numeric value".to_owned()),
-        },
+        Some(reading)
+            if matches!(
+                &reading.status,
+                ReadingStatus::Valid | ReadingStatus::Stale(_)
+            ) =>
+        {
+            match reading.value {
+                Some(value) if value.is_finite() => {
+                    (format!("{value:.0}%"), status_label(&reading.status))
+                }
+                _ => ("—".to_owned(), "Error · missing numeric value".to_owned()),
+            }
+        }
         Some(reading) => ("—".to_owned(), status_label(&reading.status)),
         None => ("—".to_owned(), "Unavailable".to_owned()),
     }
@@ -209,27 +241,37 @@ fn format_memory(
     total: Option<&SensorReading>,
     available: Option<&SensorReading>,
 ) -> (String, String) {
-    let used_bytes = valid_value(used);
-    let total_bytes = valid_value(total);
+    let used_bytes = display_value(used);
+    let total_bytes = display_value(total);
     let main_value = match (used_bytes, total_bytes) {
         (Some(used), Some(total)) => format!("{:.1} / {:.1} GiB", used / GIB, total / GIB),
         _ => "—".to_owned(),
     };
-    let available_text = valid_value(available)
+    let available_text = display_value(available)
         .map(|bytes| format!("{:.1} GiB available", bytes / GIB))
         .unwrap_or_else(|| "available amount unavailable".to_owned());
     let status = match (used, total) {
         (Some(used), Some(total))
-            if used.status == ReadingStatus::Valid && total.status == ReadingStatus::Valid =>
+            if display_value(Some(used)).is_some() && display_value(Some(total)).is_some() =>
         {
-            format!("{available_text} · read-only")
+            if let Some(reading) = [used, total, available]
+                .into_iter()
+                .flatten()
+                .find(|reading| !has_numeric_status(reading))
+            {
+                status_label(&reading.status)
+            } else if [used, total, available]
+                .into_iter()
+                .flatten()
+                .any(|reading| matches!(&reading.status, ReadingStatus::Stale(_)))
+            {
+                format!("{available_text} · Stale · last provider snapshot retained")
+            } else {
+                format!("{available_text} · read-only")
+            }
         }
-        (Some(reading), _) if reading.status != ReadingStatus::Valid => {
-            status_label(&reading.status)
-        }
-        (_, Some(reading)) if reading.status != ReadingStatus::Valid => {
-            status_label(&reading.status)
-        }
+        (Some(reading), _) if !has_numeric_status(reading) => status_label(&reading.status),
+        (_, Some(reading)) if !has_numeric_status(reading) => status_label(&reading.status),
         _ => "Unavailable".to_owned(),
     };
     (main_value, status)
@@ -237,10 +279,17 @@ fn format_memory(
 
 const GIB: f64 = 1_073_741_824.0;
 
-fn valid_value(reading: Option<&SensorReading>) -> Option<f64> {
+fn has_numeric_status(reading: &SensorReading) -> bool {
+    matches!(
+        &reading.status,
+        ReadingStatus::Valid | ReadingStatus::Stale(_)
+    )
+}
+
+fn display_value(reading: Option<&SensorReading>) -> Option<f64> {
     reading.and_then(|reading| {
-        if reading.status == ReadingStatus::Valid {
-            reading.value
+        if has_numeric_status(reading) {
+            reading.value.filter(|value| value.is_finite())
         } else {
             None
         }
@@ -259,6 +308,98 @@ fn status_label(status: &ReadingStatus) -> String {
 
 fn concise(message: &str) -> &str {
     message.split([';', '\n']).next().unwrap_or(message)
+}
+
+fn hardware_summary(snapshot: &TelemetrySnapshot, is_stale: bool) -> String {
+    let age_seconds = SystemTime::now()
+        .duration_since(snapshot.sampled_at)
+        .unwrap_or_default()
+        .as_secs();
+    let freshness = if is_stale {
+        "Stale · last provider snapshot retained"
+    } else {
+        "Live · provider-reported"
+    };
+    format!(
+        "{freshness} · snapshot age {age_seconds}s · {}",
+        snapshot.summary
+    )
+}
+
+fn format_device_inventory(snapshot: &TelemetrySnapshot) -> String {
+    if snapshot.devices.is_empty() {
+        return "No device inventory was returned by the provider.".to_owned();
+    }
+
+    snapshot
+        .devices
+        .iter()
+        .map(|device| {
+            let status = match &device.status {
+                DeviceStatus::Available => "available".to_owned(),
+                DeviceStatus::Unavailable(reason) => {
+                    format!("unavailable · {}", concise(reason))
+                }
+                DeviceStatus::Error(reason) => format!("error · {}", concise(reason)),
+            };
+            format!("{} · {}", device.name, status)
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+fn format_sensor_inventory(snapshot: &TelemetrySnapshot) -> String {
+    if snapshot.readings.is_empty() {
+        return "No sensor readings were returned by the provider.".to_owned();
+    }
+
+    snapshot
+        .readings
+        .iter()
+        .map(|reading| {
+            let device_name = snapshot
+                .devices
+                .iter()
+                .find(|device| device.id.as_str() == reading.device_id.as_str())
+                .map(|device| device.name.as_str())
+                .unwrap_or(reading.device_id.as_str());
+            let numeric_value = display_value(Some(reading));
+            let status = if has_numeric_status(reading) && numeric_value.is_none() {
+                "Error · missing or non-finite numeric value".to_owned()
+            } else {
+                status_label(&reading.status)
+            };
+            let value = numeric_value
+                .map(|value| format_unit_value(value, reading.unit))
+                .unwrap_or_else(|| "—".to_owned());
+            format!(
+                "{} / {}: {} · {}",
+                device_name, reading.display_name, value, status
+            )
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+fn format_unit_value(value: f64, unit: telemetry::Unit) -> String {
+    if !value.is_finite() {
+        return "—".to_owned();
+    }
+    match unit {
+        telemetry::Unit::Percent => format!("{value:.1}%"),
+        telemetry::Unit::Bytes if value >= GIB => format!("{:.1} GiB", value / GIB),
+        telemetry::Unit::Bytes if value >= 1_048_576.0 => {
+            format!("{:.1} MiB", value / 1_048_576.0)
+        }
+        telemetry::Unit::Bytes if value >= 1_024.0 => {
+            format!("{:.1} KiB", value / 1_024.0)
+        }
+        telemetry::Unit::Bytes => format!("{value:.0} B"),
+        telemetry::Unit::Celsius => format!("{value:.1} °C"),
+        telemetry::Unit::Megahertz => format!("{value:.0} MHz"),
+        telemetry::Unit::Watts => format!("{value:.1} W"),
+        telemetry::Unit::RevolutionsPerMinute => format!("{value:.0} RPM"),
+    }
 }
 
 fn summarize_inventory(snapshot: &TelemetrySnapshot) -> String {
@@ -387,5 +528,118 @@ mod tests {
         let (value, status) = format_memory(Some(&used), Some(&total), Some(&available));
         assert_eq!(value, "8.0 / 32.0 GiB");
         assert!(status.contains("24.0 GiB available"));
+    }
+
+    #[test]
+    fn stale_hardware_view_keeps_last_numeric_values() {
+        let at = SystemTime::UNIX_EPOCH;
+        let reading = SensorReading::valid(
+            "cpu:system",
+            "cpu.utilization",
+            "CPU utilization",
+            42.0,
+            Unit::Percent,
+            "test provider",
+            at,
+        );
+        let snapshot = TelemetrySnapshot {
+            sampled_at: at,
+            devices: vec![],
+            readings: vec![reading],
+            summary: "test".to_owned(),
+        };
+        let stale = snapshot.into_stale("provider paused");
+
+        let text = format_sensor_inventory(&stale);
+        assert!(text.contains("42.0%"));
+        assert!(text.contains("Stale · provider paused"));
+        assert_eq!(format_percent(stale.reading("cpu.utilization")).0, "42%");
+    }
+
+    #[test]
+    fn stale_memory_view_retains_values_but_marks_them_stale() {
+        let at = SystemTime::UNIX_EPOCH;
+        let used = SensorReading::valid(
+            "memory:system",
+            "memory.physical_used",
+            "Used",
+            8.0 * GIB,
+            Unit::Bytes,
+            "test",
+            at,
+        );
+        let total = SensorReading::valid(
+            "memory:system",
+            "memory.physical_total",
+            "Total",
+            32.0 * GIB,
+            Unit::Bytes,
+            "test",
+            at,
+        );
+        let available = SensorReading::valid(
+            "memory:system",
+            "memory.physical_available",
+            "Available",
+            24.0 * GIB,
+            Unit::Bytes,
+            "test",
+            at,
+        );
+        let snapshot = TelemetrySnapshot {
+            sampled_at: at,
+            devices: vec![],
+            readings: vec![used, total, available],
+            summary: "test".to_owned(),
+        };
+        let stale = snapshot.into_stale("provider paused");
+        let (value, status) = format_memory(
+            stale.reading("memory.physical_used"),
+            stale.reading("memory.physical_total"),
+            stale.reading("memory.physical_available"),
+        );
+        assert_eq!(value, "8.0 / 32.0 GiB");
+        assert!(status.contains("Stale"));
+    }
+
+    #[test]
+    fn hardware_view_does_not_turn_provider_errors_into_zero() {
+        let at = SystemTime::UNIX_EPOCH;
+        let unavailable = SensorReading::unavailable(
+            "cpu:system",
+            "cpu.utilization",
+            "CPU utilization",
+            Unit::Percent,
+            "test",
+            at,
+            "baseline unavailable",
+        );
+        let error = SensorReading::error(
+            "gpu:test",
+            "gpu:test.utilization",
+            "GPU utilization",
+            Unit::Percent,
+            "test",
+            at,
+            "NVML query failed",
+        );
+        let snapshot = TelemetrySnapshot {
+            sampled_at: at,
+            devices: vec![telemetry::DeviceInfo {
+                id: "gpu:test".to_owned(),
+                class: DeviceClass::Gpu,
+                name: "Test GPU".to_owned(),
+                status: DeviceStatus::Error("NVML query failed".to_owned()),
+            }],
+            readings: vec![unavailable, error],
+            summary: "test".to_owned(),
+        };
+
+        let devices = format_device_inventory(&snapshot);
+        let sensors = format_sensor_inventory(&snapshot);
+        assert!(devices.contains("error · NVML query failed"));
+        assert!(sensors.contains("Unavailable · baseline unavailable"));
+        assert!(sensors.contains("Error · NVML query failed"));
+        assert!(!sensors.contains("0.0%"));
     }
 }
