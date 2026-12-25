@@ -108,6 +108,19 @@ jobs:
           }
           exit $status
 
+      - name: Emit test summary
+        if: success() && steps.test.outcome == 'success'
+        shell: pwsh
+        run: |
+          $log = Join-Path $env:RUNNER_TEMP 'cargo-test.log'
+          if (Test-Path -Path $log) {
+            $lines = Get-Content -Path $log |
+              Where-Object { $_ -match '^test result:|^running [0-9]+ tests?' }
+            foreach ($line in $lines) {
+              Write-Output "::notice title=cargo-test-summary::$line"
+            }
+          }
+
       - name: Emit test diagnostics
         if: failure() && steps.test.outcome == 'failure'
         shell: pwsh
