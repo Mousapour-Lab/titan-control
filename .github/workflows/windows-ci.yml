@@ -79,13 +79,14 @@ jobs:
         run: |
           Get-ChildItem -Path "$env:RUNNER_TEMP/cargo-*.failed" | ForEach-Object {
             $name = $_.Name.Replace('.failed', '')
-            $status = Get-Content -Path $_.FullName -Raw
-            Write-Output "::error title=$name::failed with exit $status"
             $log = Join-Path $env:RUNNER_TEMP ($name + '.log')
             if (Test-Path -Path $log) {
-              Get-Content -Path $log -TotalCount 240 | ForEach-Object {
-                $line = $_.Replace('%', '%25').Replace("`r", '%0D')
-                Write-Output "::error::$line"
-              }
+              $bytes = [System.IO.File]::ReadAllBytes($log)
+              $start = [Math]::Max(0, $bytes.Length - 30000)
+              $length = $bytes.Length - $start
+              $chunk = [byte[]]::new($length)
+              [System.Array]::Copy($bytes, $start, $chunk, 0, $length)
+              $encoded = [System.Convert]::ToBase64String($chunk)
+              Write-Output "::error title=$name::TITAN_LOG_BASE64:$encoded"
             }
           }
