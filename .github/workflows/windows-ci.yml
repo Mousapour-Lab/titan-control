@@ -27,13 +27,66 @@ jobs:
         uses: ilammy/msvc-dev-cmd@v1
 
       - name: Check formatting
-        run: cargo fmt --check
+        shell: bash
+        run: |
+          set +e
+          cargo fmt --check 2>&1 | tee "$RUNNER_TEMP/cargo-fmt.log"
+          status=${PIPESTATUS[0]}
+          if [ "$status" -ne 0 ]; then
+            printf '%s' "$status" > "$RUNNER_TEMP/cargo-fmt.failed"
+          fi
+          exit "$status"
 
       - name: Check workspace
-        run: cargo check --workspace --locked
+        if: always()
+        shell: bash
+        run: |
+          set +e
+          cargo check --workspace --locked 2>&1 | tee "$RUNNER_TEMP/cargo-check.log"
+          status=${PIPESTATUS[0]}
+          if [ "$status" -ne 0 ]; then
+            printf '%s' "$status" > "$RUNNER_TEMP/cargo-check.failed"
+          fi
+          exit "$status"
 
       - name: Run workspace tests
-        run: cargo test --workspace --locked
+        if: always()
+        shell: bash
+        run: |
+          set +e
+          cargo test --workspace --locked 2>&1 | tee "$RUNNER_TEMP/cargo-test.log"
+          status=${PIPESTATUS[0]}
+          if [ "$status" -ne 0 ]; then
+            printf '%s' "$status" > "$RUNNER_TEMP/cargo-test.failed"
+          fi
+          exit "$status"
 
       - name: Build release
-        run: cargo build --release --workspace --locked --target x86_64-pc-windows-msvc
+        if: always()
+        shell: bash
+        run: |
+          set +e
+          cargo build --release --workspace --locked --target x86_64-pc-windows-msvc 2>&1 | tee "$RUNNER_TEMP/cargo-build.log"
+          status=${PIPESTATUS[0]}
+          if [ "$status" -ne 0 ]; then
+            printf '%s' "$status" > "$RUNNER_TEMP/cargo-build.failed"
+          fi
+          exit "$status"
+
+      - name: Emit captured diagnostics
+        if: failure()
+        shell: bash
+        run: |
+          for status_file in "$RUNNER_TEMP"/cargo-*.failed; do
+            [ -f "$status_file" ] || continue
+            name=$(basename "$status_file" .failed)
+            log="$RUNNER_TEMP/$name.log"
+            printf '::error title=%s::failed with exit %s\n' "$name" "$(cat "$status_file")"
+            if [ -f "$log" ]; then
+              sed -n '1,240p' "$log" | while IFS= read -r line; do
+                line=${line//'%'/'%25'}
+                line=${line//$'\r'/'%0D'}
+                printf '::error::%s\n' "$line"
+              done
+            fi
+          done
