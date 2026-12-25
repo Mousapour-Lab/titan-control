@@ -86,9 +86,7 @@ fn main() -> Result<()> {
             }
         }
 
-        if !received_new_snapshot
-            && last_update.elapsed() >= SamplingMode::Normal.interval() * 3
-        {
+        if !received_new_snapshot && last_update.elapsed() >= SamplingMode::Normal.interval() * 3 {
             if let Some(ui) = ui_weak.upgrade() {
                 if let Some(snapshot) = last_snapshot.as_ref() {
                     if !stale_notice_shown {
