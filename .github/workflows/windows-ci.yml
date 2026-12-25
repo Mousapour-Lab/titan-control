@@ -27,66 +27,65 @@ jobs:
         uses: ilammy/msvc-dev-cmd@v1
 
       - name: Check formatting
-        shell: bash
+        shell: pwsh
         run: |
-          set +e
-          cargo fmt --check 2>&1 | tee "$RUNNER_TEMP/cargo-fmt.log"
-          status=${PIPESTATUS[0]}
-          if [ "$status" -ne 0 ]; then
-            printf '%s' "$status" > "$RUNNER_TEMP/cargo-fmt.failed"
-          fi
-          exit "$status"
+          $ErrorActionPreference = 'Continue'
+          cargo fmt --check 2>&1 | Tee-Object -FilePath "$env:RUNNER_TEMP/cargo-fmt.log"
+          $status = $LASTEXITCODE
+          if ($status -ne 0) {
+            Set-Content -Path "$env:RUNNER_TEMP/cargo-fmt.failed" -Value $status -NoNewline
+          }
+          exit $status
 
       - name: Check workspace
         if: always()
-        shell: bash
+        shell: pwsh
         run: |
-          set +e
-          cargo check --workspace --locked 2>&1 | tee "$RUNNER_TEMP/cargo-check.log"
-          status=${PIPESTATUS[0]}
-          if [ "$status" -ne 0 ]; then
-            printf '%s' "$status" > "$RUNNER_TEMP/cargo-check.failed"
-          fi
-          exit "$status"
+          $ErrorActionPreference = 'Continue'
+          cargo check --workspace --locked 2>&1 | Tee-Object -FilePath "$env:RUNNER_TEMP/cargo-check.log"
+          $status = $LASTEXITCODE
+          if ($status -ne 0) {
+            Set-Content -Path "$env:RUNNER_TEMP/cargo-check.failed" -Value $status -NoNewline
+          }
+          exit $status
 
       - name: Run workspace tests
         if: always()
-        shell: bash
+        shell: pwsh
         run: |
-          set +e
-          cargo test --workspace --locked 2>&1 | tee "$RUNNER_TEMP/cargo-test.log"
-          status=${PIPESTATUS[0]}
-          if [ "$status" -ne 0 ]; then
-            printf '%s' "$status" > "$RUNNER_TEMP/cargo-test.failed"
-          fi
-          exit "$status"
+          $ErrorActionPreference = 'Continue'
+          cargo test --workspace --locked 2>&1 | Tee-Object -FilePath "$env:RUNNER_TEMP/cargo-test.log"
+          $status = $LASTEXITCODE
+          if ($status -ne 0) {
+            Set-Content -Path "$env:RUNNER_TEMP/cargo-test.failed" -Value $status -NoNewline
+          }
+          exit $status
 
       - name: Build release
         if: always()
-        shell: bash
+        shell: pwsh
         run: |
-          set +e
-          cargo build --release --workspace --locked --target x86_64-pc-windows-msvc 2>&1 | tee "$RUNNER_TEMP/cargo-build.log"
-          status=${PIPESTATUS[0]}
-          if [ "$status" -ne 0 ]; then
-            printf '%s' "$status" > "$RUNNER_TEMP/cargo-build.failed"
-          fi
-          exit "$status"
+          $ErrorActionPreference = 'Continue'
+          cargo build --release --workspace --locked --target x86_64-pc-windows-msvc 2>&1 | Tee-Object -FilePath "$env:RUNNER_TEMP/cargo-build.log"
+          $status = $LASTEXITCODE
+          if ($status -ne 0) {
+            Set-Content -Path "$env:RUNNER_TEMP/cargo-build.failed" -Value $status -NoNewline
+          }
+          exit $status
 
       - name: Emit captured diagnostics
         if: failure()
-        shell: bash
+        shell: pwsh
         run: |
-          for status_file in "$RUNNER_TEMP"/cargo-*.failed; do
-            [ -f "$status_file" ] || continue
-            name=$(basename "$status_file" .failed)
-            log="$RUNNER_TEMP/$name.log"
-            printf '::error title=%s::failed with exit %s\n' "$name" "$(cat "$status_file")"
-            if [ -f "$log" ]; then
-              sed -n '1,240p' "$log" | while IFS= read -r line; do
-                line=${line//'%'/'%25'}
-                line=${line//$'\r'/'%0D'}
-                printf '::error::%s\n' "$line"
-              done
-            fi
-          done
+          Get-ChildItem -Path "$env:RUNNER_TEMP/cargo-*.failed" | ForEach-Object {
+            $name = $_.Name.Replace('.failed', '')
+            $status = Get-Content -Path $_.FullName -Raw
+            Write-Output "::error title=$name::failed with exit $status"
+            $log = Join-Path $env:RUNNER_TEMP ($name + '.log')
+            if (Test-Path -Path $log) {
+              Get-Content -Path $log -TotalCount 240 | ForEach-Object {
+                $line = $_.Replace('%', '%25').Replace("`r", '%0D')
+                Write-Output "::error::$line"
+              }
+            }
+          }
