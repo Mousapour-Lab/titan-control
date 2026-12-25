@@ -251,8 +251,9 @@ fn format_memory(
         .map(|bytes| format!("{:.1} GiB available", bytes / GIB))
         .unwrap_or_else(|| "available amount unavailable".to_owned());
     let status = match (used, total) {
-        (Some(used), Some(total))
-            if display_value(Some(used)).is_some() && display_value(Some(total)).is_some() =>
+        (Some(used_reading), Some(total_reading))
+            if display_value(Some(used_reading)).is_some()
+                && display_value(Some(total_reading)).is_some() =>
         {
             if let Some(reading) = [used, total, available]
                 .into_iter()
