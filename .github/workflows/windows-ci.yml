@@ -177,3 +177,31 @@ jobs:
               Write-Output "::error title=cargo-build-part$index-of$total::TITAN_LOG_GZIP_CHUNK:$chunk"
             }
           }
+
+      # Release executable for local Windows 11 visual inspection. Only the
+      # titan-desktop.exe binary is packaged; NVML is loaded at runtime from the
+      # NVIDIA driver installation and is not redistributed here.
+      - name: Record release executable
+        id: exe
+        if: success() && steps.build.outcome == 'success'
+        shell: pwsh
+        run: |
+          $exe = 'target/x86_64-pc-windows-msvc/release/titan-desktop.exe'
+          if (-not (Test-Path -Path $exe -PathType Leaf)) {
+            throw "release executable not found: $exe"
+          }
+          $item = Get-Item -Path $exe
+          $hash = (Get-FileHash -Algorithm SHA256 -Path $exe).Hash
+          $summary = "titan-desktop.exe size=$($item.Length) bytes sha256=$hash"
+          Write-Output "::notice title=release-executable::$summary"
+          Add-Content -Path $env:GITHUB_STEP_SUMMARY -Value $summary
+
+      - name: Upload release executable
+        id: upload
+        if: success() && steps.build.outcome == 'success'
+        uses: actions/upload-artifact@v4
+        with:
+          name: titan-control-windows-x64-release
+          path: target/x86_64-pc-windows-msvc/release/titan-desktop.exe
+          if-no-files-found: error
+          retention-days: 7
