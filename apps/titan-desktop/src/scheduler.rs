@@ -1,13 +1,13 @@
 use crate::{
-    provider::{create_platform_provider, HardwareProvider},
+    provider::{HardwareProvider, create_platform_provider},
     telemetry::TelemetrySnapshot,
 };
 use std::{
     io,
     sync::{
+        Arc, Mutex,
         atomic::{AtomicBool, Ordering},
         mpsc::{self, Receiver, SyncSender, TrySendError},
-        Arc, Mutex,
     },
     thread::{self, JoinHandle},
     time::Duration,

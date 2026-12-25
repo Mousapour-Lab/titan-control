@@ -27,6 +27,7 @@ jobs:
         uses: ilammy/msvc-dev-cmd@v1
 
       - name: Check formatting
+        id: fmt
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Continue'
@@ -37,8 +38,31 @@ jobs:
           }
           exit $status
 
+      - name: Emit fmt diagnostics
+        if: failure() && steps.fmt.outcome == 'failure'
+        shell: pwsh
+        run: |
+          $log = Join-Path $env:RUNNER_TEMP 'cargo-fmt.log'
+          if (Test-Path -Path $log) {
+            $bytes = [System.IO.File]::ReadAllBytes($log)
+            $memory = [System.IO.MemoryStream]::new()
+            $gzip = [System.IO.Compression.GzipStream]::new($memory, [System.IO.Compression.CompressionMode]::Compress)
+            $gzip.Write($bytes, 0, $bytes.Length)
+            $gzip.Dispose()
+            $encoded = [System.Convert]::ToBase64String($memory.ToArray())
+            $chunkSize = 3500
+            $total = [int][Math]::Max(1, [Math]::Ceiling($encoded.Length / $chunkSize))
+            for ($index = 0; $index -lt $total; $index++) {
+              $offset = $index * $chunkSize
+              $length = [Math]::Min($chunkSize, $encoded.Length - $offset)
+              $chunk = if ($length -gt 0) { $encoded.Substring($offset, $length) } else { '' }
+              Write-Output "::error title=cargo-fmt-part$index-of$total::TITAN_LOG_GZIP_CHUNK:$chunk"
+            }
+          }
+
       - name: Check workspace
-        if: always()
+        id: check
+        if: success()
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Continue'
@@ -49,8 +73,31 @@ jobs:
           }
           exit $status
 
+      - name: Emit check diagnostics
+        if: failure() && steps.check.outcome == 'failure'
+        shell: pwsh
+        run: |
+          $log = Join-Path $env:RUNNER_TEMP 'cargo-check.log'
+          if (Test-Path -Path $log) {
+            $bytes = [System.IO.File]::ReadAllBytes($log)
+            $memory = [System.IO.MemoryStream]::new()
+            $gzip = [System.IO.Compression.GzipStream]::new($memory, [System.IO.Compression.CompressionMode]::Compress)
+            $gzip.Write($bytes, 0, $bytes.Length)
+            $gzip.Dispose()
+            $encoded = [System.Convert]::ToBase64String($memory.ToArray())
+            $chunkSize = 3500
+            $total = [int][Math]::Max(1, [Math]::Ceiling($encoded.Length / $chunkSize))
+            for ($index = 0; $index -lt $total; $index++) {
+              $offset = $index * $chunkSize
+              $length = [Math]::Min($chunkSize, $encoded.Length - $offset)
+              $chunk = if ($length -gt 0) { $encoded.Substring($offset, $length) } else { '' }
+              Write-Output "::error title=cargo-check-part$index-of$total::TITAN_LOG_GZIP_CHUNK:$chunk"
+            }
+          }
+
       - name: Run workspace tests
-        if: always()
+        id: test
+        if: success()
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Continue'
@@ -61,8 +108,31 @@ jobs:
           }
           exit $status
 
+      - name: Emit test diagnostics
+        if: failure() && steps.test.outcome == 'failure'
+        shell: pwsh
+        run: |
+          $log = Join-Path $env:RUNNER_TEMP 'cargo-test.log'
+          if (Test-Path -Path $log) {
+            $bytes = [System.IO.File]::ReadAllBytes($log)
+            $memory = [System.IO.MemoryStream]::new()
+            $gzip = [System.IO.Compression.GzipStream]::new($memory, [System.IO.Compression.CompressionMode]::Compress)
+            $gzip.Write($bytes, 0, $bytes.Length)
+            $gzip.Dispose()
+            $encoded = [System.Convert]::ToBase64String($memory.ToArray())
+            $chunkSize = 3500
+            $total = [int][Math]::Max(1, [Math]::Ceiling($encoded.Length / $chunkSize))
+            for ($index = 0; $index -lt $total; $index++) {
+              $offset = $index * $chunkSize
+              $length = [Math]::Min($chunkSize, $encoded.Length - $offset)
+              $chunk = if ($length -gt 0) { $encoded.Substring($offset, $length) } else { '' }
+              Write-Output "::error title=cargo-test-part$index-of$total::TITAN_LOG_GZIP_CHUNK:$chunk"
+            }
+          }
+
       - name: Build release
-        if: always()
+        id: build
+        if: success()
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Continue'
@@ -73,20 +143,24 @@ jobs:
           }
           exit $status
 
-      - name: Emit captured diagnostics
-        if: failure()
+      - name: Emit build diagnostics
+        if: failure() && steps.build.outcome == 'failure'
         shell: pwsh
         run: |
-          Get-ChildItem -Path "$env:RUNNER_TEMP/cargo-*.failed" | ForEach-Object {
-            $name = $_.Name.Replace('.failed', '')
-            $log = Join-Path $env:RUNNER_TEMP ($name + '.log')
-            if (Test-Path -Path $log) {
-              $bytes = [System.IO.File]::ReadAllBytes($log)
-              $start = [Math]::Max(0, $bytes.Length - 30000)
-              $length = $bytes.Length - $start
-              $chunk = [byte[]]::new($length)
-              [System.Array]::Copy($bytes, $start, $chunk, 0, $length)
-              $encoded = [System.Convert]::ToBase64String($chunk)
-              Write-Output "::error title=$name::TITAN_LOG_BASE64:$encoded"
+          $log = Join-Path $env:RUNNER_TEMP 'cargo-build.log'
+          if (Test-Path -Path $log) {
+            $bytes = [System.IO.File]::ReadAllBytes($log)
+            $memory = [System.IO.MemoryStream]::new()
+            $gzip = [System.IO.Compression.GzipStream]::new($memory, [System.IO.Compression.CompressionMode]::Compress)
+            $gzip.Write($bytes, 0, $bytes.Length)
+            $gzip.Dispose()
+            $encoded = [System.Convert]::ToBase64String($memory.ToArray())
+            $chunkSize = 3500
+            $total = [int][Math]::Max(1, [Math]::Ceiling($encoded.Length / $chunkSize))
+            for ($index = 0; $index -lt $total; $index++) {
+              $offset = $index * $chunkSize
+              $length = [Math]::Min($chunkSize, $encoded.Length - $offset)
+              $chunk = if ($length -gt 0) { $encoded.Substring($offset, $length) } else { '' }
+              Write-Output "::error title=cargo-build-part$index-of$total::TITAN_LOG_GZIP_CHUNK:$chunk"
             }
           }

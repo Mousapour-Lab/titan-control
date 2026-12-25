@@ -137,7 +137,11 @@ fn module_notice(page: Page) -> &'static str {
 
 fn apply_snapshot(ui: &MainWindow, snapshot: &TelemetrySnapshot, is_stale: bool) {
     let stale_snapshot = if is_stale {
-        Some((*snapshot).clone().into_stale("last provider snapshot retained"))
+        Some(
+            (*snapshot)
+                .clone()
+                .into_stale("last provider snapshot retained"),
+        )
     } else {
         None
     };
@@ -221,10 +225,9 @@ fn format_percent(reading: Option<&SensorReading>) -> (String, String) {
             ) =>
         {
             match reading.value {
-                Some(value) if value.is_finite() => (
-                    format!("{value:.0}%"),
-                    status_label(&reading.status),
-                ),
+                Some(value) if value.is_finite() => {
+                    (format!("{value:.0}%"), status_label(&reading.status))
+                }
                 _ => ("—".to_owned(), "Error · missing numeric value".to_owned()),
             }
         }
