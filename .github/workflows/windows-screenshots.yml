@@ -1,0 +1,193 @@
+name: Windows GUI feasibility probe
+
+# Isolated probe: launches the real titan-desktop.exe on a GitHub-hosted
+# Windows runner and checks whether its actual window can be captured.
+# It does not navigate pages and does not publish screenshots as deliverables.
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - arena/ec306f22-titan-control
+    paths:
+      - .github/workflows/windows-screenshots.yml
+
+permissions:
+  contents: read
+
+jobs:
+  gui-probe:
+    name: Windows GUI probe
+    runs-on: windows-2022
+    timeout-minutes: 45
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Install Rust stable
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-pc-windows-msvc
+
+      - name: Initialize MSVC environment
+        uses: ilammy/msvc-dev-cmd@v1
+
+      - name: Build release executable
+        shell: pwsh
+        run: cargo build --release --workspace --locked --target x86_64-pc-windows-msvc
+
+      - name: Probe interactive desktop and capture real window
+        id: probe
+        shell: pwsh
+        env:
+          SLINT_BACKEND: winit-software
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $out = Join-Path $env:GITHUB_WORKSPACE 'probe-output'
+          New-Item -ItemType Directory -Force -Path $out | Out-Null
+          $m = [ordered]@{}
+          $checks = [ordered]@{}
+          $pass = $true
+          $app = $null
+          $m.started_utc = (Get-Date).ToUniversalTime().ToString('o')
+          $m.commit = $env:GITHUB_SHA
+          $m.runner_name = $env:RUNNER_NAME
+          $m.slint_backend = $env:SLINT_BACKEND
+          $os = Get-CimInstance Win32_OperatingSystem
+          $m.os_caption = $os.Caption
+          $m.os_version = $os.Version
+          $m.os_build = $os.BuildNumber
+          $m.user = $env:USERNAME
+          $m.session_name_env = $env:SESSIONNAME
+          $m.session_id = (Get-Process -Id $PID).SessionId
+          $m.query_user = ((query user 2>&1) | Out-String).Trim()
+
+          try {
+            Add-Type -AssemblyName System.Windows.Forms
+            Add-Type -AssemblyName System.Drawing
+            Add-Type -TypeDefinition @'
+            using System;
+            using System.Runtime.InteropServices;
+            public class TitanWin {
+              [StructLayout(LayoutKind.Sequential)]
+              public struct RECT { public int Left, Top, Right, Bottom; }
+              [DllImport("user32.dll")] public static extern bool SetProcessDPIAware();
+              [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr h, out RECT r);
+              public static RECT Rect(IntPtr h) { RECT r; GetWindowRect(h, out r); return r; }
+              [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr h);
+              [DllImport("user32.dll")] public static extern bool IsIconic(IntPtr h);
+              [DllImport("user32.dll")] public static extern IntPtr GetDC(IntPtr h);
+              [DllImport("user32.dll")] public static extern int ReleaseDC(IntPtr h, IntPtr dc);
+              [DllImport("gdi32.dll")] public static extern int GetDeviceCaps(IntPtr dc, int index);
+            }
+          '@
+            [void][TitanWin]::SetProcessDPIAware()
+
+            $m.user_interactive = [Environment]::UserInteractive
+            $checks.user_interactive = [Environment]::UserInteractive -and ($m.session_id -ne 0)
+
+            $vs = [System.Windows.Forms.SystemInformation]::VirtualScreen
+            $m.virtual_screen = "$($vs.Width)x$($vs.Height) at $($vs.X),$($vs.Y)"
+            $m.primary_screen = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds.ToString()
+            $hdc = [TitanWin]::GetDC([IntPtr]::Zero)
+            $m.dpi_x = [TitanWin]::GetDeviceCaps($hdc, 88)
+            [void][TitanWin]::ReleaseDC([IntPtr]::Zero, $hdc)
+            $checks.screen_available = ($vs.Width -gt 0 -and $vs.Height -gt 0)
+
+            $exe = Join-Path $env:GITHUB_WORKSPACE 'target/x86_64-pc-windows-msvc/release/titan-desktop.exe'
+            $m.exe_relative_path = 'target/x86_64-pc-windows-msvc/release/titan-desktop.exe'
+            $checks.exe_exists = Test-Path -Path $exe -PathType Leaf
+            if (-not $checks.exe_exists) { throw "release executable not found" }
+            $m.exe_bytes = (Get-Item $exe).Length
+            $m.exe_sha256 = (Get-FileHash -Algorithm SHA256 -Path $exe).Hash
+
+            $app = Start-Process -FilePath $exe -PassThru `
+              -RedirectStandardError (Join-Path $out 'app-stderr.log')
+            $m.app_pid = $app.Id
+
+            $window = [IntPtr]::Zero
+            $title = ''
+            for ($i = 0; $i -lt 60; $i++) {
+              Start-Sleep -Seconds 1
+              $app.Refresh()
+              if ($app.HasExited) { break }
+              if ($app.MainWindowHandle -ne [IntPtr]::Zero) {
+                $window = $app.MainWindowHandle
+                $title = $app.MainWindowTitle
+                if ($title -eq 'TITAN Control') { break }
+              }
+            }
+            $m.window_title = $title
+            $m.app_exited_before_window = $app.HasExited
+            $checks.app_launched = (-not $app.HasExited)
+            $checks.window_found = ($window -ne [IntPtr]::Zero -and $title -eq 'TITAN Control')
+
+            if ($checks.window_found) {
+              # Let telemetry and first paint settle; the app has a 1 s UI timer.
+              Start-Sleep -Seconds 8
+              $app.Refresh()
+              $checks.app_still_running_after_settle = (-not $app.HasExited)
+              $m.foreground_set = [TitanWin]::SetForegroundWindow($window)
+              Start-Sleep -Seconds 2
+              $rect = [TitanWin]::Rect($window)
+              $w = $rect.Right - $rect.Left
+              $h = $rect.Bottom - $rect.Top
+              $m.window_rect = "$($rect.Left),$($rect.Top) $($w)x$($h)"
+              $m.window_iconic = [TitanWin]::IsIconic($window)
+              $checks.window_size_nonzero = ($w -gt 0 -and $h -gt 0)
+
+              if ($checks.window_size_nonzero) {
+                $bmp = New-Object System.Drawing.Bitmap $w, $h
+                $g = [System.Drawing.Graphics]::FromImage($bmp)
+                $g.CopyFromScreen($rect.Left, $rect.Top, 0, 0, (New-Object System.Drawing.Size $w, $h))
+                $g.Dispose()
+                $png = Join-Path $out 'probe-window.png'
+                $bmp.Save($png, [System.Drawing.Imaging.ImageFormat]::Png)
+
+                $total = 0; $nonBlack = 0; $colors = @{}
+                for ($y = 0; $y -lt $h; $y += 8) {
+                  for ($x = 0; $x -lt $w; $x += 8) {
+                    $c = $bmp.GetPixel($x, $y)
+                    $total++
+                    if ($c.R -gt 16 -or $c.G -gt 16 -or $c.B -gt 16) { $nonBlack++ }
+                    $colors["$([int]($c.R -shr 4)),$([int]($c.G -shr 4)),$([int]($c.B -shr 4))"] = 1
+                  }
+                }
+                $bmp.Dispose()
+                $m.sampled_pixels = $total
+                $m.non_black_ratio = [math]::Round($nonBlack / $total, 4)
+                $m.distinct_quantized_colors = $colors.Count
+                $checks.capture_non_black = ($nonBlack / $total -ge 0.05)
+                $checks.capture_varied_content = ($colors.Count -ge 32)
+                $m.capture_thresholds = 'non_black_ratio >= 0.05 and distinct_quantized_colors >= 32 (sampled every 8 px)'
+              }
+            }
+          }
+          catch {
+            $m.error = $_.Exception.Message
+            $pass = $false
+          }
+          finally {
+            if ($app -ne $null -and -not $app.HasExited) {
+              [void]$app.CloseMainWindow()
+              if (-not $app.WaitForExit(5000)) { $app.Kill(); [void]$app.WaitForExit(5000) }
+            }
+            $m.app_exit_code = if ($app -ne $null -and $app.HasExited) { $app.ExitCode } else { 'not_started_or_unknown' }
+            $m.checks = $checks
+            foreach ($v in $checks.Values) { if (-not $v) { $pass = $false } }
+            if ($checks.Count -eq 0) { $pass = $false }
+            $m.overall_probe_passed = $pass
+            $m.finished_utc = (Get-Date).ToUniversalTime().ToString('o')
+            $m | ConvertTo-Json -Depth 5 | Set-Content -Path (Join-Path $out 'probe-manifest.json') -Encoding UTF8
+            Get-Content (Join-Path $out 'probe-manifest.json') | Write-Output
+            if (-not $pass) { exit 1 }
+          }
+
+      - name: Upload probe evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: titan-windows-gui-probe
+          path: probe-output/
+          if-no-files-found: warn
+          retention-days: 7
