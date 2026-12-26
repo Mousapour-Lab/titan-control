@@ -157,14 +157,14 @@
 - آرشیو: [TITAN_Control_Project_Archive](https://drive.google.com/drive/folders/1LHqxeBrKLaRtAeYtz8wBDe7uWzP-uUty) — ID `1LHqxeBrKLaRtAeYtz8wBDe7uWzP-uUty`; زیرپوشهٔ والد مستقلاً از Drive API تأیید شده است.
 - پوشه‌های اسناد: [00_Project_Governance](https://drive.google.com/drive/folders/1G0F4VafuOzaBzHSagmQQSvUMM0U9gFFH), [01_Project_Ledger](https://drive.google.com/drive/folders/1Qe1EL49_JyOfUNiiixYY7ekVKuv8PESc), [02_Project_History](https://drive.google.com/drive/folders/1rgtuo68vTAb0CWMnNOQWSv482_yElRr7), [03_Product_Roadmap](https://drive.google.com/drive/folders/1sz543lLb5LxttdipoXr16DXutj0I3Fkv), [04_Evidence](https://drive.google.com/drive/folders/1rzY5c2XYV1WOkc5xT-TcA2TnrYbuuLh_), [06_Decisions_Permissions](https://drive.google.com/drive/folders/13QTYrSmoA8aWZubLpVbZg0VwiphQ9rGY), [07_Issues_Risks](https://drive.google.com/drive/folders/1r_mvc3FH3uI185OjJsxDudw7OmolIRQJ).
 - هفت فایل نسخه‌دار اولیه، با نام‌های `PROJECT_LEDGER_20261226_v1.md`, `PROJECT_HISTORY_20261226_v1.md`, `EVIDENCE_AND_LIMITATIONS_20261226_v1.md`, `PRODUCT_ROADMAP_20261226_v1.md`, `DECISIONS_AND_PERMISSIONS_20261226_v1.md`, `KNOWN_ISSUES_AND_RISKS_20261226_v1.md`, `SOURCE_INDEX_20261226_v1.md`, از API با metadata واقعی تأیید شدند؛ جزییات ID/link/parent/size/MD5/SHA-256 در `/tmp/titan-doc-archive/drive-final-docs-v1.json` و verification dump ثبت شده است.
-- [LIVE VERIFIED] این نسخه‌ها snapshot commit اول مستندات‌اند؛ نسخه‌های نهایی با Source Index تکمیل‌شده در همین archive با نام جدید افزوده می‌شوند؛ فایل قبلی حذف یا overwrite نمی‌شود.
+- [LIVE VERIFIED] این نسخه‌ها snapshot commit اول مستندات‌اند؛ نسخه‌های تکمیلی v2 با نام جدید در همین archive قرار گرفته‌اند؛ Source Index نهایی و manifest تکمیلی نیز در این تکمیل نهایی افزوده می‌شوند. فایل‌های قبلی حذف یا overwrite نمی‌شوند.
 - Manifest نخست آرشیو ۵۰ فایل اولیه: https://drive.google.com/file/d/1b81hEzJaWnjkHUaKgoqH-Xf9wY_CRdF7/view?usp=drivesdk. این manifest محتوای uploadهای بعدی را شامل نمی‌شود؛ برای نسخه‌های نهایی به manifest افزودهٔ جداگانه در پوشهٔ Evidence رجوع شود.
 
 ## ۹) تحویل نهایی این بسته
 
 - فایل‌های محلی: `/tmp/titan-doc-archive/output/docs/project-governance/`.
 - فایل‌های GitHub: هفت سند زیر `docs/project-governance/` در branch مستقل و PR #4 فوق؛ هیچ merge، source-code change، workflow change یا اجرا انجام نشد.
-- آرشیو Drive: پوشه و هفت نسخهٔ اولیهٔ تأییدشدهٔ بالا؛ نسخه‌های نهایی و checksum manifest افزوده در همان آرشیو با نام نسخه‌دار نگهداری می‌شوند.
+- آرشیو Drive: پوشه و هفت نسخهٔ اولیهٔ تأییدشدهٔ بالا؛ نسخه‌های v2 هفت سند و manifest checksum تکمیلی با نام نسخه‌دار در همان آرشیو نگهداری می‌شوند؛ نسخه‌های v1 حذف یا overwrite نشده‌اند.
 - `INC-001 — OPEN / UNRESOLVED` باز می‌ماند؛ هیچ انتساب قطعی به `1cb3ffff...` داده نشده است.
 
 ## ۱۰) تکمیل نهایی انتشار و نسخه‌های Drive — ۲۰۲۶-۱۲-۲۶
@@ -172,12 +172,12 @@
 ### GitHub
 
 - [LIVE VERIFIED] PR مستنداتی: https://github.com/Mousapour-Lab/titan-control/pull/4 — branch `docs/titan-master-documentation-20261226`، base `main` با SHA `0011fc76670c8da8fa417dab4bfa1120adf2e8da`. PR هنگام بررسی باز و ادغام‌نشده بود؛ PR API دقیقاً هفت Markdown زیر `docs/project-governance/` را نشان داد.
-- [LIVE VERIFIED] commit تکمیلی `1afe28724da034ce877f364bd04f625c1a0325d2`: https://github.com/Mousapour-Lab/titan-control/commit/1afe28724da034ce877f364bd04f625c1a0325d2 — پیام دارای `[skip ci]`. Actions API برای این SHA صفر workflow run برگرداند. این commit پنج سند را با وضعیت PR و آرشیو تکمیل کرد؛ push بعدی فقط Source Index را به‌روزرسانی می‌کند.
+- [LIVE VERIFIED] commit تکمیلی `1afe28724da034ce877f364bd04f625c1a0325d2`: https://github.com/Mousapour-Lab/titan-control/commit/1afe28724da034ce877f364bd04f625c1a0325d2 — پیام دارای `[skip ci]`. Actions API برای این SHA صفر workflow run برگرداند. این commit پنج سند را با وضعیت PR و آرشیو تکمیل کرد؛ Source Index در commit docs-only بعدی همین PR به‌روزرسانی شد.
 - [LIVE VERIFIED] Source Index نهایی پس از انتشار در همین branch/PR نگهداری می‌شود. لینک PR بالا مرجع زندهٔ SHA نهایی است. هیچ merge انجام نشده و PR #3 دست‌نخورده مانده است.
 
 ### فایل‌های نسخه‌دار تأییدشده در Drive
 
-پوشهٔ آرشیو: https://drive.google.com/drive/folders/1LHqxeBrKLaRtAeYtz8wBDe7uWzP-uUty . هر شش فایل زیر با Drive API از نظر ID، نام، MIME `text/markdown`، parent، لینک، اندازه و MD5 تأیید شده‌اند. SHA-256 در manifest تکمیلی ثبت می‌شود.
+پوشهٔ آرشیو: https://drive.google.com/drive/folders/1LHqxeBrKLaRtAeYtz8wBDe7uWzP-uUty . شش فایل زیر با Drive API از نظر ID، نام، MIME `text/markdown`، parent، لینک، اندازه و MD5 تأیید شده‌اند. SHA-256 در manifest تکمیلی ثبت می‌شود.
 
 | سند | فایل Drive | لینک مستقیم |
 |---|---|---|
