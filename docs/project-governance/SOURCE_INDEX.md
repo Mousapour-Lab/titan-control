@@ -112,12 +112,12 @@
 
 ### فایل‌های Drive و verification
 
-فایل‌های اصلی موجود در Drive در زمان این snapshot: `PROJECT_LEDGER.md` (ID `1ARgT-yeHb5eiw5FB-sG0t3a1KaOioLe8`), `PROJECT_HISTORY.md` (`1BKXgg7ak8Di25IcT4H2b9xU_fYFactRa`), `PRODUCT_ROADMAP.md` (`1XepYMnHbVvIt8QCI1yhhaUZ5lH-PmX8W`), `EVIDENCE_AND_LIMITATIONS.md` (`1jOs41kxLSIAKacxn1_ojALEG0AHt8epD`), `DECISIONS_AND_PERMISSIONS.md` (`1aNhdZ0d7XXI7ei1xgiW3ULAm7KsRoFNV`) و `KNOWN_ISSUES_AND_RISKS.md` (`1I1uijMKPXaDgx6Lmz_RAPsVzei6Kdqzo`). لینک مستقیم هر سند از طریق ID در `drive-api-verification.ndjson` محلی و فایل manifest زیر قابل دسترسی است.
+Snapshot تاریخی نسخه‌های اولیهٔ Drive (پیش از نسخه‌های تکمیلی): `PROJECT_LEDGER.md` (ID `1ARgT-yeHb5eiw5FB-sG0t3a1KaOioLe8`), `PROJECT_HISTORY.md` (`1BKXgg7ak8Di25IcT4H2b9xU_fYFactRa`), `PRODUCT_ROADMAP.md` (`1XepYMnHbVvIt8QCI1yhhaUZ5lH-PmX8W`), `EVIDENCE_AND_LIMITATIONS.md` (`1jOs41kxLSIAKacxn1_ojALEG0AHt8epD`), `DECISIONS_AND_PERMISSIONS.md` (`1aNhdZ0d7XXI7ei1xgiW3ULAm7KsRoFNV`) و `KNOWN_ISSUES_AND_RISKS.md` (`1I1uijMKPXaDgx6Lmz_RAPsVzei6Kdqzo`). لینک مستقیم هر سند از طریق ID در `drive-api-verification.ndjson` محلی و فایل manifest زیر قابل دسترسی است.
 
 - راهنمای آرشیو: `ARCHIVE_README_FA.md`, ID `1XwzHXpPNV3KPxiedjHSopZiNq4-gbaWm`, https://docs.google.com/document/d/1XwzHXpPNV3KPxiedjHSopZiNq4-gbaWm/edit?usp=drivesdk&ouid=114163414110616951660&rtpof=true&sd=true.
 - گزارش Milestone 2 تاریخی: ID `18WaC0ynwQK3lAPAEV6uolSanjthB_rI-`, https://drive.google.com/file/d/18WaC0ynwQK3lAPAEV6uolSanjthB_rI-/view?usp=drivesdk.
 - [LIVE VERIFIED] Manifest جامع ۴۹ فایل اول (نام، ID، پوشهٔ parent، webViewLink، size، MD5، SHA-256 محلی): ID `1b81hEzJaWnjkHUaKgoqH-Xf9wY_CRdF7`, https://drive.google.com/file/d/1b81hEzJaWnjkHUaKgoqH-Xf9wY_CRdF7/view?usp=drivesdk. خود manifest نیز با Drive GET تأیید شد؛ اندازه 31,386 bytes، MD5 `491dce4d9de3bc1282bd53943107122c`, SHA-256 محلی `ce368a7058f48478d61775775871227d4cd20020b79b8cbfcad323eb1fe43f9f`.
-- [LIVE VERIFIED] شمار فایل‌های موجود پس از بارگذاری manifest: ۵۰؛ توزیع پوشه‌ای `00=1, 01=1, 02=20, 03=3, 04=3, 05=19, 06=1, 07=1, 08=1`. بستهٔ نخست شامل ۶ سند اصلی (به‌جز SOURCE_INDEX)، README آرشیو، ۳۳ گزارش تاریخی و ۹ فایل evidence بود. Source Index و نسخه‌های نهایی مستندات هنوز باید افزوده شوند.
+- [LIVE VERIFIED] در لحظهٔ ثبت snapshot نخست، شمار فایل‌ها پس از بارگذاری manifest برابر ۵۰ بود؛ توزیع پوشه‌ای `00=1, 01=1, 02=20, 03=3, 04=3, 05=19, 06=1, 07=1, 08=1`. آن بسته شامل ۶ سند اصلی (به‌جز SOURCE_INDEX)، README آرشیو، ۳۳ گزارش تاریخی و ۹ فایل evidence بود. این شمارش فقط snapshot تاریخی است؛ Source Index و نسخه‌های تکمیلی بعداً افزوده شدند و در بخش‌های ۸ و ۱۰ ثبت شده‌اند.
 - [LIVE VERIFIED] فایل‌های قبلی حفظ شدند؛ هیچ فایل Drive حذف یا overwrite نشده است. API verification و checksum manifest در مسیر محلی `/tmp/titan-doc-archive/drive-api-verification.ndjson` و `/tmp/titan-doc-archive/output/DRIVE_ARCHIVE_MANIFEST_20261226.json` نیز موجودند.
 
 ## ۵) Task Card و تاریخچهٔ مالک
@@ -156,15 +156,15 @@
 
 - آرشیو: [TITAN_Control_Project_Archive](https://drive.google.com/drive/folders/1LHqxeBrKLaRtAeYtz8wBDe7uWzP-uUty) — ID `1LHqxeBrKLaRtAeYtz8wBDe7uWzP-uUty`; زیرپوشهٔ والد مستقلاً از Drive API تأیید شده است.
 - پوشه‌های اسناد: [00_Project_Governance](https://drive.google.com/drive/folders/1G0F4VafuOzaBzHSagmQQSvUMM0U9gFFH), [01_Project_Ledger](https://drive.google.com/drive/folders/1Qe1EL49_JyOfUNiiixYY7ekVKuv8PESc), [02_Project_History](https://drive.google.com/drive/folders/1rgtuo68vTAb0CWMnNOQWSv482_yElRr7), [03_Product_Roadmap](https://drive.google.com/drive/folders/1sz543lLb5LxttdipoXr16DXutj0I3Fkv), [04_Evidence](https://drive.google.com/drive/folders/1rzY5c2XYV1WOkc5xT-TcA2TnrYbuuLh_), [06_Decisions_Permissions](https://drive.google.com/drive/folders/13QTYrSmoA8aWZubLpVbZg0VwiphQ9rGY), [07_Issues_Risks](https://drive.google.com/drive/folders/1r_mvc3FH3uI185OjJsxDudw7OmolIRQJ).
-- هفت فایل نسخه‌دار اولیه، با نام‌های `PROJECT_LEDGER_20261226_v1.md`, `PROJECT_HISTORY_20261226_v1.md`, `EVIDENCE_AND_LIMITATIONS_20261226_v1.md`, `PRODUCT_ROADMAP_20261226_v1.md`, `DECISIONS_AND_PERMISSIONS_20261226_v1.md`, `KNOWN_ISSUES_AND_RISKS_20261226_v1.md`, `SOURCE_INDEX_20261226_v1.md`, از API با metadata واقعی تأیید شدند؛ جزییات ID/link/parent/size/MD5/SHA-256 در `/tmp/titan-doc-archive/drive-final-docs-v1.json` و verification dump ثبت شده است.
-- [LIVE VERIFIED] این نسخه‌ها snapshot commit اول مستندات‌اند؛ نسخه‌های تکمیلی v2 با نام جدید در همین archive قرار گرفته‌اند؛ Source Index نهایی و manifest تکمیلی نیز در این تکمیل نهایی افزوده می‌شوند. فایل‌های قبلی حذف یا overwrite نمی‌شوند.
+- هفت فایل نسخه‌دار اولیه (`*_20261226_v1.md`) از API تأیید شدند؛ جزئیات metadata در `/tmp/titan-doc-archive/drive-final-docs-v1.json` و verification dump ثبت شده است. نسخه‌های v1 حفظ شدند.
+- [LIVE VERIFIED] این نسخه‌ها snapshot commit اول مستندات‌اند. شش نسخهٔ تکمیلی v2، Source Index نسخهٔ v3، شش نسخهٔ نهایی v3 و Source Index نسخهٔ v4 با نام‌های جدید افزوده شده‌اند؛ manifest checksum نهایی نیز جداگانه در `04_Evidence` ثبت می‌شود. فایل‌های قبلی حذف یا overwrite نشده‌اند.
 - Manifest نخست آرشیو ۵۰ فایل اولیه: https://drive.google.com/file/d/1b81hEzJaWnjkHUaKgoqH-Xf9wY_CRdF7/view?usp=drivesdk. این manifest محتوای uploadهای بعدی را شامل نمی‌شود؛ برای نسخه‌های نهایی به manifest افزودهٔ جداگانه در پوشهٔ Evidence رجوع شود.
 
 ## ۹) تحویل نهایی این بسته
 
 - فایل‌های محلی: `/tmp/titan-doc-archive/output/docs/project-governance/`.
-- فایل‌های GitHub: هفت سند زیر `docs/project-governance/` در branch مستقل و PR #4 فوق؛ هیچ merge، source-code change، workflow change یا اجرا انجام نشد.
-- آرشیو Drive: پوشه و هفت نسخهٔ اولیهٔ تأییدشدهٔ بالا؛ نسخه‌های v2 هفت سند و manifest checksum تکمیلی با نام نسخه‌دار در همان آرشیو نگهداری می‌شوند؛ نسخه‌های v1 حذف یا overwrite نشده‌اند.
+- فایل‌های GitHub: هفت سند زیر `docs/project-governance/` در branch مستقل و PR #4 فوق؛ هیچ merge، source-code change یا workflow change انجام نشد و هیچ CI/Workflow/Product test اجرا نشده است.
+- آرشیو Drive: پوشه و نسخه‌های نام‌دار v1، v2 و نسخه‌های نهایی v3/v4؛ نسخه‌های قدیمی حذف یا overwrite نشده‌اند. Manifest checksum نهایی نیز به‌صورت فایل جداگانه در `04_Evidence` قرار می‌گیرد.
 - `INC-001 — OPEN / UNRESOLVED` باز می‌ماند؛ هیچ انتساب قطعی به `1cb3ffff...` داده نشده است.
 
 ## ۱۰) تکمیل نهایی انتشار و نسخه‌های Drive — ۲۰۲۶-۱۲-۲۶
@@ -190,4 +190,28 @@
 | `KNOWN_ISSUES_AND_RISKS` | `KNOWN_ISSUES_AND_RISKS_20261226_v2.md` | https://docs.google.com/document/d/18fb-qDsnC1Df7z4oXn1n_9L4L8sWQ6gF/edit?usp=drivesdk&ouid=114163414110616951660&rtpof=true&sd=true |
 
 
-نسخهٔ نهایی Source Index با نام `SOURCE_INDEX_20261226_v3.md` در پوشهٔ `00_Project_Governance` قرار دارد و با Drive API تأیید شده است. Manifest checksum تکمیلی، ID و لینک و checksum هر هفت فایل نهایی را ثبت می‌کند. نسخه‌های قبلی حفظ می‌شوند.
+نسخهٔ `SOURCE_INDEX_20261226_v3.md` یک snapshot میانی در پوشهٔ `00_Project_Governance` است؛ ID `1TkFZMwo0hQf6p7YLhLrNjoC9JRb79WQF` و metadata آن با Drive API تأیید شد. نسخهٔ جاری v4 و manifest تکمیلی در بخش ۱۱ ثبت می‌شوند؛ نسخه‌های قبلی حفظ شده‌اند.
+
+## ۱۱) وضعیت نهایی پس از اصلاحات و کنترل انتشار — ۲۰۲۶-۱۲-۲۶
+
+### GitHub و PR #4
+
+- [LIVE VERIFIED] commit به‌روزرسانی شش سند: `470b7a27d8e86b5574ff7d6d39949754836f9f50` — https://github.com/Mousapour-Lab/titan-control/commit/470b7a27d8e86b5574ff7d6d39949754836f9f50 . پیام commit شامل `[skip ci]` است؛ Actions API برای این SHA صفر run گزارش کرد.
+- [LIVE VERIFIED] PR #4: https://github.com/Mousapour-Lab/titan-control/pull/4 — باز و ادغام‌نشده؛ branch `docs/titan-master-documentation-20261226`، base `main`، هفت مسیر مجاز. `main` در SHA `0011fc76670c8da8fa417dab4bfa1120adf2e8da` ماند؛ PR #3 دست‌نخورده است.
+- [LIVE VERIFIED] commit قبلی branch `51ac7d23713460d8a70ca93ca4ab7f3df955eb6f` نیز `[skip ci]` داشت و برایش صفر workflow run ثبت شده بود. سایر commitها در بخش ۱۰ آمده‌اند.
+
+### شش سند نهایی v3 در Drive
+
+همهٔ موارد با `gws drive files get` بررسی شدند: ID/name/parent/webViewLink/MIME/size/MD5 با metadata API منطبق‌اند؛ local MD5 و size نیز یکسان است. SHA-256 محلی این snapshot در `/tmp/titan-doc-archive/drive-final-docs-v3.json` آمده است.
+
+| سند | ID | لینک Drive | Size | MD5 |
+|---|---|---|---:|---|
+| `PROJECT_LEDGER_20261226_v3.md` | `1JEiTISHfM3nijQSpRqvJUPpDlencABBZ` | https://docs.google.com/document/d/1JEiTISHfM3nijQSpRqvJUPpDlencABBZ/edit?usp=drivesdk&ouid=114163414110616951660&rtpof=true&sd=true | 39127 | `3a7a44bb00185abaf6922fde6c44074b` |
+| `PROJECT_HISTORY_20261226_v3.md` | `1LrmQ2z3zM8lBUamkNGm1vKxocAa6R6bW` | https://docs.google.com/document/d/1LrmQ2z3zM8lBUamkNGm1vKxocAa6R6bW/edit?usp=drivesdk&ouid=114163414110616951660&rtpof=true&sd=true | 20703 | `04a64f10179820a6b38a85b00bc95af4` |
+| `EVIDENCE_AND_LIMITATIONS_20261226_v3.md` | `1DBJctpgR-507gXff_tMPJJpVRF9cnlgW` | https://docs.google.com/document/d/1DBJctpgR-507gXff_tMPJJpVRF9cnlgW/edit?usp=drivesdk&ouid=114163414110616951660&rtpof=true&sd=true | 34243 | `82e1f4b68b6945c49e424a98a498620b` |
+| `PRODUCT_ROADMAP_20261226_v3.md` | `1x7DASNF7U2_b73lHkPKe6zZABlNWCcvb` | https://docs.google.com/document/d/1x7DASNF7U2_b73lHkPKe6zZABlNWCcvb/edit?usp=drivesdk&ouid=114163414110616951660&rtpof=true&sd=true | 23121 | `dd97aae4f901781ab29e5ee87f97cf3d` |
+| `DECISIONS_AND_PERMISSIONS_20261226_v3.md` | `1AYDWnF3FR1HxGqFM-dnK9Ll-bfeyUc4T` | https://docs.google.com/document/d/1AYDWnF3FR1HxGqFM-dnK9Ll-bfeyUc4T/edit?usp=drivesdk&ouid=114163414110616951660&rtpof=true&sd=true | 16611 | `fc7da26bad2d75358f7636c3a518f2b7` |
+| `KNOWN_ISSUES_AND_RISKS_20261226_v3.md` | `15zYYgPKr56mJslzbSyMIwj1dlWZgRAwj` | https://docs.google.com/document/d/15zYYgPKr56mJslzbSyMIwj1dlWZgRAwj/edit?usp=drivesdk&ouid=114163414110616951660&rtpof=true&sd=true | 10994 | `a7e7672ead49a327796e2b96e167c043` |
+
+- [LIVE VERIFIED] Source Index snapshot فعلی نیز با نام نسخه‌دار مستقل در `00_Project_Governance` نگهداری می‌شود؛ نسخه‌های قبلی v1 تا v3 حفظ می‌شوند. Manifest checksum نهایی که هفت سند را پوشش می‌دهد، فایل جداگانه‌ای در `04_Evidence` است.
+- [LIVE VERIFIED] مسیر محلی metadata تأییدشده: `/tmp/titan-doc-archive/drive-final-docs-v3.json`; هیچ Drive item حذف یا overwrite نشد.
