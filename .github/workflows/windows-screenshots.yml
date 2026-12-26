@@ -1,9 +1,7 @@
 name: Windows GUI feasibility probe
 
-# Isolated probe: launches the real titan-desktop.exe on a GitHub-hosted
-# Windows runner and checks whether its actual window can be captured.
-# It does not navigate pages and does not publish screenshots as deliverables.
-
+# Runs the real desktop executable on the Windows runner. The probe records
+# independent results and uploads screenshots only when the actual window fits.
 on:
   workflow_dispatch:
   push:
@@ -36,76 +34,409 @@ jobs:
         shell: pwsh
         run: cargo build --release --workspace --locked --target x86_64-pc-windows-msvc
 
-      - name: Probe interactive desktop and capture real window
+      - name: Probe interactive desktop and capture real pages
         id: probe
         shell: pwsh
         env:
           SLINT_BACKEND: winit-software
         run: |
           $ErrorActionPreference = 'Stop'
+          if (Test-Path variable:PSNativeCommandUseErrorActionPreference) {
+            $PSNativeCommandUseErrorActionPreference = $false
+          }
           $out = Join-Path $env:GITHUB_WORKSPACE 'probe-output'
           New-Item -ItemType Directory -Force -Path $out | Out-Null
-          $m = [ordered]@{}
-          $checks = [ordered]@{}
-          $pass = $true
+          $manifestPath = Join-Path $out 'probe-manifest.json'
           $app = $null
-          $m.started_utc = (Get-Date).ToUniversalTime().ToString('o')
-          $m.commit = $env:GITHUB_SHA
-          $m.runner_name = $env:RUNNER_NAME
-          $m.slint_backend = $env:SLINT_BACKEND
-          $os = Get-CimInstance Win32_OperatingSystem
-          $m.os_caption = $os.Caption
-          $m.os_version = $os.Version
-          $m.os_build = $os.BuildNumber
-          $m.user = $env:USERNAME
-          $m.session_name_env = $env:SESSIONNAME
-          $m.session_id = (Get-Process -Id $PID).SessionId
-          $m.query_user = ((query user 2>&1) | Out-String).Trim()
+          $window = [IntPtr]::Zero
+          $originalMode = $null
+          $resolutionChanged = $false
+          $script:dpiScale = 1.0
+          $currentStep = ''
+          $stepNames = @(
+            'interactive_session', 'resolution_adjustment', 'executable_validation',
+            'app_launch', 'main_window_detection', 'window_geometry',
+            'overview_navigation', 'overview_capture', 'hardware_navigation', 'hardware_capture',
+            'app_shutdown', 'display_restore', 'manifest_write'
+          )
+          $steps = [ordered]@{}
+          foreach ($name in $stepNames) {
+            $steps[$name] = [ordered]@{
+              status = 'not_run'
+              detail = 'Not reached'
+              started_utc = $null
+              finished_utc = $null
+            }
+          }
+          $m = [ordered]@{
+            schema_version = 2
+            started_utc = (Get-Date).ToUniversalTime().ToString('o')
+            finished_utc = $null
+            commit = $env:GITHUB_SHA
+            runner_name = $env:RUNNER_NAME
+            os_caption = $null
+            os_version = $null
+            os_build = $null
+            slint_backend = $env:SLINT_BACKEND
+            evidence_context = [ordered]@{
+              evidence_scope = 'GitHub-hosted Windows runner UI only'
+              target_pc_hardware_verified = $false
+            }
+            session = [ordered]@{}
+            diagnostics = [ordered]@{}
+            executable = [ordered]@{}
+            display = [ordered]@{}
+            window = [ordered]@{}
+            navigation = [ordered]@{}
+            screenshots = [ordered]@{}
+            app = [ordered]@{}
+            steps = $steps
+            overall_probe_passed = $false
+            probe_exit_code = 1
+            fatal_error = $null
+          }
+
+          function Start-Step([string]$Name) {
+            $script:currentStep = $Name
+            $script:steps[$Name]['status'] = 'running'
+            $script:steps[$Name]['detail'] = 'In progress'
+            $script:steps[$Name]['started_utc'] = (Get-Date).ToUniversalTime().ToString('o')
+          }
+          function Finish-Step([string]$Name, [string]$Status, [string]$Detail) {
+            $script:steps[$Name]['status'] = $Status
+            $script:steps[$Name]['detail'] = $Detail
+            $script:steps[$Name]['finished_utc'] = (Get-Date).ToUniversalTime().ToString('o')
+            Write-Host "[probe] $Name = $Status :: $Detail"
+          }
+          function Get-ScreenSnapshot {
+            $primary = [System.Windows.Forms.Screen]::PrimaryScreen
+            $bounds = $primary.Bounds
+            $virtual = [System.Windows.Forms.SystemInformation]::VirtualScreen
+            return [ordered]@{
+              primary = [ordered]@{ x = $bounds.X; y = $bounds.Y; width = $bounds.Width; height = $bounds.Height }
+              virtual = [ordered]@{ x = $virtual.X; y = $virtual.Y; width = $virtual.Width; height = $virtual.Height }
+            }
+          }
+          function Test-RectInsideScreen($Rect, $Bounds) {
+            return ($Rect.Left -ge $Bounds.Left -and $Rect.Top -ge $Bounds.Top -and
+              $Rect.Right -le $Bounds.Right -and $Rect.Bottom -le $Bounds.Bottom)
+          }
+          function Capture-Page([string]$Page, [int]$PageId, [string]$FileName) {
+            $result = [ordered]@{
+              page = $Page
+              page_id = $PageId
+              page_title = $Page
+              path = "probe-output/$FileName"
+              attempted_at_utc = (Get-Date).ToUniversalTime().ToString('o')
+              captured_at_utc = $null
+              status = 'failed'
+              detail = $null
+              width = $null
+              height = $null
+              file_bytes = $null
+              sha256 = $null
+              png_signature_valid = $false
+              non_black_ratio = $null
+              distinct_quantized_colors = $null
+              foreground_confirmed = $false
+              navigation_confirmed = $false
+              window_rect = $script:m.window.rect
+              display_bounds = $script:m.window.primary_screen_bounds
+            }
+            $bitmap = $null
+            $graphics = $null
+            $checkBitmap = $null
+            try {
+              $navigationRecord = $script:m.navigation[$Page.ToLower()]
+              $result.navigation_confirmed = ($null -ne $navigationRecord -and $navigationRecord.confirmed)
+              if (-not $result.navigation_confirmed) {
+                $result.detail = 'The application log has not confirmed the requested active page; no screenshot was accepted.'
+                return $result
+              }
+              if ([TitanWin]::IsIconic($script:window)) { [void][TitanWin]::ShowWindow($script:window, 9) }
+              for ($i = 0; $i -lt 10; $i++) {
+                [void][TitanWin]::SetForegroundWindow($script:window)
+                Start-Sleep -Milliseconds 200
+                if ([TitanWin]::GetForegroundWindow() -eq $script:window) {
+                  $result.foreground_confirmed = $true
+                  break
+                }
+              }
+              if (-not $result.foreground_confirmed) {
+                $result.detail = 'The TITAN window could not be confirmed as the foreground window; no screenshot was accepted.'
+                return $result
+              }
+              $rect = [TitanWin]::Rect($script:window)
+              $bounds = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
+              $width = $rect.Right - $rect.Left
+              $height = $rect.Bottom - $rect.Top
+              $result.width = $width
+              $result.height = $height
+              if (-not (Test-RectInsideScreen $rect $bounds)) {
+                $result.detail = 'Window is not fully inside the primary display; no screenshot was taken.'
+                return $result
+              }
+              if ($width -le 0 -or $height -le 0) {
+                $result.detail = 'Window bounds have zero or negative dimensions.'
+                return $result
+              }
+              $path = Join-Path $out $FileName
+              $bitmap = [System.Drawing.Bitmap]::new($width, $height)
+              $graphics = [System.Drawing.Graphics]::FromImage($bitmap)
+              $graphics.CopyFromScreen(
+                $rect.Left, $rect.Top, 0, 0,
+                [System.Drawing.Size]::new($width, $height),
+                [System.Drawing.CopyPixelOperation]::SourceCopy
+              )
+              $bitmap.Save($path, [System.Drawing.Imaging.ImageFormat]::Png)
+              $graphics.Dispose(); $graphics = $null
+              $bitmap.Dispose(); $bitmap = $null
+
+              $bytes = [System.IO.File]::ReadAllBytes($path)
+              $signature = [byte[]](137,80,78,71,13,10,26,10)
+              $signatureValid = ($bytes.Length -ge 1000)
+              if ($signatureValid) {
+                for ($i = 0; $i -lt $signature.Length; $i++) {
+                  if ($bytes[$i] -ne $signature[$i]) { $signatureValid = $false; break }
+                }
+              }
+              $checkBitmap = [System.Drawing.Bitmap]::FromFile($path)
+              $imageWidth = $checkBitmap.Width
+              $imageHeight = $checkBitmap.Height
+              $total = 0
+              $nonBlack = 0
+              $colors = [System.Collections.Generic.HashSet[string]]::new()
+              for ($y = 0; $y -lt $checkBitmap.Height; $y += 8) {
+                for ($x = 0; $x -lt $checkBitmap.Width; $x += 8) {
+                  $pixel = $checkBitmap.GetPixel($x, $y)
+                  $total++
+                  if ($pixel.R -gt 16 -or $pixel.G -gt 16 -or $pixel.B -gt 16) { $nonBlack++ }
+                  $null = $colors.Add("$([int]($pixel.R -shr 4)),$([int]($pixel.G -shr 4)),$([int]($pixel.B -shr 4))")
+                }
+              }
+              $checkBitmap.Dispose(); $checkBitmap = $null
+              $ratio = if ($total -gt 0) { [math]::Round($nonBlack / $total, 4) } else { 0 }
+              $valid = ($signatureValid -and
+                $imageWidth -eq $width -and $imageHeight -eq $height -and
+                $ratio -ge 0.05 -and $colors.Count -ge 32)
+              $result.captured_at_utc = (Get-Date).ToUniversalTime().ToString('o')
+              $result.width = $imageWidth
+              $result.height = $imageHeight
+              $result.file_bytes = $bytes.Length
+              $result.sha256 = (Get-FileHash -Algorithm SHA256 -Path $path).Hash
+              $result.png_signature_valid = $signatureValid
+              $result.non_black_ratio = $ratio
+              $result.distinct_quantized_colors = $colors.Count
+              if ($valid) {
+                $result.status = 'passed'
+                $result.detail = 'PNG signature, dimensions, file size, non-black ratio, and color variation passed.'
+              } else {
+                $result.detail = 'PNG validation failed: image must be a non-empty PNG with expected dimensions and visible varied content.'
+              }
+              return $result
+            } catch {
+              $result.captured_at_utc = (Get-Date).ToUniversalTime().ToString('o')
+              $result.detail = $_.Exception.Message
+              return $result
+            } finally {
+              if ($graphics -ne $null) { $graphics.Dispose() }
+              if ($bitmap -ne $null) { $bitmap.Dispose() }
+              if ($checkBitmap -ne $null) { $checkBitmap.Dispose() }
+            }
+          }
+
+          function Invoke-PageNavigation([string]$Page, [int]$PageId, [int]$LogicalX, [int]$LogicalY, [string]$LogPath) {
+            $scale = $script:dpiScale
+            $x = [int][math]::Round($LogicalX * $scale)
+            $y = [int][math]::Round($LogicalY * $scale)
+            $sent = [TitanWin]::ClickClientPoint($script:window, $x, $y)
+            $result = [ordered]@{
+              page = $Page
+              page_id = $PageId
+              client_point_logical = [ordered]@{ x = $LogicalX; y = $LogicalY }
+              dpi_scale_factor = $scale
+              client_point_physical = [ordered]@{ x = $x; y = $y }
+              click_sent = $sent
+              confirmed = $false
+              confirmation_source = 'app-stderr.log: navigation changed with matching page title'
+              log_line = $null
+            }
+            if ($sent) {
+              for ($i = 0; $i -lt 20; $i++) {
+                Start-Sleep -Milliseconds 500
+                if (Test-Path $LogPath) {
+                  $line = Get-Content -Path $LogPath -ErrorAction SilentlyContinue | Where-Object {
+                    $_ -match ('"page"\s*:\s*"' + [regex]::Escape($Page) + '"') -and $_ -match '"message"\s*:\s*"navigation changed"'
+                  } | Select-Object -Last 1
+                  if ($line) { $result.confirmed = $true; $result.log_line = $line; break }
+                }
+              }
+            }
+            return $result
+          }
+
+          # Capture diagnostic output and its native exit code immediately.
+          # This diagnostic is recorded but never controls the Probe result.
+          try {
+            $queryExe = Join-Path $env:SystemRoot 'System32\query.exe'
+            if (Test-Path $queryExe) {
+              $queryOutput = & $queryExe user 2>&1
+              $queryExitCode = $LASTEXITCODE
+              $m.diagnostics.query_user_output = (@($queryOutput) -join "`n").Trim()
+              $m.diagnostics.query_user_exit_code = [int]$queryExitCode
+            } else {
+              $m.diagnostics.query_user_output = 'query.exe not found'
+              $m.diagnostics.query_user_exit_code = $null
+            }
+          } catch {
+            $m.diagnostics.query_user_output = $_.Exception.Message
+            $m.diagnostics.query_user_exit_code = $null
+          }
 
           try {
+            try {
+              $os = Get-CimInstance Win32_OperatingSystem -ErrorAction Stop
+              $m.os_caption = $os.Caption
+              $m.os_version = $os.Version
+              $m.os_build = $os.BuildNumber
+            } catch {
+              $m.os_metadata_error = $_.Exception.Message
+            }
+            $m.session.user = $env:USERNAME
+            $m.session.name_env = $env:SESSIONNAME
+            $m.session.id = (Get-Process -Id $PID).SessionId
+            $m.session.user_interactive = [Environment]::UserInteractive
+
             Add-Type -AssemblyName System.Windows.Forms
             Add-Type -AssemblyName System.Drawing
             Add-Type -TypeDefinition @'
-            using System;
-            using System.Runtime.InteropServices;
-            public class TitanWin {
-              [StructLayout(LayoutKind.Sequential)]
-              public struct RECT { public int Left, Top, Right, Bottom; }
-              [DllImport("user32.dll")] public static extern bool SetProcessDPIAware();
-              [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr h, out RECT r);
-              public static RECT Rect(IntPtr h) { RECT r; GetWindowRect(h, out r); return r; }
-              [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr h);
-              [DllImport("user32.dll")] public static extern bool IsIconic(IntPtr h);
-              [DllImport("user32.dll")] public static extern IntPtr GetDC(IntPtr h);
-              [DllImport("user32.dll")] public static extern int ReleaseDC(IntPtr h, IntPtr dc);
-              [DllImport("gdi32.dll")] public static extern int GetDeviceCaps(IntPtr dc, int index);
+          using System;
+          using System.Runtime.InteropServices;
+          public class TitanWin {
+            [StructLayout(LayoutKind.Sequential)]
+            public struct RECT { public int Left, Top, Right, Bottom; }
+            [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+            public struct DEVMODE {
+              [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 32)] public string dmDeviceName;
+              public short dmSpecVersion, dmDriverVersion, dmSize, dmDriverExtra;
+              public int dmFields;
+              public int dmPositionX, dmPositionY, dmDisplayOrientation, dmDisplayFixedOutput;
+              public short dmColor, dmDuplex, dmYResolution, dmTTOption, dmCollate;
+              [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 32)] public string dmFormName;
+              public short dmLogPixels;
+              public int dmBitsPerPel, dmPelsWidth, dmPelsHeight, dmDisplayFlags, dmDisplayFrequency;
+              public int dmICMMethod, dmICMIntent, dmMediaType, dmDitherType, dmReserved1, dmReserved2;
+              public int dmPanningWidth, dmPanningHeight;
             }
+            [StructLayout(LayoutKind.Sequential)] public struct POINT { public int X, Y; }
+            [DllImport("user32.dll")] public static extern bool SetProcessDPIAware();
+            [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr h, out RECT r);
+            public static RECT Rect(IntPtr h) { RECT r; GetWindowRect(h, out r); return r; }
+            [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr h);
+            [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
+            [DllImport("user32.dll")] public static extern bool IsIconic(IntPtr h);
+            [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr h, int command);
+            [DllImport("user32.dll")] public static extern bool SetWindowPos(IntPtr h, IntPtr after, int x, int y, int cx, int cy, uint flags);
+            [DllImport("user32.dll")] public static extern bool GetClientRect(IntPtr h, out RECT r);
+            [DllImport("user32.dll")] public static extern bool ClientToScreen(IntPtr h, ref POINT p);
+            [DllImport("user32.dll")] public static extern bool SetCursorPos(int x, int y);
+            [DllImport("user32.dll")] public static extern void mouse_event(uint flags, uint dx, uint dy, uint data, UIntPtr extra);
+            [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern bool EnumDisplaySettings(string device, int modeNum, ref DEVMODE mode);
+            [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern int ChangeDisplaySettings(ref DEVMODE mode, int flags);
+            [DllImport("user32.dll")] public static extern IntPtr GetDC(IntPtr h);
+            [DllImport("user32.dll")] public static extern int ReleaseDC(IntPtr h, IntPtr dc);
+            [DllImport("gdi32.dll")] public static extern int GetDeviceCaps(IntPtr dc, int index);
+            public static DEVMODE ReadCurrentMode() {
+              DEVMODE m = new DEVMODE();
+              m.dmSize = (short)Marshal.SizeOf(typeof(DEVMODE));
+              if (!EnumDisplaySettings(null, -1, ref m)) throw new InvalidOperationException("EnumDisplaySettings failed");
+              return m;
+            }
+            public static int TrySetResolution(int width, int height) {
+              DEVMODE m = ReadCurrentMode();
+              m.dmPelsWidth = width; m.dmPelsHeight = height;
+              m.dmFields = 0x00080000 | 0x00100000;
+              int test = ChangeDisplaySettings(ref m, 2);
+              if (test != 0) return test;
+              return ChangeDisplaySettings(ref m, 0);
+            }
+            public static int RestoreMode(DEVMODE m) { return ChangeDisplaySettings(ref m, 0); }
+            public static bool ClickClientPoint(IntPtr h, int x, int y) {
+              POINT p = new POINT(); p.X = x; p.Y = y;
+              if (!ClientToScreen(h, ref p) || !SetCursorPos(p.X, p.Y)) return false;
+              mouse_event(0x0002, 0, 0, 0, UIntPtr.Zero);
+              mouse_event(0x0004, 0, 0, 0, UIntPtr.Zero);
+              return true;
+            }
+          }
           '@
             [void][TitanWin]::SetProcessDPIAware()
 
-            $m.user_interactive = [Environment]::UserInteractive
-            $checks.user_interactive = [Environment]::UserInteractive -and ($m.session_id -ne 0)
+            Start-Step 'interactive_session'
+            $m.session.user_interactive = [Environment]::UserInteractive
+            $interactive = ([Environment]::UserInteractive -and $m.session.id -ne 0)
+            $m.session.interactive_check = $interactive
+            if ($interactive) {
+              Finish-Step 'interactive_session' 'passed' "Interactive desktop reported; session id $($m.session.id)."
+            } else {
+              Finish-Step 'interactive_session' 'failed' 'No interactive Windows session was reported.'
+            }
 
-            $vs = [System.Windows.Forms.SystemInformation]::VirtualScreen
-            $m.virtual_screen = "$($vs.Width)x$($vs.Height) at $($vs.X),$($vs.Y)"
-            $m.primary_screen = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds.ToString()
-            $hdc = [TitanWin]::GetDC([IntPtr]::Zero)
-            $m.dpi_x = [TitanWin]::GetDeviceCaps($hdc, 88)
-            [void][TitanWin]::ReleaseDC([IntPtr]::Zero, $hdc)
-            $checks.screen_available = ($vs.Width -gt 0 -and $vs.Height -gt 0)
+            Start-Step 'resolution_adjustment'
+            try {
+              $originalMode = [TitanWin]::ReadCurrentMode()
+              $m.display.original_mode = [ordered]@{ width = $originalMode.dmPelsWidth; height = $originalMode.dmPelsHeight }
+              $resolutionCode = 0
+              if ($originalMode.dmPelsWidth -lt 1400 -or $originalMode.dmPelsHeight -lt 900) {
+                $resolutionCode = [TitanWin]::TrySetResolution(1600, 1000)
+                $m.display.resolution_change_return_code = $resolutionCode
+                if ($resolutionCode -eq 0) {
+                  $resolutionChanged = $true
+                  Start-Sleep -Seconds 2
+                }
+              } else {
+                $m.display.resolution_change_return_code = 'not_needed'
+              }
+              $currentMode = [TitanWin]::ReadCurrentMode()
+              $m.display.current_mode = [ordered]@{ width = $currentMode.dmPelsWidth; height = $currentMode.dmPelsHeight }
+              $dc = [TitanWin]::GetDC([IntPtr]::Zero)
+              try { $m.display.dpi_x = [TitanWin]::GetDeviceCaps($dc, 88) }
+              finally { [void][TitanWin]::ReleaseDC([IntPtr]::Zero, $dc) }
+              $script:dpiScale = if ($m.display.dpi_x -gt 0) { [double]$m.display.dpi_x / 96.0 } else { 1.0 }
+              $m.display.dpi_scale_factor = $script:dpiScale
+              $screenInfo = Get-ScreenSnapshot
+              $m.display.primary = $screenInfo.primary
+              $m.display.virtual = $screenInfo.virtual
+              $resolutionReady = ($screenInfo.primary.width -ge 1400 -and $screenInfo.primary.height -ge 900)
+              if ($resolutionReady) {
+                Finish-Step 'resolution_adjustment' 'passed' "Primary display is $($screenInfo.primary.width)x$($screenInfo.primary.height); original was $($originalMode.dmPelsWidth)x$($originalMode.dmPelsHeight)."
+              } else {
+                Finish-Step 'resolution_adjustment' 'failed' "Primary display is only $($screenInfo.primary.width)x$($screenInfo.primary.height); requested 1600x1000 returned $resolutionCode. Probe will continue and record whether the window fits."
+              }
+            } catch {
+              $m.display.resolution_error = $_.Exception.Message
+              Finish-Step 'resolution_adjustment' 'failed' "Display preparation failed: $($_.Exception.Message). Probe will continue to attempt to launch the application."
+            }
 
+            Start-Step 'executable_validation'
             $exe = Join-Path $env:GITHUB_WORKSPACE 'target/x86_64-pc-windows-msvc/release/titan-desktop.exe'
-            $m.exe_relative_path = 'target/x86_64-pc-windows-msvc/release/titan-desktop.exe'
-            $checks.exe_exists = Test-Path -Path $exe -PathType Leaf
-            if (-not $checks.exe_exists) { throw "release executable not found" }
-            $m.exe_bytes = (Get-Item $exe).Length
-            $m.exe_sha256 = (Get-FileHash -Algorithm SHA256 -Path $exe).Hash
+            if (-not (Test-Path -Path $exe -PathType Leaf)) {
+              Finish-Step 'executable_validation' 'failed' 'Release executable was not found.'
+              throw 'release executable not found'
+            }
+            $exeItem = Get-Item $exe
+            $m.executable.relative_path = 'target/x86_64-pc-windows-msvc/release/titan-desktop.exe'
+            $m.executable.bytes = $exeItem.Length
+            $m.executable.sha256 = (Get-FileHash -Algorithm SHA256 -Path $exe).Hash
+            Finish-Step 'executable_validation' 'passed' "Executable exists ($($exeItem.Length) bytes) and SHA-256 was recorded."
 
-            $app = Start-Process -FilePath $exe -PassThru `
-              -RedirectStandardError (Join-Path $out 'app-stderr.log')
-            $m.app_pid = $app.Id
+            Start-Step 'app_launch'
+            $appLog = Join-Path $out 'app-stderr.log'
+            $app = Start-Process -FilePath $exe -PassThru -RedirectStandardError $appLog
+            $m.app.pid = $app.Id
+            Finish-Step 'app_launch' 'passed' "Started titan-desktop.exe with PID $($app.Id)."
 
-            $window = [IntPtr]::Zero
+            Start-Step 'main_window_detection'
             $title = ''
             for ($i = 0; $i -lt 60; $i++) {
               Start-Sleep -Seconds 1
@@ -117,71 +448,184 @@ jobs:
                 if ($title -eq 'TITAN Control') { break }
               }
             }
-            $m.window_title = $title
-            $m.app_exited_before_window = $app.HasExited
-            $checks.app_launched = (-not $app.HasExited)
-            $checks.window_found = ($window -ne [IntPtr]::Zero -and $title -eq 'TITAN Control')
+            $m.window.title = $title
+            $m.app.exited_before_window = $app.HasExited
+            if ($window -ne [IntPtr]::Zero -and $title -eq 'TITAN Control' -and -not $app.HasExited) {
+              Finish-Step 'main_window_detection' 'passed' 'The live process exposed the TITAN Control main window.'
+            } else {
+              Finish-Step 'main_window_detection' 'failed' 'The TITAN Control main window was not detected within 60 seconds.'
+            }
 
-            if ($checks.window_found) {
-              # Let telemetry and first paint settle; the app has a 1 s UI timer.
-              Start-Sleep -Seconds 8
+            if ($steps.main_window_detection.status -eq 'passed') {
+              Start-Sleep -Seconds 5
               $app.Refresh()
-              $checks.app_still_running_after_settle = (-not $app.HasExited)
-              $m.foreground_set = [TitanWin]::SetForegroundWindow($window)
-              Start-Sleep -Seconds 2
+              $m.app.running_after_settle = (-not $app.HasExited)
+              $foreground = [TitanWin]::SetForegroundWindow($window)
               $rect = [TitanWin]::Rect($window)
-              $w = $rect.Right - $rect.Left
-              $h = $rect.Bottom - $rect.Top
-              $m.window_rect = "$($rect.Left),$($rect.Top) $($w)x$($h)"
-              $m.window_iconic = [TitanWin]::IsIconic($window)
-              $checks.window_size_nonzero = ($w -gt 0 -and $h -gt 0)
+              $bounds = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
+              $width = $rect.Right - $rect.Left
+              $height = $rect.Bottom - $rect.Top
+              if ($width -gt 0 -and $height -gt 0 -and $width -le ($bounds.Width - 32) -and $height -le ($bounds.Height - 32)) {
+                $null = [TitanWin]::SetWindowPos($window, [IntPtr]::Zero, $bounds.Left + 16, $bounds.Top + 16, 0, 0, 0x0001 -bor 0x0004 -bor 0x0010)
+                Start-Sleep -Seconds 2
+                $rect = [TitanWin]::Rect($window)
+              }
+              $inside = Test-RectInsideScreen $rect $bounds
+              $m.window.rect = [ordered]@{ left = $rect.Left; top = $rect.Top; right = $rect.Right; bottom = $rect.Bottom; width = ($rect.Right - $rect.Left); height = ($rect.Bottom - $rect.Top) }
+              $m.window.primary_screen_bounds = [ordered]@{ left = $bounds.Left; top = $bounds.Top; right = $bounds.Right; bottom = $bounds.Bottom; width = $bounds.Width; height = $bounds.Height }
+              $m.window.fully_inside_primary_display = $inside
+              $m.window.iconic = [TitanWin]::IsIconic($window)
+              $m.window.foreground_set = $foreground
+              if ($inside -and $m.app.running_after_settle -and -not $m.window.iconic -and $interactive) {
+                Finish-Step 'window_geometry' 'passed' "Window rect $($rect.Left),$($rect.Top) $($rect.Right - $rect.Left)x$($rect.Bottom - $rect.Top) is fully inside display $($bounds.Width)x$($bounds.Height)."
+              } else {
+                Finish-Step 'window_geometry' 'failed' "Window fit=$inside, app-running=$($m.app.running_after_settle), iconic=$($m.window.iconic), interactive=$interactive."
+              }
 
-              if ($checks.window_size_nonzero) {
-                $bmp = New-Object System.Drawing.Bitmap $w, $h
-                $g = [System.Drawing.Graphics]::FromImage($bmp)
-                $g.CopyFromScreen($rect.Left, $rect.Top, 0, 0, (New-Object System.Drawing.Size $w, $h))
-                $g.Dispose()
-                $png = Join-Path $out 'probe-window.png'
-                $bmp.Save($png, [System.Drawing.Imaging.ImageFormat]::Png)
-
-                $total = 0; $nonBlack = 0; $colors = @{}
-                for ($y = 0; $y -lt $h; $y += 8) {
-                  for ($x = 0; $x -lt $w; $x += 8) {
-                    $c = $bmp.GetPixel($x, $y)
-                    $total++
-                    if ($c.R -gt 16 -or $c.G -gt 16 -or $c.B -gt 16) { $nonBlack++ }
-                    $colors["$([int]($c.R -shr 4)),$([int]($c.G -shr 4)),$([int]($c.B -shr 4))"] = 1
-                  }
+              if ($steps.window_geometry.status -eq 'passed') {
+                Start-Step 'overview_navigation'
+                $overviewNav = Invoke-PageNavigation 'Overview' 0 118 124 $appLog
+                $m.navigation.overview = $overviewNav
+                if ($overviewNav.click_sent -and $overviewNav.confirmed) {
+                  Finish-Step 'overview_navigation' 'passed' 'Real sidebar click was sent and the application log confirmed the Overview page.'
+                  Start-Sleep -Seconds 1
+                  Start-Step 'overview_capture'
+                  $overview = Capture-Page 'Overview' 0 'overview.png'
+                  $m.screenshots.overview = $overview
+                  if ($overview.status -eq 'passed') { Finish-Step 'overview_capture' 'passed' $overview.detail }
+                  else { Finish-Step 'overview_capture' 'failed' $overview.detail }
+                } else {
+                  Finish-Step 'overview_navigation' 'failed' "Click sent=$($overviewNav.click_sent); Overview log confirmation=$($overviewNav.confirmed)."
+                  $m.screenshots.overview = [ordered]@{ page = 'Overview'; page_id = 0; page_title = 'Overview'; path = 'probe-output/overview.png'; attempted_at_utc = (Get-Date).ToUniversalTime().ToString('o'); status = 'skipped'; detail = 'Overview navigation was not confirmed; no screenshot was claimed.' }
+                  Finish-Step 'overview_capture' 'skipped' 'Overview navigation was not confirmed.'
                 }
-                $bmp.Dispose()
-                $m.sampled_pixels = $total
-                $m.non_black_ratio = [math]::Round($nonBlack / $total, 4)
-                $m.distinct_quantized_colors = $colors.Count
-                $checks.capture_non_black = ($nonBlack / $total -ge 0.05)
-                $checks.capture_varied_content = ($colors.Count -ge 32)
-                $m.capture_thresholds = 'non_black_ratio >= 0.05 and distinct_quantized_colors >= 32 (sampled every 8 px)'
+
+                Start-Step 'hardware_navigation'
+                $hardwareNav = Invoke-PageNavigation 'Hardware' 1 118 170 $appLog
+                $m.navigation.hardware = $hardwareNav
+                if ($hardwareNav.click_sent -and $hardwareNav.confirmed) {
+                  Finish-Step 'hardware_navigation' 'passed' 'Real sidebar click was sent and the application log confirmed the Hardware page.'
+                  Start-Sleep -Seconds 1
+                  Start-Step 'hardware_capture'
+                  $hardware = Capture-Page 'Hardware' 1 'hardware.png'
+                  $m.screenshots.hardware = $hardware
+                  if ($hardware.status -eq 'passed') { Finish-Step 'hardware_capture' 'passed' $hardware.detail }
+                  else { Finish-Step 'hardware_capture' 'failed' $hardware.detail }
+                } else {
+                  Finish-Step 'hardware_navigation' 'failed' "Click sent=$($hardwareNav.click_sent); Hardware log confirmation=$($hardwareNav.confirmed)."
+                  $m.screenshots.hardware = [ordered]@{ page = 'Hardware'; page_id = 1; page_title = 'Hardware'; path = 'probe-output/hardware.png'; attempted_at_utc = (Get-Date).ToUniversalTime().ToString('o'); status = 'skipped'; detail = 'Hardware navigation was not confirmed; no screenshot was claimed.' }
+                  Finish-Step 'hardware_capture' 'skipped' 'Hardware navigation was not confirmed.'
+                }
+              } else {
+                foreach ($name in @('overview_navigation', 'overview_capture', 'hardware_navigation', 'hardware_capture')) {
+                  Finish-Step $name 'skipped' 'Window is not safely capturable on this display.'
+                }
+                $m.screenshots.overview = [ordered]@{ page = 'Overview'; page_id = 0; page_title = 'Overview'; path = 'probe-output/overview.png'; attempted_at_utc = (Get-Date).ToUniversalTime().ToString('o'); status = 'skipped'; detail = 'Window geometry failed; no screenshot was taken.' }
+                $m.screenshots.hardware = [ordered]@{ page = 'Hardware'; page_id = 1; page_title = 'Hardware'; path = 'probe-output/hardware.png'; attempted_at_utc = (Get-Date).ToUniversalTime().ToString('o'); status = 'skipped'; detail = 'Window geometry failed; no screenshot was taken.' }
+              }
+            } else {
+              foreach ($name in @('window_geometry', 'overview_navigation', 'overview_capture', 'hardware_navigation', 'hardware_capture')) {
+                Finish-Step $name 'skipped' 'Main window was not detected.'
+              }
+              $m.screenshots.overview = [ordered]@{ page = 'Overview'; page_id = 0; page_title = 'Overview'; path = 'probe-output/overview.png'; attempted_at_utc = (Get-Date).ToUniversalTime().ToString('o'); status = 'skipped'; detail = 'Main window was not detected.' }
+              $m.screenshots.hardware = [ordered]@{ page = 'Hardware'; page_id = 1; page_title = 'Hardware'; path = 'probe-output/hardware.png'; attempted_at_utc = (Get-Date).ToUniversalTime().ToString('o'); status = 'skipped'; detail = 'Main window was not detected.' }
+            }
+          } catch {
+            $m.fatal_error = $_.Exception.Message
+            if ($currentStep -and $steps[$currentStep].status -eq 'running') {
+              Finish-Step $currentStep 'failed' $_.Exception.Message
+            }
+            Write-Host "[probe] fatal error: $($_.Exception.Message)"
+          } finally {
+            if ($steps.app_shutdown.status -eq 'not_run') {
+              Start-Step 'app_shutdown'
+              try {
+                if ($app -ne $null) {
+                  $app.Refresh()
+                  if (-not $app.HasExited) {
+                    [void]$app.CloseMainWindow()
+                    if (-not $app.WaitForExit(5000)) {
+                      $app.Kill()
+                      [void]$app.WaitForExit(5000)
+                      $m.app.forced_termination = $true
+                    }
+                  }
+                  $app.Refresh()
+                  $m.app.exit_code = if ($app.HasExited) { $app.ExitCode } else { $null }
+                  $cleanExit = ($app.HasExited -and $m.app.exit_code -eq 0 -and -not $m.app.forced_termination)
+                  Finish-Step 'app_shutdown' $(if ($cleanExit) { 'passed' } else { 'failed' }) "Application exit code=$($m.app.exit_code); forced termination=$($m.app.forced_termination -eq $true)."
+                } else {
+                  $m.app.exit_code = $null
+                  Finish-Step 'app_shutdown' 'passed' 'Application was not started.'
+                }
+              } catch {
+                $m.app.shutdown_error = $_.Exception.Message
+                Finish-Step 'app_shutdown' 'failed' $_.Exception.Message
               }
             }
-          }
-          catch {
-            $m.error = $_.Exception.Message
-            $pass = $false
-          }
-          finally {
-            if ($app -ne $null -and -not $app.HasExited) {
-              [void]$app.CloseMainWindow()
-              if (-not $app.WaitForExit(5000)) { $app.Kill(); [void]$app.WaitForExit(5000) }
+            if ($steps.display_restore.status -eq 'not_run') {
+              Start-Step 'display_restore'
+              try {
+                if ($resolutionChanged -and $null -ne $originalMode) {
+                  $restoreCode = [TitanWin]::RestoreMode($originalMode)
+                  $m.display.restore_return_code = $restoreCode
+                  if ($restoreCode -eq 0) { Finish-Step 'display_restore' 'passed' 'Original display mode restored.' }
+                  else { Finish-Step 'display_restore' 'failed' "Original display mode restore returned $restoreCode." }
+                } else {
+                  $m.display.restore_return_code = 'not_needed'
+                  Finish-Step 'display_restore' 'passed' 'Display mode was unchanged.'
+                }
+              } catch {
+                $m.display.restore_error = $_.Exception.Message
+                Finish-Step 'display_restore' 'failed' $_.Exception.Message
+              }
             }
-            $m.app_exit_code = if ($app -ne $null -and $app.HasExited) { $app.ExitCode } else { 'not_started_or_unknown' }
-            $m.checks = $checks
-            foreach ($v in $checks.Values) { if (-not $v) { $pass = $false } }
-            if ($checks.Count -eq 0) { $pass = $false }
-            $m.overall_probe_passed = $pass
+            foreach ($name in $stepNames) {
+              if ($steps[$name].status -eq 'not_run') {
+                Finish-Step $name 'skipped' 'A prerequisite phase did not complete.'
+              }
+            }
+            Start-Step 'manifest_write'
+            $required = @(
+              'interactive_session', 'resolution_adjustment', 'executable_validation',
+              'app_launch', 'main_window_detection', 'window_geometry',
+              'overview_navigation', 'overview_capture', 'hardware_navigation', 'hardware_capture',
+              'app_shutdown', 'display_restore'
+            )
+            $probePassed = $true
+            foreach ($name in $required) {
+              if ($steps[$name].status -ne 'passed') { $probePassed = $false }
+            }
+            $m.overall_probe_passed = $probePassed
+            $m.probe_exit_code = if ($probePassed) { 0 } else { 1 }
             $m.finished_utc = (Get-Date).ToUniversalTime().ToString('o')
-            $m | ConvertTo-Json -Depth 5 | Set-Content -Path (Join-Path $out 'probe-manifest.json') -Encoding UTF8
-            Get-Content (Join-Path $out 'probe-manifest.json') | Write-Output
-            if (-not $pass) { exit 1 }
+            Finish-Step 'manifest_write' 'passed' 'Manifest serialization and atomic file write attempted.'
+            $m.steps = $steps
+            try {
+              $temporaryManifest = "$manifestPath.tmp"
+              $json = $m | ConvertTo-Json -Depth 10
+              [System.IO.File]::WriteAllText($temporaryManifest, $json, [System.Text.UTF8Encoding]::new($false))
+              Move-Item -LiteralPath $temporaryManifest -Destination $manifestPath -Force
+            } catch {
+              $steps.manifest_write.status = 'failed'
+              $steps.manifest_write.detail = $_.Exception.Message
+              $steps.manifest_write.finished_utc = (Get-Date).ToUniversalTime().ToString('o')
+              $m.overall_probe_passed = $false
+              $m.probe_exit_code = 1
+              $m.fatal_error = if ($m.fatal_error) { "$($m.fatal_error); manifest write: $($_.Exception.Message)" } else { "manifest write: $($_.Exception.Message)" }
+              $m.steps = $steps
+              try { [System.IO.File]::WriteAllText($manifestPath, ($m | ConvertTo-Json -Depth 10), [System.Text.UTF8Encoding]::new($false)) } catch { Write-Host "Manifest fallback write failed: $($_.Exception.Message)" }
+            }
           }
+
+          if (Test-Path $manifestPath) {
+            Get-Content -Path $manifestPath | Write-Output
+          } else {
+            Write-Host 'Probe manifest was not created.'
+            $m.probe_exit_code = 1
+          }
+          # Explicit final status: diagnostics such as query user never determine this code.
+          exit [int]$m.probe_exit_code
 
       - name: Upload probe evidence
         if: always()
