@@ -166,3 +166,27 @@
 - فایل‌های GitHub: هفت سند زیر `docs/project-governance/` در branch مستقل و PR #4 فوق؛ هیچ merge، source-code change، workflow change یا اجرا انجام نشد.
 - آرشیو Drive: پوشه و هفت نسخهٔ اولیهٔ تأییدشدهٔ بالا؛ نسخه‌های نهایی و checksum manifest افزوده در همان آرشیو با نام نسخه‌دار نگهداری می‌شوند.
 - `INC-001 — OPEN / UNRESOLVED` باز می‌ماند؛ هیچ انتساب قطعی به `1cb3ffff...` داده نشده است.
+
+## ۱۰) تکمیل نهایی انتشار و نسخه‌های Drive — ۲۰۲۶-۱۲-۲۶
+
+### GitHub
+
+- [LIVE VERIFIED] PR مستنداتی: https://github.com/Mousapour-Lab/titan-control/pull/4 — branch `docs/titan-master-documentation-20261226`، base `main` با SHA `0011fc76670c8da8fa417dab4bfa1120adf2e8da`. PR هنگام بررسی باز و ادغام‌نشده بود؛ PR API دقیقاً هفت Markdown زیر `docs/project-governance/` را نشان داد.
+- [LIVE VERIFIED] commit تکمیلی `1afe28724da034ce877f364bd04f625c1a0325d2`: https://github.com/Mousapour-Lab/titan-control/commit/1afe28724da034ce877f364bd04f625c1a0325d2 — پیام دارای `[skip ci]`. Actions API برای این SHA صفر workflow run برگرداند. این commit پنج سند را با وضعیت PR و آرشیو تکمیل کرد؛ push بعدی فقط Source Index را به‌روزرسانی می‌کند.
+- [LIVE VERIFIED] Source Index نهایی پس از انتشار در همین branch/PR نگهداری می‌شود. لینک PR بالا مرجع زندهٔ SHA نهایی است. هیچ merge انجام نشده و PR #3 دست‌نخورده مانده است.
+
+### فایل‌های نسخه‌دار تأییدشده در Drive
+
+پوشهٔ آرشیو: https://drive.google.com/drive/folders/1LHqxeBrKLaRtAeYtz8wBDe7uWzP-uUty . هر شش فایل زیر با Drive API از نظر ID، نام، MIME `text/markdown`، parent، لینک، اندازه و MD5 تأیید شده‌اند. SHA-256 در manifest تکمیلی ثبت می‌شود.
+
+| سند | فایل Drive | لینک مستقیم |
+|---|---|---|
+| `PROJECT_LEDGER` | `PROJECT_LEDGER_20261226_v2.md` | https://docs.google.com/document/d/1xAsseMu6JoXkZWY6oSercFX6nZvky-kY/edit?usp=drivesdk&ouid=114163414110616951660&rtpof=true&sd=true |
+| `PROJECT_HISTORY` | `PROJECT_HISTORY_20261226_v2.md` | https://docs.google.com/document/d/12_yqglZVFMfh-RyxavNSt__NG911tjtI/edit?usp=drivesdk&ouid=114163414110616951660&rtpof=true&sd=true |
+| `PRODUCT_ROADMAP` | `PRODUCT_ROADMAP_20261226_v2.md` | https://docs.google.com/document/d/1Dx1u6q59iFdTwViRg_aZqQVARfanvjEN/edit?usp=drivesdk&ouid=114163414110616951660&rtpof=true&sd=true |
+| `EVIDENCE_AND_LIMITATIONS` | `EVIDENCE_AND_LIMITATIONS_20261226_v2.md` | https://docs.google.com/document/d/1K76dSlH8BC_y7SVazfWVLcYZj_rOTXZn/edit?usp=drivesdk&ouid=114163414110616951660&rtpof=true&sd=true |
+| `DECISIONS_AND_PERMISSIONS` | `DECISIONS_AND_PERMISSIONS_20261226_v2.md` | https://docs.google.com/document/d/1CBq9GFMty3bC9NfUUPF5qHz2uNA3nX1A/edit?usp=drivesdk&ouid=114163414110616951660&rtpof=true&sd=true |
+| `KNOWN_ISSUES_AND_RISKS` | `KNOWN_ISSUES_AND_RISKS_20261226_v2.md` | https://docs.google.com/document/d/18fb-qDsnC1Df7z4oXn1n_9L4L8sWQ6gF/edit?usp=drivesdk&ouid=114163414110616951660&rtpof=true&sd=true |
+
+
+نسخهٔ نهایی همین Source Index با نام `SOURCE_INDEX_20261226_v2.md` پس از ثبت لینک‌های این شش فایل در پوشهٔ `00_Project_Governance` بارگذاری و با API تأیید می‌شود. Manifest مکمل، ID و لینک و checksum هر هفت فایل نهایی را ثبت می‌کند. نسخه‌های `v1` قبلی حفظ می‌شوند.
