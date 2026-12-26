@@ -140,3 +140,29 @@
 - [`DECISIONS_AND_PERMISSIONS.md`](DECISIONS_AND_PERMISSIONS.md)
 - [`KNOWN_ISSUES_AND_RISKS.md`](KNOWN_ISSUES_AND_RISKS.md)
 - [`SOURCE_INDEX.md`](SOURCE_INDEX.md)
+
+## ۸) به‌روزرسانی انتشار جاری — ۲۰۲۶-۱۲-۲۶
+
+### GitHub docs-only
+
+| منبع | نوع | وضعیت واقعی |
+|---|---|---|
+| https://github.com/Mousapour-Lab/titan-control/tree/docs/titan-master-documentation-20261226/docs/project-governance | [LIVE VERIFIED] branch/document path | branch مستقل مستندات؛ base از `main` با SHA `0011fc76670c8da8fa417dab4bfa1120adf2e8da`. |
+| https://github.com/Mousapour-Lab/titan-control/commit/2902c60b3a6a4c6b6b7df2b41bd335f181495fbd | [LIVE VERIFIED] commit | فقط هفت Markdown مجاز؛ پیام شامل `[skip ci]`. |
+| https://github.com/Mousapour-Lab/titan-control/pull/4 | [LIVE VERIFIED] PR #4 | باز و ادغام‌نشده؛ head در زمان مشاهده `2902c60b3a6a4c6b6b7df2b41bd335f181495fbd`; PR #3 تغییر نکرده است. |
+| https://docs.github.com/actions/managing-workflow-runs/skipping-workflow-runs | [LIVE VERIFIED] مستند رسمی GitHub | دستور `[skip ci]` در commit message، workflowهای `push` و `pull_request` را skip می‌کند. پس از انتشار، Actions API برای SHA `2902c60...` هیچ runی نشان نداد؛ workflow اجرا نشد. |
+
+### Drive — اسناد نسخه‌دار و آرشیو
+
+- آرشیو: [TITAN_Control_Project_Archive](https://drive.google.com/drive/folders/1LHqxeBrKLaRtAeYtz8wBDe7uWzP-uUty) — ID `1LHqxeBrKLaRtAeYtz8wBDe7uWzP-uUty`; زیرپوشهٔ والد مستقلاً از Drive API تأیید شده است.
+- پوشه‌های اسناد: [00_Project_Governance](https://drive.google.com/drive/folders/1G0F4VafuOzaBzHSagmQQSvUMM0U9gFFH), [01_Project_Ledger](https://drive.google.com/drive/folders/1Qe1EL49_JyOfUNiiixYY7ekVKuv8PESc), [02_Project_History](https://drive.google.com/drive/folders/1rgtuo68vTAb0CWMnNOQWSv482_yElRr7), [03_Product_Roadmap](https://drive.google.com/drive/folders/1sz543lLb5LxttdipoXr16DXutj0I3Fkv), [04_Evidence](https://drive.google.com/drive/folders/1rzY5c2XYV1WOkc5xT-TcA2TnrYbuuLh_), [06_Decisions_Permissions](https://drive.google.com/drive/folders/13QTYrSmoA8aWZubLpVbZg0VwiphQ9rGY), [07_Issues_Risks](https://drive.google.com/drive/folders/1r_mvc3FH3uI185OjJsxDudw7OmolIRQJ).
+- هفت فایل نسخه‌دار اولیه، با نام‌های `PROJECT_LEDGER_20261226_v1.md`, `PROJECT_HISTORY_20261226_v1.md`, `EVIDENCE_AND_LIMITATIONS_20261226_v1.md`, `PRODUCT_ROADMAP_20261226_v1.md`, `DECISIONS_AND_PERMISSIONS_20261226_v1.md`, `KNOWN_ISSUES_AND_RISKS_20261226_v1.md`, `SOURCE_INDEX_20261226_v1.md`, از API با metadata واقعی تأیید شدند؛ جزییات ID/link/parent/size/MD5/SHA-256 در `/tmp/titan-doc-archive/drive-final-docs-v1.json` و verification dump ثبت شده است.
+- [LIVE VERIFIED] این نسخه‌ها snapshot commit اول مستندات‌اند؛ نسخه‌های نهایی با Source Index تکمیل‌شده در همین archive با نام جدید افزوده می‌شوند؛ فایل قبلی حذف یا overwrite نمی‌شود.
+- Manifest نخست آرشیو ۵۰ فایل اولیه: https://drive.google.com/file/d/1b81hEzJaWnjkHUaKgoqH-Xf9wY_CRdF7/view?usp=drivesdk. این manifest محتوای uploadهای بعدی را شامل نمی‌شود؛ برای نسخه‌های نهایی به manifest افزودهٔ جداگانه در پوشهٔ Evidence رجوع شود.
+
+## ۹) تحویل نهایی این بسته
+
+- فایل‌های محلی: `/tmp/titan-doc-archive/output/docs/project-governance/`.
+- فایل‌های GitHub: هفت سند زیر `docs/project-governance/` در branch مستقل و PR #4 فوق؛ هیچ merge، source-code change، workflow change یا اجرا انجام نشد.
+- آرشیو Drive: پوشه و هفت نسخهٔ اولیهٔ تأییدشدهٔ بالا؛ نسخه‌های نهایی و checksum manifest افزوده در همان آرشیو با نام نسخه‌دار نگهداری می‌شوند.
+- `INC-001 — OPEN / UNRESOLVED` باز می‌ماند؛ هیچ انتساب قطعی به `1cb3ffff...` داده نشده است.

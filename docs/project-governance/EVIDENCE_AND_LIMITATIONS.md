@@ -258,6 +258,26 @@
 - **Limitation:** Drive API checksum MD5 فقط برای تطبیق محتوا گزارش شده؛ checksumهای SHA-256 محلی در manifest قرار دارند. فایل‌های قبلی حفظ شده‌اند؛ هیچ‌کدام حذف یا overwrite نشده‌اند.
 - **Next verification:** پس از آپلود نسخه‌های نهایی، هر فایل را با ID/name/parent/webViewLink از API بخوان؛ Source Index نهایی را با URLهای تازه تکمیل کن.
 
+### CLM-022 — انتشار مستندات در GitHub
+
+- **Claim:** [LIVE VERIFIED] هفت فایل Markdown در commit `2902c60b3a6a4c6b6b7df2b41bd335f181495fbd` روی branch `docs/titan-master-documentation-20261226` push و PR #4 ساخته شد؛ PR باز و ادغام‌نشده است و فقط هفت فایل `docs/project-governance/` را تغییر می‌دهد.
+- **Source:** commit https://github.com/Mousapour-Lab/titan-control/commit/2902c60b3a6a4c6b6b7df2b41bd335f181495fbd ; PR https://github.com/Mousapour-Lab/titan-control/pull/4 ; GitHub PR/files API.
+- **Evidence type:** GitHub commit/PR/files API؛ Actions runs API.
+- **Date:** commit `2026-12-26T16:24:40Z`; PR created `2026-12-26T16:24:43Z`.
+- **Verification status:** LIVE VERIFIED؛ Actions API برای SHA commit هیچ runی نشان نداد.
+- **Limitation:** `[skip ci]` workflowهای `push` و `pull_request` را طبق مستند رسمی GitHub skip می‌کند؛ هیچ test/CI/GUI Probe در نتیجهٔ این PR اجرا نشده، پس هیچ acceptance CI نسبت داده نمی‌شود.
+- **Next verification:** مالک PR #4 را بازبینی کند؛ merge در مجوز این مأموریت نیست.
+
+### CLM-023 — نسخه‌های اولیهٔ هفت سند در Drive
+
+- **Claim:** [LIVE VERIFIED] هفت فایل `*_20261226_v1.md` در پوشه‌های مقرر آپلود و از Drive API با ID/name/parent/webViewLink/MIME/size/MD5 تأیید شدند.
+- **Source:** آرشیو Drive https://drive.google.com/drive/folders/1LHqxeBrKLaRtAeYtz8wBDe7uWzP-uUty ; metadata `/tmp/titan-doc-archive/drive-final-docs-v1.json` ; فایل‌ها در `00_Project_Governance`, `01_Project_Ledger`, `02_Project_History`, `03_Product_Roadmap`, `04_Evidence`, `06_Decisions_Permissions`, `07_Issues_Risks`.
+- **Evidence type:** Drive API `files.create` و `files.get`؛ تطبیق parent/name/link/size/MD5 و SHA-256 محلی.
+- **Date:** ۲۰۲۶-۱۲-۲۶، حدود 19:55–19:56 Asia/Tehran.
+- **Verification status:** LIVE VERIFIED برای هر هفت file ID و metadata ثبت‌شده.
+- **Limitation:** این uploadها snapshot نسخهٔ نخست commit مستنداتی‌اند؛ فایل‌های قدیمی حفظ شده‌اند. نسخه‌های نهاییِ به‌روزشده و Source Index نهایی باید جداگانه نسخه‌دار شوند، نه overwrite.
+- **Next verification:** پس از هر نسخهٔ تکمیلی، فایل تازه را با API تأیید و supplemental checksum manifest تازه بساز.
+
 ## محدودیت‌ها و خلأهای دانسته
 
 1. [UNKNOWN] محیط hardware مالک، مدل دقیق GPU/driver، نسخهٔ BIOS/UEFI، Secure Boot و TPM در این مأموریت بررسی نشده‌اند.

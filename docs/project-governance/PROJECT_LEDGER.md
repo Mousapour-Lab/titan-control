@@ -267,3 +267,12 @@
 ## منابع اصلی
 
 فهرست دقیق و شناسه‌دار در [`SOURCE_INDEX.md`](SOURCE_INDEX.md). برای شواهد تفصیلی و محدودیت استدلال، [`EVIDENCE_AND_LIMITATIONS.md`](EVIDENCE_AND_LIMITATIONS.md) را ببینید.
+
+## به‌روزرسانی تحویل مستندات — ۲۰۲۶-۱۲-۲۶
+
+- [LIVE VERIFIED] هفت Markdown فارسی در commit `2902c60b3a6a4c6b6b7df2b41bd335f181495fbd` روی branch مستقل `docs/titan-master-documentation-20261226` push و به‌صورت PR #4 (`https://github.com/Mousapour-Lab/titan-control/pull/4`) برای بازبینی باز شدند. PR #4 باز و ادغام‌نشده است؛ فقط هفت فایل `docs/project-governance/` را تغییر می‌دهد. `main` همچنان روی `0011fc76670c8da8fa417dab4bfa1120adf2e8da` و PR #3 باز و ادغام‌نشده است.
+- [LIVE VERIFIED] commit شامل `[skip ci]` بود؛ طبق مستند رسمی GitHub این نشانگر workflowهای `push` و `pull_request` را skip می‌کند. پس از push، Actions API هیچ runی با SHA این commit نشان نداد. هیچ CI، Workflow، GUI Probe، تست محصول یا build در این مأموریت اجرا نشد.
+- [LIVE VERIFIED] هفت فایل نسخه‌دار `*_20261226_v1.md` در پوشه‌های مربوط Drive بارگذاری و جداگانه با API از نظر ID، name، parent، `webViewLink`, MIME، size و MD5 تأیید شدند. فایل‌های پیشین/نسخه‌های هم‌نام حذف یا بازنویسی نشدند. فهرست دقیق و checksumها در Source Index/manifest تکمیلی همین آرشیو ثبت می‌شوند.
+- [LIVE VERIFIED] پوشهٔ آرشیو: https://drive.google.com/drive/folders/1LHqxeBrKLaRtAeYtz8wBDe7uWzP-uUty. Source Index نسخهٔ منتشرشده، لینک واقعی PR و ارجاعات Drive را ارائه می‌کند.
+
+این به‌روزرسانی، یادداشت‌های زمانی قبلی دربارهٔ «در حال تدوین» یا «هنوز بارگذاری نشده» را به‌عنوان snapshotهای پیش از انتشار حفظ می‌کند و وضعیت نهایی فعلی را در این بخش ثبت می‌کند. `INC-001 — OPEN / UNRESOLVED` بدون تغییر باز می‌ماند.
