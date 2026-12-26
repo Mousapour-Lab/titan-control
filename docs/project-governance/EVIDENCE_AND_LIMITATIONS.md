@@ -254,13 +254,13 @@
 - **Source:** Drive archive ID `1LHqxeBrKLaRtAeYtz8wBDe7uWzP-uUty`; folder map `/tmp/titan-doc-archive/drive-folder-map.json`; verification `/tmp/titan-doc-archive/drive-api-verification.ndjson`; manifest Drive ID `1b81hEzJaWnjkHUaKgoqH-Xf9wY_CRdF7`.
 - **Evidence type:** Google Drive API create/list/get; local SHA-256 + remote MD5/size comparison for 49 initial files; direct GET verification for manifest.
 - **Date:** ۲۰۲۶-۱۲-۲۶، 19:29–19:45 Asia/Tehran.
-- **Verification status:** LIVE VERIFIED برای ساختار/۵۰ فایل ثبت‌شده در snapshot. فایل SOURCE_INDEX و نسخه‌های نهاییِ سندها هنوز در این لحظه ثبت نشده‌اند.
+- **Verification status:** LIVE VERIFIED به‌عنوان snapshot زمان 19:29–19:45: آن زمان فقط ساختار و ۵۰ فایل اولیه ثبت شده بودند. تکمیل بعدی در CLM-024 مستند شده است.
 - **Limitation:** Drive API checksum MD5 فقط برای تطبیق محتوا گزارش شده؛ checksumهای SHA-256 محلی در manifest قرار دارند. فایل‌های قبلی حفظ شده‌اند؛ هیچ‌کدام حذف یا overwrite نشده‌اند.
-- **Next verification:** پس از آپلود نسخه‌های نهایی، هر فایل را با ID/name/parent/webViewLink از API بخوان؛ Source Index نهایی را با URLهای تازه تکمیل کن.
+- **Next verification:** تکمیل آپلودها و ثبت metadata نسخه‌های نهایی در CLM-024 انجام شده است؛ مالک می‌تواند فایل‌ها را بازبینی کند.
 
 ### CLM-022 — انتشار مستندات در GitHub
 
-- **Claim:** [LIVE VERIFIED] هفت فایل Markdown در commit `2902c60b3a6a4c6b6b7df2b41bd335f181495fbd` روی branch `docs/titan-master-documentation-20261226` push و PR #4 ساخته شد؛ PR باز و ادغام‌نشده است و فقط هفت فایل `docs/project-governance/` را تغییر می‌دهد.
+- **Claim:** [LIVE VERIFIED] هفت فایل Markdown ابتدا در commit `2902c60b3a6a4c6b6b7df2b41bd335f181495fbd` روی branch `docs/titan-master-documentation-20261226` push و PR #4 ساخته شد. وضعیت نهایی PR زنده در Source Index ثبت شده؛ PR باز و ادغام‌نشده است و PR files API هفت مسیر مجاز را نشان می‌دهد.
 - **Source:** commit https://github.com/Mousapour-Lab/titan-control/commit/2902c60b3a6a4c6b6b7df2b41bd335f181495fbd ; PR https://github.com/Mousapour-Lab/titan-control/pull/4 ; GitHub PR/files API.
 - **Evidence type:** GitHub commit/PR/files API؛ Actions runs API.
 - **Date:** commit `2026-12-26T16:24:40Z`; PR created `2026-12-26T16:24:43Z`.
@@ -275,8 +275,19 @@
 - **Evidence type:** Drive API `files.create` و `files.get`؛ تطبیق parent/name/link/size/MD5 و SHA-256 محلی.
 - **Date:** ۲۰۲۶-۱۲-۲۶، حدود 19:55–19:56 Asia/Tehran.
 - **Verification status:** LIVE VERIFIED برای هر هفت file ID و metadata ثبت‌شده.
-- **Limitation:** این uploadها snapshot نسخهٔ نخست commit مستنداتی‌اند؛ فایل‌های قدیمی حفظ شده‌اند. نسخه‌های نهاییِ به‌روزشده و Source Index نهایی باید جداگانه نسخه‌دار شوند، نه overwrite.
-- **Next verification:** پس از هر نسخهٔ تکمیلی، فایل تازه را با API تأیید و supplemental checksum manifest تازه بساز.
+- **Limitation:** این uploadها snapshot نسخهٔ نخست commit مستنداتی‌اند؛ فایل‌های قدیمی حفظ شده‌اند. نسخه‌های تکمیلی در CLM-024 با نام تازه ثبت شده‌اند و هیچ نسخه‌ای overwrite نشده است.
+- **Next verification:** نسخه‌های تکمیلی نهایی و manifest checksum در CLM-024 با API تأیید شده‌اند؛ هر بازنگری بعدی باید نسخهٔ تازه و manifest متناظر بگیرد.
+
+
+### CLM-024 — نسخه‌های نهایی و manifest تکمیلی Drive
+
+- **Claim:** [LIVE VERIFIED] هفت سند نهایی در نسخه‌های نام‌گذاری‌شده، در پوشه‌های Task Card بارگذاری شدند؛ Drive API هر فایل را با ID، name، MIME، parent، webViewLink، size و MD5 تأیید کرد. اندازه و MD5 با بایت‌های محلی یکسان است؛ SHA-256 محلی هفت فایل در manifest تکمیلی آمده است. Manifest نیز جداگانه در Drive قرار گرفت و API تأیید شد.
+- **Source:** آرشیو https://drive.google.com/drive/folders/1LHqxeBrKLaRtAeYtz8wBDe7uWzP-uUty ؛ manifest نهایی و لینک هر سند در `SOURCE_INDEX.md`؛ metadata محلی `/tmp/titan-doc-archive/drive-final-docs-v3.json`.
+- **Evidence type:** Google Drive API `files.create` و `files.get` برای هفت سند و فایل manifest؛ محاسبهٔ SHA-256 محلی؛ تطبیق ID/name/parent/link/MIME/size/MD5.
+- **Date:** ۲۰۲۶-۱۲-۲۶، حدود ۲۰:۰۰–۲۰:۰۵ Asia/Tehran.
+- **Verification status:** LIVE VERIFIED برای هفت سند و manifest مکمل؛ نسخه‌های قبلی حفظ شدند و overwrite/delete انجام نشد.
+- **Limitation:** Drive metadata، SHA-256 را ارائه نمی‌کند؛ manifest SHA-256 را از فایل‌های محلی ثبت می‌کند و MD5/size را با API مستقل تطبیق می‌دهد.
+- **Next verification:** مالک در صورت نیاز فایل‌های نسخه‌دار را بازبینی کند؛ تغییرات بعدی باید نسخهٔ تازه و manifest متناظر بگیرند.
 
 ## محدودیت‌ها و خلأهای دانسته
 

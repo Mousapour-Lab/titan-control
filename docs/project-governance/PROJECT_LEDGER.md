@@ -3,7 +3,7 @@
 **نسخه:** 1.0
 **تاریخ وضعیت:** ۲۰۲۶-۱۲-۲۶ (Asia/Tehran)
 **دامنه:** وضعیت زندهٔ GitHub و سورس PR #3 در SHA `1cb3ffff039e0a37b453bb32f346cfba839ee2d9`، نتایج زندهٔ دو Windows CI و دو GUI Probe، و تاریخچهٔ مجوزهای مالک در Task جاری.
-**وضعیت انتشار:** در حال تدوین؛ این فایل پیش از آرشیو Drive و انتشار docs-only ساخته شده است.
+**وضعیت انتشار:** [LIVE VERIFIED] بستهٔ هفت سند در branch مستقل `docs/titan-master-documentation-20261226` و PR #4 باز و ادغام‌نشده است؛ نسخه‌های Drive و manifest تکمیلی نهایی با API تأیید شده‌اند. SHA/URLهای جاری در `SOURCE_INDEX.md` هستند.
 
 ## راهنمای برچسب‌ها
 
@@ -75,7 +75,7 @@
 
 - [LIVE VERIFIED] PR #3: `https://github.com/Mousapour-Lab/titan-control/pull/3`, باز و merge نشده. HEAD `1cb3ffff039e0a37b453bb32f346cfba839ee2d9`; base زنده `main` = `0011fc76670c8da8fa417dab4bfa1120adf2e8da`. چهار commit دارد؛ تغییر کل PR سه فایل است: `.github/workflows/windows-ci.yml`, `.github/workflows/windows-screenshots.yml`, `apps/titan-desktop/ui/main.slint`.
 - [LIVE VERIFIED] PR #1 در `2026-12-25T12:47:42Z` و PR #2 در `2026-12-25T14:39:01Z` ادغام شدند. فهرست Releaseهای GitHub در بررسی زنده خالی بود.
-- [LIVE VERIFIED] local working copy `/home/ubuntu/TITAN-Control` clean است اما HEAD آن `e92aa2aefc4726cd01b6f38d5062c125a24cc1cb` و با `main` زنده فرق دارد؛ دست‌نخورده، reset یا sync نشده. Clone مستقل `/tmp/titan-doc-archive/repo` روی SHA PR در detached/clean بوده است.
+- [LIVE VERIFIED] local working copy `/home/ubuntu/TITAN-Control` clean است اما HEAD آن `e92aa2aefc4726cd01b6f38d5062c125a24cc1cb` و با `main` زنده فرق دارد؛ دست‌نخورده، reset یا sync نشده. Clone مستقل `/tmp/titan-doc-archive/repo` برای همین مأموریت روی branch مستندات کار می‌کند؛ clone قدیمی `/home/ubuntu/TITAN-Control` دست‌نخورده، reset یا sync نشده است.
 - [HISTORICAL EVIDENCE] مالک دربارهٔ Milestone 1، Milestone 2 و ارسال گزارش/PDF درخواست‌های متوالی داده است. PRها و اسناد فعلی فقط بخش‌هایی از تاریخ واقعی GitHub را ثابت می‌کنند؛ از مکالمه یا عنوان milestone به‌تنهایی نمی‌توان کامل‌بودن milestone را نتیجه گرفت.
 
 ### ممیزی Milestoneها
@@ -84,12 +84,12 @@
 |---|---|---|---|
 | Milestone 1 | [OWNER CONFIRMED] درخواست پیاده‌سازی شده؛ [LIVE VERIFIED] PR #1 با تغییرات foundation/telemetry/CI ادغام شد، و PRهای بعدی اجزای دیگر را افزودند. | تاریخچهٔ مالک؛ PR #1 و diff/commitهای فهرست‌شده در [`PROJECT_HISTORY.md`](PROJECT_HISTORY.md) و [`SOURCE_INDEX.md`](SOURCE_INDEX.md). | نام/معیار پذیرش رسمی Milestone 1، تطبیق کامل همهٔ deliverableهای معماری، و پذیرش نهایی مالک از شواهد در دسترس احراز نشد؛ «Milestone 1 کامل» نتیجه‌گیری نمی‌شود. |
 | Milestone 2 | [OWNER CONFIRMED] مالک شروع Milestone 2 و گزارش PDF را خواست؛ [HISTORICAL EVIDENCE] فایل گزارش Milestone 2 با نام `Milestone-2-Implementation-Report-fa.pdf` در فهرست Artifactهای Task دیده شده است. | پیام مالک و index فایل‌های تاریخی Task؛ existence فایل در index به معنی بررسی/پذیرش محتوا نیست. | پیاده‌سازی کامل Milestone 2، محتوای PDF، انطباق سورس با آن، و پذیرش نهایی از این مدرک به‌تنهایی ثابت نمی‌شود؛ تا بازیابی و بررسی خود فایل، جزئیات محتوا `[UNKNOWN]` است. |
-| مأموریت مستندسازی جاری | [OWNER CONFIRMED] تهیهٔ ۷ سند، QA و انتشار/آرشیو محدود مجاز شده است؛ هنگام تدوین این نسخه، آپلود/PR هنوز انجام نشده بود. | Task Card جاری، بندهای ۱۱–۱۶؛ نتیجهٔ Drive/GitHub پس از عمل باید جدا ثبت شود. | تا دریافت ID/URL و verification واقعی، هیچ فایل Drive یا PR مستنداتی تحویل‌شده تلقی نمی‌شود. |
+| مأموریت مستندسازی جاری | [OWNER CONFIRMED] تهیهٔ ۷ سند، QA و انتشار/آرشیو محدود مجاز شده است؛ نتیجهٔ جاری: هفت سند QA شدند، در PR #4 قرار دارند، و نسخه‌های نهایی‌شان در Drive با API تأیید شده‌اند؛ جزئیات در `SOURCE_INDEX.md` است. | Task Card جاری، بندهای ۱۱–۱۶؛ نتیجهٔ Drive/GitHub پس از عمل باید جدا ثبت شود. | تا دریافت ID/URL و verification واقعی، هیچ فایل Drive یا PR مستنداتی تحویل‌شده تلقی نمی‌شود. |
 
 ## مجوزها، تصمیم‌ها و ریسک
 
 - [OWNER CONFIRMED] مأموریت فعلی ایجاد هفت Markdown فارسی، QA، آرشیو در Drive با ساختار ۹ زیرپوشه و انتشار مستندات GitHub در مسیر `docs/project-governance/` روی branch مستقل و PR مستقل، فقط در صورت مقصد روشن و write access است. Merge ممنوع.
-- [LIVE VERIFIED] GitHub repository API در ۲۰۲۶-۱۲-۲۶ نشان داد حساب احراز‌شده `push=true`; `main` زنده `0011fc...`, protection=false. این فقط امکان فنی را ثابت می‌کند؛ انتشار در این دفترکل تا ثبت نتیجهٔ واقعی مرحلهٔ publish انجام‌شده محسوب نمی‌شود.
+- [LIVE VERIFIED] GitHub repository API در ۲۰۲۶-۱۲-۲۶ نشان داد حساب احراز‌شده `push=true`; `main` زنده `0011fc...`, protection=false. این فقط امکان فنی را ثابت کرد؛ انتشار واقعی بعداً در branch مستندات و PR #4 انجام شد. PR باز و ادغام‌نشده است.
 - [OWNER CONFIRMED] هیچ source/workflow/runner/secret/PR فعلی/main نباید تغییر کند؛ workflow اجرا، merge، نصب runner یا feature work خارج از این مأموریت است.
 - [UNKNOWN] `INC-001 — OPEN / UNRESOLVED`: انتساب مجوزی commit مربوط به Workflow نهایی PR #3؛ هیچ داوری قطعی در این اسناد انجام نمی‌شود.
 - [LIVE VERIFIED] License manifest پروژه `UNLICENSED` است و مجوز نهایی انتشار/انتساب محتوا روشن نیست؛ این ریسک باید پیش از release حل شود.
@@ -98,14 +98,14 @@
 
 - [LIVE VERIFIED] آرشیو Drive `TITAN_Control_Project_Archive` ساخته شده و ۹ زیرپوشهٔ دقیق Task Card از API فهرست‌خوانی شدند. ۴۹ فایل اولیه به‌علاوهٔ manifest checksum (مجموعاً ۵۰) با ID/name/parent/webViewLink/size/MD5 تأیید شده‌اند. فایل manifest شامل SHA-256 محلی هر فایل است.
 - [LIVE VERIFIED] آدرس آرشیو: `https://drive.google.com/drive/folders/1LHqxeBrKLaRtAeYtz8wBDe7uWzP-uUty`; فایل manifest: `https://drive.google.com/file/d/1b81hEzJaWnjkHUaKgoqH-Xf9wY_CRdF7/view?usp=drivesdk`.
-- [LIVE VERIFIED] ۴۹ فایل نخست شامل شش سند اصلی به‌جز `SOURCE_INDEX.md`، README آرشیو، ۳۳ گزارش تاریخی و ۹ فایل evidence بودند؛ Source Index و نسخه‌های نهایی اسناد باید با نام نسخه‌دار افزوده شوند تا فایل‌های قبلی overwrite نشوند.
-- [UNKNOWN] تا پیش از بررسی مجدد GitHub و تکمیل PR docs-only، انتشار در مخزن نهایی نشده است. تغییر محصول/Workflow یا اجرای CI/Probe انجام نشده است.
+- [LIVE VERIFIED] ۴۹ فایل نخست شامل شش سند اصلی به‌جز `SOURCE_INDEX.md`، README آرشیو، ۳۳ گزارش تاریخی و ۹ فایل evidence بودند. پس از آن هفت سند نسخه‌دار و manifest checksum تکمیلی افزوده و API-verify شدند؛ نسخه‌های قدیمی نگه داشته شدند.
+- [LIVE VERIFIED] PR #4 و Drive archive تکمیل شده‌اند؛ PR هنوز owner review/merge ندارد. این مأموریت هیچ source code یا Workflow را تغییر نداده و هیچ CI/Workflow/GUI Probe یا تست محصول اجرا نکرده است.
 
 ## گام‌های نزدیک
 
-1. [ASSISTANT RECOMMENDATION] تکمیل QA هفت فایل، محاسبهٔ checksum، بارگذاری فقط اسناد و artifactهای بی‌خطر در Drive و تأیید ID/URL واقعی هر فایل.
-2. [ASSISTANT RECOMMENDATION] بررسی `git status`, `git diff --check`, فهرست دقیق هفت فایل و push access؛ ساخت branch مستنداتی از `main` زنده فقط اگر مقصد و دسترسی هنوز روشن باشد؛ PR مستقل، بدون merge.
-3. [OWNER CONFIRMED] پس از QA و مجوزهای مجاز، متوقف‌شدن؛ هیچ پیاده‌سازی محصول یا workflow اجرا نشود.
+1. [OWNER ACTION] مالک PR #4 را بازبینی کند؛ merge در مجوز این مأموریت نبوده است.
+2. [OWNER ACTION] در صورت نیاز به اقدام محصولی/CI/GUI Probe، دامنه و مجوز جداگانه تعیین کند.
+3. [OWNER CONFIRMED] مأموریت مستندسازی پس از QA، آرشیو و انتشار محدود متوقف می‌شود؛ اجرای محصول/Workflow انجام نشده است.
 
 ## پیوست ممیزی تفصیلی صفحات و Themeها
 
