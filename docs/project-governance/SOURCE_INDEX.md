@@ -172,7 +172,8 @@
 ### GitHub
 
 - [LIVE VERIFIED] PR مستنداتی: https://github.com/Mousapour-Lab/titan-control/pull/4 — branch `docs/titan-master-documentation-20261226`، base `main` با SHA `0011fc76670c8da8fa417dab4bfa1120adf2e8da`. PR هنگام بررسی باز و ادغام‌نشده بود؛ PR API دقیقاً هفت Markdown زیر `docs/project-governance/` را نشان داد.
-- [LIVE VERIFIED] commit تکمیلی `1afe28724da034ce877f364bd04f625c1a0325d2`: https://github.com/Mousapour-Lab/titan-control/commit/1afe28724da034ce877f364bd04f625c1a0325d2 — پیام دارای `[skip ci]`. Actions API برای این SHA صفر workflow run برگرداند. این commit پنج سند را با وضعیت PR و آرشیو تکمیل کرد؛ Source Index در commit docs-only بعدی همین PR به‌روزرسانی شد.
+- [LIVE VERIFIED] commit تکمیلی `1afe28724da034ce877f364bd04f625c1a0325d2`: https://github.com/Mousapour-Lab/titan-control/commit/1afe28724da034ce877f364bd04f625c1a0325d2 — پیام دارای `[skip ci]`. Actions API برای این SHA صفر workflow run برگرداند. این commit پنج سند را با وضعیت PR و آرشیو تکمیل کرد.
+- [LIVE VERIFIED] دو commit بعدی فقط Source Index را تغییر دادند: `e7893865d6e686a6975fc685296fb81bf819240a` ثبت لینک‌های v2 Drive را تکمیل کرد و `08c0899719dc7953b89d76984b87e811c0b69b0b` عبارت‌های زمان‌دار را اصلاح کرد. هر دو پیام دارای `[skip ci]` بودند و Actions API برای هر SHA صفر workflow run برگرداند. لینک‌های commit: https://github.com/Mousapour-Lab/titan-control/commit/e7893865d6e686a6975fc685296fb81bf819240a و https://github.com/Mousapour-Lab/titan-control/commit/08c0899719dc7953b89d76984b87e811c0b69b0b.
 - [LIVE VERIFIED] Source Index نهایی پس از انتشار در همین branch/PR نگهداری می‌شود. لینک PR بالا مرجع زندهٔ SHA نهایی است. هیچ merge انجام نشده و PR #3 دست‌نخورده مانده است.
 
 ### فایل‌های نسخه‌دار تأییدشده در Drive
@@ -189,4 +190,4 @@
 | `KNOWN_ISSUES_AND_RISKS` | `KNOWN_ISSUES_AND_RISKS_20261226_v2.md` | https://docs.google.com/document/d/18fb-qDsnC1Df7z4oXn1n_9L4L8sWQ6gF/edit?usp=drivesdk&ouid=114163414110616951660&rtpof=true&sd=true |
 
 
-نسخهٔ نهایی همین Source Index با نام `SOURCE_INDEX_20261226_v2.md` پس از ثبت لینک‌های این شش فایل در پوشهٔ `00_Project_Governance` بارگذاری و با API تأیید می‌شود. Manifest مکمل، ID و لینک و checksum هر هفت فایل نهایی را ثبت می‌کند. نسخه‌های `v1` قبلی حفظ می‌شوند.
+نسخهٔ نهایی Source Index با نام `SOURCE_INDEX_20261226_v3.md` در پوشهٔ `00_Project_Governance` قرار دارد و با Drive API تأیید شده است. Manifest checksum تکمیلی، ID و لینک و checksum هر هفت فایل نهایی را ثبت می‌کند. نسخه‌های قبلی حفظ می‌شوند.
