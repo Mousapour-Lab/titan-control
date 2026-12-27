@@ -8,7 +8,7 @@
 use std::{
     collections::{HashMap, HashSet},
     net::{IpAddr, Ipv4Addr, Ipv6Addr},
-    time::{Duration, Instant, SystemTime},
+    time::{Instant, SystemTime},
 };
 
 #[derive(Clone, Debug, PartialEq)]
@@ -180,7 +180,8 @@ impl<S: NetworkSource> NetworkMonitor<S> {
 
     /// `sample_at` makes counter-rate behavior deterministic in tests.
     pub fn sample_at(&mut self, sampled_at: SystemTime, monotonic_at: Instant) -> NetworkSnapshot {
-        let adapters = self.sample_adapters(self.source.read_adapters(), monotonic_at);
+        let raw_adapters = self.source.read_adapters();
+        let adapters = self.sample_adapters(raw_adapters, monotonic_at);
         let tcp = self.source.read_tcp_connections();
         let udp = self.source.read_udp_endpoints();
 
@@ -459,7 +460,7 @@ mod windows_impl {
         }
     }
 
-    fn read_adapters() -> Result<Vec<RawAdapter>, String> {
+    pub(super) fn read_adapters() -> Result<Vec<RawAdapter>, String> {
         let mut table: *mut MIB_IF_TABLE2 = ptr::null_mut();
         let code = unsafe { GetIfTable2(&mut table) };
         if code != 0 {
@@ -769,11 +770,11 @@ mod windows_impl {
         })
     }
 
-    fn read_tcp_connections() -> Measurement<Vec<NetworkConnection>> {
+    pub(super) fn read_tcp_connections() -> Measurement<Vec<NetworkConnection>> {
         combine_families(tcp_v4(), tcp_v6())
     }
 
-    fn read_udp_endpoints() -> Measurement<Vec<NetworkConnection>> {
+    pub(super) fn read_udp_endpoints() -> Measurement<Vec<NetworkConnection>> {
         combine_families(udp_v4(), udp_v6())
     }
 }
