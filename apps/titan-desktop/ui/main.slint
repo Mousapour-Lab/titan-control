@@ -16,58 +16,58 @@ export global ThemeTokens {
     in-out property <int> theme-id: 0;
 
     // Surfaces
-    property <color> background: theme-id == 1 ? #0a0a0c : theme-id == 2 ? #14161a : #0b0b16;
-    property <color> background-elevated: theme-id == 1 ? #101014 : theme-id == 2 ? #1a1d22 : #101023;
-    property <color> sidebar: theme-id == 1 ? #0e0e11 : theme-id == 2 ? #1b1e24 : #12122a;
-    property <color> card: theme-id == 1 ? #17171c : theme-id == 2 ? #1f2229 : #1a1a35;
-    property <color> card-hover: theme-id == 1 ? #202028 : theme-id == 2 ? #272c36 : #23234a;
+    in property <color> background: theme-id == 1 ? #0a0a0c : theme-id == 2 ? #14161a : #0b0b16;
+    in property <color> background-elevated: theme-id == 1 ? #101014 : theme-id == 2 ? #1a1d22 : #101023;
+    in property <color> sidebar: theme-id == 1 ? #0e0e11 : theme-id == 2 ? #1b1e24 : #12122a;
+    in property <color> card: theme-id == 1 ? #17171c : theme-id == 2 ? #1f2229 : #1a1a35;
+    in property <color> card-hover: theme-id == 1 ? #202028 : theme-id == 2 ? #272c36 : #23234a;
 
     // Borders
-    property <color> border: theme-id == 1 ? #2b2b33 : theme-id == 2 ? #343b47 : #2d2d5a;
-    property <color> border-strong: theme-id == 1 ? #3d3d4a : theme-id == 2 ? #4b5568 : #4c4c96;
+    in property <color> border: theme-id == 1 ? #2b2b33 : theme-id == 2 ? #343b47 : #2d2d5a;
+    in property <color> border-strong: theme-id == 1 ? #3d3d4a : theme-id == 2 ? #4b5568 : #4c4c96;
 
     // Accents (primary / secondary / tertiary)
-    property <color> accent: theme-id == 1 ? #00e5ff : theme-id == 2 ? #eab308 : #ff2d95;
-    property <color> accent-secondary: theme-id == 1 ? #ff2e88 : theme-id == 2 ? #e5e7eb : #00e5ff;
-    property <color> accent-tertiary: theme-id == 1 ? #8b5cf6 : theme-id == 2 ? #94a3b8 : #8b5cf6;
+    in property <color> accent: theme-id == 1 ? #00e5ff : theme-id == 2 ? #eab308 : #ff2d95;
+    in property <color> accent-secondary: theme-id == 1 ? #ff2e88 : theme-id == 2 ? #e5e7eb : #00e5ff;
+    in property <color> accent-tertiary: theme-id == 1 ? #8b5cf6 : theme-id == 2 ? #94a3b8 : #8b5cf6;
 
     // Text
-    property <color> text: theme-id == 1 ? #f2f2f5 : theme-id == 2 ? #f4f4f5 : #ffffff;
-    property <color> text-secondary: theme-id == 1 ? #b9b9c4 : theme-id == 2 ? #c9ccd3 : #c9c9e3;
-    property <color> text-muted: theme-id == 1 ? #8b8b98 : theme-id == 2 ? #9aa1ad : #9090b8;
-    property <color> text-faint: theme-id == 1 ? #5d5d6a : theme-id == 2 ? #6e7683 : #62628c;
+    in property <color> text: theme-id == 1 ? #f2f2f5 : theme-id == 2 ? #f4f4f5 : #ffffff;
+    in property <color> text-secondary: theme-id == 1 ? #b9b9c4 : theme-id == 2 ? #c9ccd3 : #c9c9e3;
+    in property <color> text-muted: theme-id == 1 ? #8b8b98 : theme-id == 2 ? #9aa1ad : #9090b8;
+    in property <color> text-faint: theme-id == 1 ? #5d5d6a : theme-id == 2 ? #6e7683 : #62628c;
 
     // State
-    property <color> success: theme-id == 1 ? #00e6a8 : theme-id == 2 ? #4caf7d : #2ee6a8;
-    property <color> warning: theme-id == 1 ? #ffc400 : theme-id == 2 ? #eab308 : #ffc857;
-    property <color> danger: theme-id == 1 ? #ff3b5c : theme-id == 2 ? #d64545 : #ff5470;
+    in property <color> success: theme-id == 1 ? #00e6a8 : theme-id == 2 ? #4caf7d : #2ee6a8;
+    in property <color> warning: theme-id == 1 ? #ffc400 : theme-id == 2 ? #eab308 : #ffc857;
+    in property <color> danger: theme-id == 1 ? #ff3b5c : theme-id == 2 ? #d64545 : #ff5470;
 
     // Selected navigation / badge tint / text on accent fills
-    property <color> selected: theme-id == 1 ? #0d2b33 : theme-id == 2 ? #2c313d : #2b1a3d;
-    property <color> on-accent: theme-id == 1 ? #04181d : theme-id == 2 ? #1a1503 : #ffffff;
+    in property <color> selected: theme-id == 1 ? #0d2b33 : theme-id == 2 ? #2c313d : #2b1a3d;
+    in property <color> on-accent: theme-id == 1 ? #04181d : theme-id == 2 ? #1a1503 : #ffffff;
 
     // Per-theme preview swatches for the Settings theme picker. These are
     // constants (not the active theme) and exist only for that picker.
-    property <color> swatch-vice-city: #ff2d95;
-    property <color> swatch-vice-city-alt: #00e5ff;
-    property <color> swatch-cyberpunk: #00e5ff;
-    property <color> swatch-cyberpunk-alt: #ff2e88;
-    property <color> swatch-tactical: #eab308;
-    property <color> swatch-tactical-alt: #e5e7eb;
+    in property <color> swatch-vice-city: #ff2d95;
+    in property <color> swatch-vice-city-alt: #00e5ff;
+    in property <color> swatch-cyberpunk: #00e5ff;
+    in property <color> swatch-cyberpunk-alt: #ff2e88;
+    in property <color> swatch-tactical: #eab308;
+    in property <color> swatch-tactical-alt: #e5e7eb;
 
     // Spacing scale (4 / 8 / 12 / 16 / 20 / 24 / 32)
-    property <length> sp-xxs: 4px;
-    property <length> sp-xs: 8px;
-    property <length> sp-sm: 12px;
-    property <length> sp-md: 16px;
-    property <length> sp-lg: 20px;
-    property <length> sp-xl: 24px;
-    property <length> sp-xxl: 32px;
+    in property <length> sp-xxs: 4px;
+    in property <length> sp-xs: 8px;
+    in property <length> sp-sm: 12px;
+    in property <length> sp-md: 16px;
+    in property <length> sp-lg: 20px;
+    in property <length> sp-xl: 24px;
+    in property <length> sp-xxl: 32px;
 
     // Radius system
-    property <length> radius-sm: 8px;
-    property <length> radius-card: 12px;
-    property <length> radius-lg: 16px;
+    in property <length> radius-sm: 8px;
+    in property <length> radius-card: 12px;
+    in property <length> radius-lg: 16px;
 }
 
 // ---------------------------------------------------------------------------
