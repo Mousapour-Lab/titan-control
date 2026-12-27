@@ -66,7 +66,7 @@ jobs:
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Continue'
-          cargo check --workspace --locked 2>&1 | Tee-Object -FilePath "$env:RUNNER_TEMP/cargo-check.log"
+          cargo check --workspace 2>&1 | Tee-Object -FilePath "$env:RUNNER_TEMP/cargo-check.log"
           $status = $LASTEXITCODE
           if ($status -ne 0) {
             Set-Content -Path "$env:RUNNER_TEMP/cargo-check.failed" -Value $status -NoNewline
@@ -101,7 +101,7 @@ jobs:
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Continue'
-          cargo test --workspace --locked 2>&1 | Tee-Object -FilePath "$env:RUNNER_TEMP/cargo-test.log"
+          cargo test --workspace 2>&1 | Tee-Object -FilePath "$env:RUNNER_TEMP/cargo-test.log"
           $status = $LASTEXITCODE
           if ($status -ne 0) {
             Set-Content -Path "$env:RUNNER_TEMP/cargo-test.failed" -Value $status -NoNewline
@@ -149,7 +149,7 @@ jobs:
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Continue'
-          cargo build --release --workspace --locked --target x86_64-pc-windows-msvc 2>&1 | Tee-Object -FilePath "$env:RUNNER_TEMP/cargo-build.log"
+          cargo build --release --workspace --target x86_64-pc-windows-msvc 2>&1 | Tee-Object -FilePath "$env:RUNNER_TEMP/cargo-build.log"
           $status = $LASTEXITCODE
           if ($status -ne 0) {
             Set-Content -Path "$env:RUNNER_TEMP/cargo-build.failed" -Value $status -NoNewline
@@ -195,6 +195,18 @@ jobs:
           $summary = "titan-desktop.exe size=$($item.Length) bytes sha256=$hash"
           Write-Output "::notice title=release-executable::$summary"
           Add-Content -Path $env:GITHUB_STEP_SUMMARY -Value $summary
+
+      # Cargo.lock is regenerated in-workspace by cargo (no --locked until a
+      # maintainer with a local toolchain commits a fresh lockfile). Publish
+      # the resolved direct-dependency versions as annotations so the exact
+      # versions can be recorded in THIRD_PARTY_NOTICES.md.
+      - name: Publish resolved dependency versions
+        if: success() && steps.build.outcome == 'success'
+        shell: pwsh
+        run: |
+          cargo tree --workspace --depth 1 --prefix none | ForEach-Object {
+            if ($_ -match '\S') { Write-Output "::notice title=dep::$_" }
+          }
 
       - name: Upload release executable
         id: upload

@@ -16,6 +16,12 @@ pub struct AppConfig {
     /// Missing key (legacy files) and unknown values fall back to the safe
     /// default in [`AppConfig::load_from`] instead of failing to start.
     pub theme: String,
+    /// Persisted telemetry sampling mode: `idle` (10 s), `normal` (3 s) or
+    /// `gaming` (1 s). Unknown values fall back to `normal`.
+    pub sampling_mode: String,
+    /// Opt-in for regional/Iranian DNS benchmark candidates on the Network
+    /// page. Off by default; global seed resolvers are always included.
+    pub dns_include_candidates: bool,
 }
 
 impl Default for AppConfig {
@@ -25,6 +31,8 @@ impl Default for AppConfig {
             start_minimized: false,
             launch_at_startup: false,
             theme: ThemeId::default().as_str().to_owned(),
+            sampling_mode: "normal".to_owned(),
+            dns_include_candidates: false,
         }
     }
 }
@@ -45,6 +53,28 @@ impl AppConfig {
         self.theme = theme.as_str().to_owned();
     }
 
+    /// Sampling mode selector id used by the Settings page:
+    /// 0 = idle (10 s), 1 = normal (3 s), 2 = gaming (1 s).
+    /// Unknown persisted values resolve to normal (1).
+    pub fn sampling_mode_id(&self) -> i32 {
+        match self.sampling_mode.as_str() {
+            "idle" => 0,
+            "gaming" => 2,
+            _ => 1,
+        }
+    }
+
+    /// Sets the sampling mode from the selector id; unknown ids store the
+    /// safe default (`normal`) instead of an invalid value.
+    pub fn set_sampling_mode_id(&mut self, id: i32) {
+        self.sampling_mode = match id {
+            0 => "idle",
+            2 => "gaming",
+            _ => "normal",
+        }
+        .to_owned();
+    }
+
     pub fn load_from(path: &Path) -> Result<Self> {
         if !path.exists() {
             let config = Self::default();
@@ -59,6 +89,7 @@ impl AppConfig {
         // Normalize the theme: legacy files without the key and unknown
         // values both resolve to a known theme (safe default fallback).
         config.set_theme(config.theme_id());
+        config.set_sampling_mode_id(config.sampling_mode_id());
         config.validate()?;
         Ok(config)
     }
@@ -147,6 +178,8 @@ mod tests {
             start_minimized: true,
             launch_at_startup: false,
             theme: "tactical".to_owned(),
+            sampling_mode: "gaming".to_owned(),
+            dns_include_candidates: true,
         };
         config.save_to(&path).expect("config should save");
         assert_eq!(
@@ -194,6 +227,42 @@ mod tests {
         assert_eq!(config.theme_id(), ThemeId::default());
         assert_eq!(config.theme, ThemeId::default().as_str());
         let _ = fs::remove_dir_all(path.parent().expect("test path parent"));
+    }
+
+    #[test]
+    fn sampling_mode_survives_a_save_and_load_round_trip() {
+        let path = unique_test_path();
+        for (id, name) in [(0, "idle"), (1, "normal"), (2, "gaming")] {
+            let mut config = AppConfig::default();
+            config.set_sampling_mode_id(id);
+            config.save_to(&path).expect("config should save");
+            let loaded = AppConfig::load_from(&path).expect("config should load");
+            assert_eq!(loaded.sampling_mode_id(), id);
+            assert_eq!(loaded.sampling_mode, name);
+        }
+    }
+
+    #[test]
+    fn unknown_persisted_sampling_mode_falls_back_to_normal() {
+        let path = unique_test_path();
+        fs::create_dir_all(path.parent().expect("test path parent"))
+            .expect("create test directory");
+        fs::write(&path, "language = \"en\"\nsampling_mode = \"turbo\"\n")
+            .expect("write config with unknown sampling mode");
+        let config = AppConfig::load_from(&path).expect("unknown mode should fall back");
+        assert_eq!(config.sampling_mode_id(), 1);
+        assert_eq!(config.sampling_mode, "normal");
+    }
+
+    #[test]
+    fn dns_candidate_opt_in_survives_a_round_trip() {
+        let path = unique_test_path();
+        let mut config = AppConfig::default();
+        assert!(!config.dns_include_candidates);
+        config.dns_include_candidates = true;
+        config.save_to(&path).expect("config should save");
+        let loaded = AppConfig::load_from(&path).expect("config should load");
+        assert!(loaded.dns_include_candidates);
     }
 
     #[test]

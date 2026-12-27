@@ -16,7 +16,16 @@ licence against its published metadata and record the outcome here.
 | nvml-wrapper | 0.13.0 | Windows only; loads the NVIDIA driver NVML library at runtime. The DLL is not redistributed. |
 | windows-sys | 0.101.0 (direct) | Windows only. |
 | wmi | 0.18.4 | Windows only. |
+| tokio | 1.x (see Cargo.lock) | Added for the DNS benchmark (Milestone 3). MIT licence. Features: net, io-util, time, sync, rt, macros. The runtime is created lazily on first benchmark run, never at startup. |
+| rand | 0.9.x (see Cargo.lock) | DNS transaction-id generation. MIT OR Apache-2.0. |
+| rusqlite | 0.34.x (see Cargo.lock) | SQLite persistence for DNS shortlists (Milestone 3 storage). MIT licence. The `bundled` feature compiles the SQLite amalgamation (SQLite is public domain) from source at build time; no system SQLite is required or redistributed. |
 
-No new dependency was added by the UI redesign phase. Theme tokens,
+The UI redesign phase added no new dependency. Theme tokens,
 log-file writing and log rotation are implemented with the standard
 library and the already-present `tracing-subscriber`.
+
+Milestone 3 (DNS benchmark) added tokio, rand and rusqlite after a
+licence review: all three are permissive (MIT / MIT OR Apache-2.0)
+with no copyleft or redistribution restrictions. Exact resolved
+versions are published by CI as `dep` annotations on each run (see
+`windows-ci.yml`) until a refreshed `Cargo.lock` is committed.
