@@ -201,9 +201,12 @@ honestly; none is presented as working.
    PC and the ASUS X542UF-class laptop were not available to this agent;
    CI runner results ≠ hardware results). Sensor accuracy vs independent
    tools still pending.
-2. Screenshot probe never green yet (see above); visual QA at multiple
-   window sizes still required on Windows. Long Hardware sensor lists
-   clip inside their panel (no scrolling yet).
+2. Screenshot probe is green (see above), but screenshots cover only
+   Overview/Hardware in the default theme at one fitted size and were
+   not visually inspected by this agent (sandbox cannot download
+   artifacts). Visual QA of all pages × 3 themes × 2 window sizes
+   still required on Windows. Long Hardware sensor lists clip inside
+   their panel (no scrolling yet).
 3. Performance budgets (idle RAM/CPU/disk) not measured in this phase;
    sampling behaviour unchanged (Normal 3 s; adaptive modes defined but
    not auto-switched).
