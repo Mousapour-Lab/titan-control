@@ -2714,7 +2714,7 @@ mod desktop_capture_tests {
             .resolve_codec(VideoCodec::Auto, true)
             .expect("at least one H.264 encoder required");
 
-        let gen = spawner
+        let generator_spawner = spawner
             .run_captured(
                 &binaries.ffmpeg,
                 &[
@@ -2738,7 +2738,7 @@ mod desktop_capture_tests {
                 Duration::from_secs(15),
             )
             .expect("generate real mp4");
-        assert!(gen.exit.success, "ffmpeg failed: {}", gen.stderr);
+        assert!(generator_spawner.exit.success, "ffmpeg failed: {}", generator_spawner.stderr);
 
         let (size, validation) =
             validate_recorded_file(&binaries, &spawner, &mp4).expect("output must validate");
