@@ -4,6 +4,8 @@ mod config;
 mod dns_benchmark;
 mod dns_store;
 mod hardware_monitor;
+mod history;
+mod history_store;
 mod network_monitor;
 mod provider;
 mod providers;
@@ -223,6 +225,29 @@ fn main() -> Result<()> {
         }
     });
 
+    // History engine (Stage 3): shares the dns_store database file; its
+    // tables are namespaced (titan_history_*) so shortlist data is untouched.
+    // Failures are logged and history stays disabled — never fatal to the UI.
+    let history_worker: Option<Rc<RefCell<history::HistoryWorker>>> =
+        match dns_store::database_path() {
+            Ok(history_db_path) => {
+                match history::HistoryWorker::start(history_db_path, 64) {
+                    Ok(worker) => {
+                        info!("history worker started (shared database, namespaced tables)");
+                        Some(Rc::new(RefCell::new(worker)))
+                    }
+                    Err(error) => {
+                        warn!(%error, "history worker could not start; history recording disabled");
+                        None
+                    }
+                }
+            }
+            Err(error) => {
+                warn!(%error, "dns_store database path unavailable; history recording disabled");
+                None
+            }
+        };
+
     // DNS benchmark controls (Milestone 3). The benchmark runs on a
     // dedicated worker thread with its own lazily-created tokio runtime;
     // progress/completion flow back through a bounded channel that the
@@ -291,6 +316,8 @@ fn main() -> Result<()> {
     let ui_weak = ui.as_weak();
     let dns_timer_state = Rc::clone(&dns_state);
     let network_timer_mailbox = Arc::clone(&network_mailbox);
+    let history_timer_worker = history_worker.clone();
+    let mut history_ready_logged = false;
     let mode_timer_state = Rc::clone(&current_sampling_mode);
     let timer = Timer::default();
     let mut last_snapshot: Option<Arc<TelemetrySnapshot>> = None;
@@ -352,6 +379,50 @@ fn main() -> Result<()> {
                 last_network_sample = Some(snapshot.sampled_at);
                 if let Some(ui) = ui_weak.upgrade() {
                     ui.set_network_adapters_text(format_network_snapshot(snapshot.as_ref()).into());
+                }
+            }
+        }
+
+        // History (Stage 3): once the DB worker reports ready, record each
+        // newly received telemetry snapshot on the history thread. Queue
+        // backpressure drops the sample with a debug log — recording must
+        // never stall the UI timer or discard the live snapshot.
+        if let Some(worker_cell) = history_timer_worker.as_ref() {
+            let ready = {
+                let mut worker = worker_cell.borrow_mut();
+                match worker.poll_ready() {
+                    Ok(ready) => ready,
+                    Err(error) => {
+                        warn!(%error, "history worker is not ready; recording paused");
+                        false
+                    }
+                }
+            };
+            if ready && !history_ready_logged {
+                history_ready_logged = true;
+                info!("history worker ready; recording telemetry snapshots");
+            }
+            if ready && received_new_snapshot {
+                if let Some(snapshot) = last_snapshot.as_ref() {
+                    match hardware_sample_input(snapshot.as_ref()) {
+                        Some(input) => {
+                            let submitted = worker_cell.borrow().try_execute(move |store| {
+                                store.hardware().insert_batch(&[input])
+                            });
+                            match submitted {
+                                Ok(_request) => {}
+                                Err(error) if error.kind == history::HistoryErrorKind::QueueFull => {
+                                    tracing::debug!("history queue full; sample dropped");
+                                }
+                                Err(error) => {
+                                    warn!(%error, "history sample submission failed");
+                                }
+                            }
+                        }
+                        None => {
+                            tracing::debug!("telemetry snapshot has no usable timestamp; history sample skipped");
+                        }
+                    }
                 }
             }
         }
@@ -797,7 +868,25 @@ fn run_dns_worker(
                 run.total_samples,
                 run.reports.len(),
                 saved_classes
-            )),
+            ));
+            // Stage 3: also persist the full resolver report as a history
+            // session (same database file; shortlist ownership stays with
+            // dns_store). Runs on this worker thread, never the GUI thread.
+            match history_store::open_current() {
+                Ok(mut connection) => {
+                    match history_store::insert_run(&mut connection, &run) {
+                        Ok(session_id) => {
+                            info!(session_id, "DNS benchmark session stored in history");
+                        }
+                        Err(error) => {
+                            warn!(%error, "DNS benchmark session could not be stored in history");
+                        }
+                    }
+                }
+                Err(error) => {
+                    warn!(%error, "history database could not be opened for DNS session storage");
+                }
+            }
             Err(error) => {
                 warn!(%error, "DNS shortlist could not be saved");
                 status.push_str(&format!(
@@ -1176,6 +1265,80 @@ fn format_percent(reading: Option<&SensorReading>) -> (String, String) {
         Some(reading) => ("—".to_owned(), status_label(&reading.status)),
         None => ("—".to_owned(), "Unavailable".to_owned()),
     }
+}
+
+/// Maps a live telemetry snapshot into the history engine's input model.
+/// Returns `None` only when the snapshot timestamp cannot be represented
+/// as Unix milliseconds; per-sensor validation happens in the history DB
+/// worker, which rejects (never rewrites) invalid rows.
+fn hardware_sample_input(
+    snapshot: &TelemetrySnapshot,
+) -> Option<history::HardwareSampleInput> {
+    let captured_at_ms = i64::try_from(
+        snapshot
+            .sampled_at
+            .duration_since(SystemTime::UNIX_EPOCH)
+            .ok()?
+            .as_millis(),
+    )
+    .ok()?;
+
+    let sensors = snapshot
+        .readings
+        .iter()
+        .map(|reading| {
+            let (status, status_detail) = match &reading.status {
+                ReadingStatus::Valid => (history::SensorStatus::Valid, None),
+                ReadingStatus::Stale(detail) => {
+                    (history::SensorStatus::Stale, Some(detail.clone()))
+                }
+                ReadingStatus::Unsupported(detail) => {
+                    (history::SensorStatus::Unsupported, Some(detail.clone()))
+                }
+                ReadingStatus::Unavailable(detail) => {
+                    (history::SensorStatus::Unavailable, Some(detail.clone()))
+                }
+                ReadingStatus::Error(detail) => {
+                    (history::SensorStatus::Error, Some(detail.clone()))
+                }
+            };
+            history::SensorSampleInput {
+                device_id: reading.device_id.clone(),
+                sensor_id: reading.sensor_id.clone(),
+                display_name: reading.display_name.clone(),
+                value: reading.value,
+                unit: match reading.unit {
+                    Unit::Percent => history::SensorUnit::Percent,
+                    Unit::Bytes => history::SensorUnit::Bytes,
+                    Unit::Celsius => history::SensorUnit::Celsius,
+                    Unit::Megahertz => history::SensorUnit::Megahertz,
+                    Unit::Watts => history::SensorUnit::Watts,
+                    Unit::RevolutionsPerMinute => history::SensorUnit::RevolutionsPerMinute,
+                },
+                source: reading.source.clone(),
+                status,
+                status_detail,
+            }
+        })
+        .collect();
+
+    Some(history::HardwareSampleInput {
+        captured_at_ms,
+        source: "SamplingWorker".to_owned(),
+        summary: truncate_text(&snapshot.summary, 8_000),
+        sensors,
+    })
+}
+
+fn truncate_text(text: &str, max_bytes: usize) -> String {
+    if text.len() <= max_bytes {
+        return text.to_owned();
+    }
+    let mut end = max_bytes;
+    while end > 0 && !text.is_char_boundary(end) {
+        end -= 1;
+    }
+    text[..end].to_owned()
 }
 
 fn format_network_snapshot(snapshot: &network_monitor::NetworkSnapshot) -> String {
