@@ -1111,6 +1111,7 @@ component NetworkPage inherits Rectangle {
     in property <string> dns-privacy-notice;
     in property <bool> dns-include-candidates;
     in property <[DnsResultRow]> dns-rows;
+    in property <string> network-adapters-text;
     callback start-dns-benchmark;
     callback quick-retest-dns;
     callback cancel-dns-benchmark;
@@ -1137,6 +1138,14 @@ component NetworkPage inherits Rectangle {
 
         Text {
             text: root.dns-privacy-notice;
+            color: ThemeTokens.text-muted;
+            font-size: 11px;
+            wrap: word-wrap;
+            overflow: clip;
+        }
+
+        Text {
+            text: root.network-adapters-text;
             color: ThemeTokens.text-muted;
             font-size: 11px;
             wrap: word-wrap;
@@ -1747,6 +1756,7 @@ export component MainWindow inherits Window {
     in-out property <string> dns-privacy-notice: "";
     in-out property <bool> dns-include-candidates: false;
     in-out property <[DnsResultRow]> dns-rows;
+    in-out property <string> network-adapters-text: "Network adapters: sampling not started yet.";
 
     callback navigate(int);
     callback apply-theme(int);
@@ -2109,6 +2119,7 @@ export component MainWindow inherits Window {
                         dns-privacy-notice: root.dns-privacy-notice;
                         dns-include-candidates: root.dns-include-candidates;
                         dns-rows: root.dns-rows;
+                        network-adapters-text: root.network-adapters-text;
                         start-dns-benchmark => { root.start-dns-benchmark(); }
                         quick-retest-dns => { root.quick-retest-dns(); }
                         cancel-dns-benchmark => { root.cancel-dns-benchmark(); }

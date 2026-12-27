@@ -4,6 +4,7 @@ mod config;
 mod dns_benchmark;
 mod dns_store;
 mod hardware_monitor;
+mod network_monitor;
 mod provider;
 mod providers;
 mod scheduler;
@@ -18,7 +19,7 @@ use slint::{ComponentHandle, Timer, TimerMode};
 use state::{AppEvent, AppState, Page};
 use std::cell::RefCell;
 use std::rc::Rc;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::sync::atomic::{AtomicBool, Ordering as AtomicOrdering};
 use std::sync::mpsc::{Receiver, Sender};
 use std::time::{Duration, Instant, SystemTime};
@@ -72,6 +73,31 @@ fn main() -> Result<()> {
     let (latest_snapshot, worker) = SamplingWorker::start(initial_sampling_mode)
         .context("failed to start bounded telemetry worker")?;
     let worker = Arc::new(worker);
+
+    // Network monitor (Stage 2): read-only IP Helper sampling on its own
+    // thread; the GUI timer only drains the mailbox. Sampling every 3 s
+    // keeps counter rates meaningful without busy polling. The thread is
+    // process-lifetime (there is no runtime stop from the UI in this stage).
+    let network_mailbox: Arc<Mutex<Option<Arc<network_monitor::NetworkSnapshot>>>> =
+        Arc::new(Mutex::new(None));
+    {
+        let mailbox = Arc::clone(&network_mailbox);
+        let spawned = std::thread::Builder::new()
+            .name("titan-network".to_owned())
+            .spawn(move || {
+                let mut monitor = network_monitor::NetworkMonitor::new();
+                loop {
+                    let snapshot = Arc::new(monitor.sample());
+                    if let Ok(mut slot) = mailbox.lock() {
+                        *slot = Some(snapshot);
+                    }
+                    std::thread::sleep(Duration::from_secs(3));
+                }
+            });
+        if let Err(error) = spawned {
+            warn!(%error, "network monitor thread could not be started; network counters stay Unavailable");
+        }
+    }
     let current_sampling_mode = Rc::new(std::cell::Cell::new(initial_sampling_mode));
 
     let dns_state = Rc::new(RefCell::new(DnsUiState {
@@ -264,11 +290,13 @@ fn main() -> Result<()> {
 
     let ui_weak = ui.as_weak();
     let dns_timer_state = Rc::clone(&dns_state);
+    let network_timer_mailbox = Arc::clone(&network_mailbox);
     let mode_timer_state = Rc::clone(&current_sampling_mode);
     let timer = Timer::default();
     let mut last_snapshot: Option<Arc<TelemetrySnapshot>> = None;
     let mut last_update = Instant::now();
     let mut stale_notice_shown = false;
+    let mut last_network_sample: Option<SystemTime> = None;
     timer.start(TimerMode::Repeated, Duration::from_secs(1), move || {
         let snapshot = match latest_snapshot.lock() {
             Ok(slot) => slot.as_ref().cloned(),
@@ -307,6 +335,23 @@ fn main() -> Result<()> {
                 } else if !stale_notice_shown {
                     apply_no_snapshot(&ui);
                     stale_notice_shown = true;
+                }
+            }
+        }
+
+        // Drain the network monitor mailbox (Stage 2): only repaint when
+        // a newer sample arrived; formatting never invents numbers.
+        {
+            let fresh = match network_timer_mailbox.lock() {
+                Ok(slot) => slot.as_ref().cloned(),
+                Err(_) => None,
+            };
+            if let Some(snapshot) = fresh
+                && last_network_sample != Some(snapshot.sampled_at)
+            {
+                last_network_sample = Some(snapshot.sampled_at);
+                if let Some(ui) = ui_weak.upgrade() {
+                    ui.set_network_adapters_text(format_network_snapshot(snapshot.as_ref()).into());
                 }
             }
         }
@@ -1130,6 +1175,74 @@ fn format_percent(reading: Option<&SensorReading>) -> (String, String) {
         }
         Some(reading) => ("—".to_owned(), status_label(&reading.status)),
         None => ("—".to_owned(), "Unavailable".to_owned()),
+    }
+}
+
+fn format_network_snapshot(snapshot: &network_monitor::NetworkSnapshot) -> String {
+    use network_monitor::{AdapterOperationalStatus, Measurement};
+
+    let adapters_line = match &snapshot.adapters {
+        Measurement::Available(rows) | Measurement::Partial { value: rows, .. } => {
+            let up = rows
+                .iter()
+                .filter(|a| a.operational_status == AdapterOperationalStatus::Up)
+                .count();
+            let mut down_rate: Option<f64> = None;
+            let mut up_rate: Option<f64> = None;
+            for adapter in rows {
+                if let Measurement::Available(rate) = adapter.received_bytes_per_sec {
+                    down_rate = Some(down_rate.unwrap_or(0.0) + rate);
+                }
+                if let Measurement::Available(rate) = adapter.sent_bytes_per_sec {
+                    up_rate = Some(up_rate.unwrap_or(0.0) + rate);
+                }
+            }
+            let rates = match (down_rate, up_rate) {
+                (Some(down), Some(up)) => format!(
+                    " · download {} · upload {} (interface counters, not a speed test)",
+                    format_bytes_per_sec(down),
+                    format_bytes_per_sec(up)
+                ),
+                _ => " · rates unavailable until the second sample".to_owned(),
+            };
+            format!("Adapters: {up}/{} up{rates}", rows.len())
+        }
+        Measurement::Unsupported(reason) => format!("Adapters: Unsupported — {reason}"),
+        Measurement::Unavailable(reason) => format!("Adapters: Unavailable — {reason}"),
+        Measurement::Error(reason) => format!("Adapters: Error — {reason}"),
+    };
+
+    let connections_line = match &snapshot.active_connections {
+        Measurement::Available(rows) | Measurement::Partial { value: rows, .. } => {
+            let tcp = rows
+                .iter()
+                .filter(|c| c.protocol == network_monitor::ConnectionProtocol::Tcp)
+                .count();
+            let udp = rows.len().saturating_sub(tcp);
+            format!(" · Connections: {tcp} TCP, {udp} UDP endpoints")
+        }
+        Measurement::Unsupported(reason) => format!(" · Connections: Unsupported — {reason}"),
+        Measurement::Unavailable(reason) => format!(" · Connections: Unavailable — {reason}"),
+        Measurement::Error(reason) => format!(" · Connections: Error — {reason}"),
+    };
+
+    format!(
+        "{adapters_line}{connections_line} · Latency, packet loss, per-process usage and Internet reachability: Unsupported (no probe configured; adapter state is not proof of connectivity)."
+    )
+}
+
+fn format_bytes_per_sec(bytes_per_sec: f64) -> String {
+    const UNITS: [&str; 5] = ["B/s", "KB/s", "MB/s", "GB/s", "TB/s"];
+    let mut value = bytes_per_sec;
+    let mut unit = 0usize;
+    while value >= 1024.0 && unit < UNITS.len() - 1 {
+        value /= 1024.0;
+        unit += 1;
+    }
+    if unit == 0 {
+        format!("{value:.0} {}", UNITS[unit])
+    } else {
+        format!("{value:.1} {}", UNITS[unit])
     }
 }
 
