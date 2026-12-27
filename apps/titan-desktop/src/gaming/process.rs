@@ -322,8 +322,8 @@ mod win32 {
             let mut capacity = 1024usize;
             loop {
                 let mut pids = vec![0u32; capacity];
-                let byte_cap = u32::try_from(pids.len() * std::mem::size_of::<u32>())
-                    .unwrap_or(u32::MAX);
+                let byte_cap =
+                    u32::try_from(pids.len() * std::mem::size_of::<u32>()).unwrap_or(u32::MAX);
                 let mut bytes_returned = 0u32;
                 // SAFETY: `pids` is writable for `byte_cap` bytes and `bytes_returned` is valid.
                 let ok = unsafe { EnumProcesses(pids.as_mut_ptr(), byte_cap, &mut bytes_returned) };
@@ -392,14 +392,14 @@ mod win32 {
                 dwHighDateTime: 0,
             };
             // SAFETY: `handle` is valid and all four FILETIME out-pointers are valid.
-            let ok =
-                unsafe { GetProcessTimes(handle, &mut creation, &mut exit, &mut kernel, &mut user) };
+            let ok = unsafe {
+                GetProcessTimes(handle, &mut creation, &mut exit, &mut kernel, &mut user)
+            };
             if ok == FALSE {
                 // SAFETY: `GetLastError` reads the calling thread's last-error code.
                 return Err(unsafe { GetLastError() });
             }
-            let ticks =
-                ((creation.dwHighDateTime as u64) << 32) | (creation.dwLowDateTime as u64);
+            let ticks = ((creation.dwHighDateTime as u64) << 32) | (creation.dwLowDateTime as u64);
             Ok(ticks)
         }
 
@@ -601,7 +601,11 @@ impl MockProcessProvider {
         self.current = processes;
     }
 
-    pub fn accessible(pid: u32, start_time_ticks: u64, path: impl AsRef<Path>) -> DiscoveredProcess {
+    pub fn accessible(
+        pid: u32,
+        start_time_ticks: u64,
+        path: impl AsRef<Path>,
+    ) -> DiscoveredProcess {
         let path_buf = path.as_ref().to_path_buf();
         let executable_name = extract_executable_name(&path_buf);
         DiscoveredProcess {
@@ -711,15 +715,27 @@ mod tests {
         assert_eq!(diff.access_denied_count, 1);
         assert_eq!(diff.created.len(), 1);
         assert_eq!(tracker.access_denied_processes().len(), 1);
-        assert_eq!(tracker.access_denied_processes()[0].identity.executable_path, None);
-        assert_eq!(tracker.access_denied_processes()[0].identity.executable_name, None);
+        assert_eq!(
+            tracker.access_denied_processes()[0]
+                .identity
+                .executable_path,
+            None
+        );
+        assert_eq!(
+            tracker.access_denied_processes()[0]
+                .identity
+                .executable_name,
+            None
+        );
     }
 
     #[cfg(target_os = "windows")]
     #[test]
     fn windows_provider_discovers_current_process_and_guards_pid_reuse() {
         let mut provider = WindowsProcessProvider::new();
-        let snapshot = provider.snapshot().expect("Windows process snapshot should succeed");
+        let snapshot = provider
+            .snapshot()
+            .expect("Windows process snapshot should succeed");
         let self_pid = std::process::id();
         let self_proc = snapshot
             .iter()

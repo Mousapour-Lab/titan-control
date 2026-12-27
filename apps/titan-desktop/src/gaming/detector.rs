@@ -98,7 +98,9 @@ impl GameDetector {
         if entry.role.is_gameplay() {
             result.active_game_ids.insert(entry.game_id.clone());
         } else {
-            result.active_launcher_game_ids.insert(entry.game_id.clone());
+            result
+                .active_launcher_game_ids
+                .insert(entry.game_id.clone());
         }
 
         result.matches.push(DetectedProcessMatch {
@@ -161,12 +163,14 @@ impl LibraryMatchIndex {
         for rel in &game.related_executables {
             let rel_norm = normalize_executable_path(rel);
             if !rel_norm.is_empty() {
-                by_exact_path.entry(rel_norm).or_insert_with(|| IndexedEntry {
-                    game_id: game.id.clone(),
-                    display_name: game.display_name.clone(),
-                    role: MatchedProcessRole::GameRelated,
-                    confidence: MatchConfidence::ExactRelatedPath,
-                });
+                by_exact_path
+                    .entry(rel_norm)
+                    .or_insert_with(|| IndexedEntry {
+                        game_id: game.id.clone(),
+                        display_name: game.display_name.clone(),
+                        role: MatchedProcessRole::GameRelated,
+                        confidence: MatchConfidence::ExactRelatedPath,
+                    });
             }
         }
 

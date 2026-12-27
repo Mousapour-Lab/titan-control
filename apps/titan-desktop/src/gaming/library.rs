@@ -80,7 +80,10 @@ impl std::fmt::Display for LibraryError {
                 write!(f, "another game already owns primary executable '{p}'")
             }
             Self::ConflictingLauncherExecutable(p) => {
-                write!(f, "executable '{p}' cannot be both a game and launcher binary")
+                write!(
+                    f,
+                    "executable '{p}' cannot be both a game and launcher binary"
+                )
             }
             Self::NotFound(id) => write!(f, "game '{id}' was not found"),
             Self::InvalidProfile(msg) => write!(f, "invalid game profile: {msg}"),
@@ -249,12 +252,9 @@ impl GameLibrary {
             if norm.is_empty() {
                 return Err(LibraryError::EmptyExecutablePath);
             }
-            if self
-                .games
-                .iter()
-                .enumerate()
-                .any(|(i, g)| i != index && normalize_executable_path(&g.primary_executable) == norm)
-            {
+            if self.games.iter().enumerate().any(|(i, g)| {
+                i != index && normalize_executable_path(&g.primary_executable) == norm
+            }) {
                 return Err(LibraryError::DuplicatePrimaryExecutable(norm));
             }
             candidate.primary_executable = primary;
@@ -516,7 +516,10 @@ mod tests {
             &checker,
             300,
         );
-        assert!(matches!(dup, Err(LibraryError::DuplicatePrimaryExecutable(_))));
+        assert!(matches!(
+            dup,
+            Err(LibraryError::DuplicatePrimaryExecutable(_))
+        ));
 
         lib.remove_game(&edited.id).expect("remove game");
         assert_eq!(lib.list_games().len(), 1);

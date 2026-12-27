@@ -3,10 +3,10 @@
 mod config;
 mod dns_benchmark;
 mod dns_store;
+mod gaming;
 mod hardware_monitor;
 mod history;
 mod history_store;
-mod gaming;
 mod network_monitor;
 mod provider;
 mod providers;
@@ -1478,10 +1478,7 @@ impl HistoryGameSessionSink {
         Ok(())
     }
 
-    fn record_ended(
-        &self,
-        record: &gaming::integration::GameSessionRecord,
-    ) -> anyhow::Result<()> {
+    fn record_ended(&self, record: &gaming::integration::GameSessionRecord) -> anyhow::Result<()> {
         let ended_at_ms = unix_secs_to_ms(
             record
                 .ended_at_unix_secs
@@ -1509,9 +1506,7 @@ impl HistoryGameSessionSink {
                     started_at_ms: unix_secs_to_ms(record.started_at_unix_secs),
                     ended_at_ms: Some(ended_at_ms),
                 };
-                self.run_on_history(move |store| {
-                    store.games().insert_session(&input).map(|_| ())
-                })?;
+                self.run_on_history(move |store| store.games().insert_session(&input).map(|_| ()))?;
             }
         }
         Ok(())

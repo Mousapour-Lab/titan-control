@@ -388,8 +388,14 @@ mod tests {
             resumed_tracker.recover_from_checkpoint(checkpoint.clone(), &det_start, 2_300);
         assert!(events_resumed.is_empty());
         assert_eq!(resumed_tracker.active_sessions().len(), 1);
-        assert_eq!(resumed_tracker.active_sessions()[0].started_at_unix_secs, 2_000);
-        assert_eq!(resumed_tracker.active_sessions()[0].duration_secs(2_300), 300);
+        assert_eq!(
+            resumed_tracker.active_sessions()[0].started_at_unix_secs,
+            2_000
+        );
+        assert_eq!(
+            resumed_tracker.active_sessions()[0].duration_secs(2_300),
+            300
+        );
 
         // Case B: TITAN restarts at 3_000, and PID 500 was REUSED by notepad.exe @ t_reused!
         let det_reused = detector.detect(

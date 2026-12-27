@@ -14,12 +14,14 @@ use integration::{
     ActiveSessionSummary, GameSessionEvent, GamingStatusSnapshot, HistorySessionSink,
     PerformanceIntegrationSink, PerformanceTargetProcess, to_scheduler_sampling_mode,
 };
-use library::{GameDefinition, GameEditPatch, GameLibrary, LibraryError, NewGameInput, PathChecker};
+use library::{
+    GameDefinition, GameEditPatch, GameLibrary, LibraryError, NewGameInput, PathChecker,
+};
 use process::{ProcessDiscoveryProvider, ProcessTracker};
 use session::SessionTracker;
-use store::GamingStore;
 use std::path::PathBuf;
 use std::time::{SystemTime, UNIX_EPOCH};
+use store::GamingStore;
 use tracing::{debug, warn};
 
 /// Coordinates process discovery, game library, detection, session tracking,
@@ -76,7 +78,10 @@ impl GamingEngine {
         self.initialize_and_recover_at(now)
     }
 
-    pub fn initialize_and_recover_at(&mut self, now_unix_secs: u64) -> Result<GamingStatusSnapshot> {
+    pub fn initialize_and_recover_at(
+        &mut self,
+        now_unix_secs: u64,
+    ) -> Result<GamingStatusSnapshot> {
         if let Some(lib_path) = &self.library_path {
             self.library = GamingStore::load_library_from(lib_path)?;
             self.library
@@ -91,9 +96,9 @@ impl GamingEngine {
         let snapshot = self.provider.snapshot()?;
         let diff = self.process_tracker.update(snapshot.clone());
         let detection = self.detector.detect(&self.library, &snapshot);
-        let events = self
-            .session_tracker
-            .recover_from_checkpoint(checkpoint, &detection, now_unix_secs);
+        let events =
+            self.session_tracker
+                .recover_from_checkpoint(checkpoint, &detection, now_unix_secs);
 
         self.emit_integrations(&events, now_unix_secs);
         self.persist_checkpoint_best_effort();
@@ -134,10 +139,13 @@ impl GamingEngine {
         &self.library
     }
 
-    pub fn add_game(&mut self, input: NewGameInput) -> std::result::Result<GameDefinition, LibraryError> {
-        let added = self
-            .library
-            .add_game(input, self.path_checker.as_ref(), current_unix_secs())?;
+    pub fn add_game(
+        &mut self,
+        input: NewGameInput,
+    ) -> std::result::Result<GameDefinition, LibraryError> {
+        let added =
+            self.library
+                .add_game(input, self.path_checker.as_ref(), current_unix_secs())?;
         self.persist_library_best_effort();
         Ok(added)
     }
@@ -234,18 +242,19 @@ impl GamingEngine {
             })
             .collect();
 
-        let primary_session = self.session_tracker.primary_active_session().map(|s| {
-            ActiveSessionSummary {
-                session_id: s.session_id.clone(),
-                game_id: s.game_id.clone(),
-                display_name: s.display_name.clone(),
-                primary_pid: s.primary_process.pid,
-                primary_start_time_ticks: s.primary_process.start_time_ticks,
-                process_count: s.attached_processes.len(),
-                started_at_unix_secs: s.started_at_unix_secs,
-                duration_secs: s.duration_secs(now_unix_secs),
-            }
-        });
+        let primary_session =
+            self.session_tracker
+                .primary_active_session()
+                .map(|s| ActiveSessionSummary {
+                    session_id: s.session_id.clone(),
+                    game_id: s.game_id.clone(),
+                    display_name: s.display_name.clone(),
+                    primary_pid: s.primary_process.pid,
+                    primary_start_time_ticks: s.primary_process.start_time_ticks,
+                    process_count: s.attached_processes.len(),
+                    started_at_unix_secs: s.started_at_unix_secs,
+                    duration_secs: s.duration_secs(now_unix_secs),
+                });
 
         let recommended_sampling_mode = primary_session
             .as_ref()
@@ -253,7 +262,8 @@ impl GamingEngine {
             .map(|g| to_scheduler_sampling_mode(g.profile.sampling_mode))
             .unwrap_or(crate::scheduler::SamplingMode::Normal);
 
-        let mut launchers: Vec<String> = detection.active_launcher_game_ids.iter().cloned().collect();
+        let mut launchers: Vec<String> =
+            detection.active_launcher_game_ids.iter().cloned().collect();
         launchers.sort();
 
         GamingStatusSnapshot {
@@ -349,7 +359,9 @@ mod tests {
 
         let mut engine = GamingEngine::new(
             Box::new(SharedMockProvider(Arc::clone(&mock))),
-            Box::new(MockPathChecker::with_paths([r"D:\Games\Horizon\Horizon.exe"])),
+            Box::new(MockPathChecker::with_paths([
+                r"D:\Games\Horizon\Horizon.exe",
+            ])),
             GameLibrary::new(),
             Box::new(hub.clone()),
             Box::new(hub.clone()),
@@ -362,7 +374,10 @@ mod tests {
 
         let snap1 = engine.poll_at(1_010).expect("poll 1");
         assert_eq!(snap1.active_sessions.len(), 1);
-        assert_eq!(snap1.recommended_sampling_mode, crate::scheduler::SamplingMode::Gaming);
+        assert_eq!(
+            snap1.recommended_sampling_mode,
+            crate::scheduler::SamplingMode::Gaming
+        );
         assert_eq!(hub.targets.lock().unwrap().len(), 1);
         assert_eq!(hub.targets.lock().unwrap()[0].process_key.pid, 900);
 
@@ -370,7 +385,9 @@ mod tests {
         let hub_restarted = InMemoryIntegrationHub::new();
         let mut engine2 = GamingEngine::new(
             Box::new(SharedMockProvider(Arc::clone(&mock))),
-            Box::new(MockPathChecker::with_paths([r"D:\Games\Horizon\Horizon.exe"])),
+            Box::new(MockPathChecker::with_paths([
+                r"D:\Games\Horizon\Horizon.exe",
+            ])),
             GameLibrary::new(),
             Box::new(hub_restarted.clone()),
             Box::new(hub_restarted.clone()),
@@ -386,7 +403,10 @@ mod tests {
         mock.lock().unwrap().push_snapshot(vec![]);
         let ended = engine2.poll_at(1_110).expect("poll exit");
         assert!(ended.active_sessions.is_empty());
-        assert_eq!(ended.recommended_sampling_mode, crate::scheduler::SamplingMode::Normal);
+        assert_eq!(
+            ended.recommended_sampling_mode,
+            crate::scheduler::SamplingMode::Normal
+        );
         assert!(hub_restarted.targets.lock().unwrap().is_empty());
         let hist = hub_restarted.history_events.lock().unwrap();
         assert_eq!(hist.len(), 1);
