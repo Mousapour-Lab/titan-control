@@ -1,0 +1,173 @@
+name: Windows x64 installer (private prototype)
+
+# Private prototype: artifacts are visible only to repository collaborators (GitHub Actions artifacts).
+# No public Release is created here. Does not modify windows-ci.yml or windows-screenshots.yml.
+
+on:
+  push:
+    branches:
+      - installer/private-prototype
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: windows-installer-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build-installer:
+    name: Build and test Windows x64 installer
+    runs-on: windows-2022
+    timeout-minutes: 90
+    env:
+      INNO_SETUP_VERSION: "6.7.1"
+      # MSVC runtime strategy (see installer/README.md): link the VC runtime statically for the
+      # target only, so the per-user installer needs no VC++ Redistributable (which needs admin rights).
+      CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_RUSTFLAGS: "-C target-feature=+crt-static"
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Record source identity
+        shell: pwsh
+        run: |
+          Write-Host "Commit: $env:GITHUB_SHA"
+          Write-Host "Ref: $env:GITHUB_REF"
+          $ws = Get-Content Cargo.toml -Raw
+          if ($ws -match '(?m)^version\s*=\s*"([^"]+)"') { "APP_VERSION=$($Matches[1])" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8 } else { throw 'workspace version not found' }
+
+      - name: Install Rust stable
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-pc-windows-msvc
+
+      - name: Initialize MSVC environment
+        uses: ilammy/msvc-dev-cmd@v1
+
+      - name: Build release executable
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path logs | Out-Null
+          $ErrorActionPreference = 'Continue'
+          cargo build --release --locked -p titan-desktop --target x86_64-pc-windows-msvc 2>&1 | Tee-Object -FilePath logs/cargo-build-release.log
+          exit $LASTEXITCODE
+
+      - name: Inspect executable imports and enforce runtime policy
+        shell: pwsh
+        run: |
+          $exe = 'target/x86_64-pc-windows-msvc/release/titan-desktop.exe'
+          if (-not (Test-Path $exe)) { throw "missing $exe" }
+          dumpbin /nologo /dependents $exe | Tee-Object -FilePath logs/dumpbin-dependents.txt
+          if ($LASTEXITCODE -ne 0) { throw 'dumpbin failed' }
+          $dlls = @(Get-Content logs/dumpbin-dependents.txt | ForEach-Object { if ($_ -match '^\s{4}(\S+\.dll)\s*$') { $Matches[1] } })
+          Write-Host "Imported DLLs: $($dlls -join ', ')"
+          # Forbidden: VC runtime (needs VC++ Redistributable), NVIDIA libraries (must stay optional, loaded at runtime).
+          $forbidden = $dlls | Where-Object { $_ -match '^(vcruntime140(_1)?|msvcp140(_[0-9a-z]+)?|vcomp140|concrt140|nvml|nvcuda|cudart64_\d+)\.dll$' }
+          if ($forbidden) { throw "forbidden runtime imports: $($forbidden -join ', ')" }
+          $dlls | Out-File -FilePath logs/imported-dlls.txt -Encoding utf8
+
+      - name: Install pinned Inno Setup
+        shell: pwsh
+        run: |
+          choco install innosetup --version=$env:INNO_SETUP_VERSION --yes --no-progress --limit-output | Tee-Object -FilePath logs/choco-innosetup.log
+          if ($LASTEXITCODE -ne 0) { throw "choco exit $LASTEXITCODE" }
+          $iscc = 'C:\Program Files (x86)\Inno Setup 6\ISCC.exe'
+          if (-not (Test-Path $iscc)) { throw "ISCC not found at $iscc" }
+          $ver = (Get-Item $iscc).VersionInfo.ProductVersion
+          Write-Host "ISCC product version: $ver"
+          if (-not $ver.StartsWith($env:INNO_SETUP_VERSION)) { throw "unexpected Inno Setup version $ver" }
+          "ISCC_PATH=$iscc" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          "INNO_VERSION_FOUND=$ver" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+
+      - name: Stage application files
+        shell: pwsh
+        run: |
+          $staging = 'staging'
+          New-Item -ItemType Directory -Force -Path $staging | Out-Null
+          Copy-Item target/x86_64-pc-windows-msvc/release/titan-desktop.exe "$staging/TITAN Control.exe"
+          Copy-Item THIRD_PARTY_NOTICES.md "$staging/THIRD_PARTY_NOTICES.md"
+          Get-ChildItem $staging | Format-Table Name, Length
+
+      - name: Compile installer
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path dist, upgrade-test | Out-Null
+          & $env:ISCC_PATH /Q "/DAppVersion=$env:APP_VERSION" "/DSourceDir=..\staging" "/DOutputDir=..\dist" installer\TITAN-Control.iss 2>&1 | Tee-Object -FilePath logs/iscc.log
+          if ($LASTEXITCODE -ne 0) { throw "ISCC exit $LASTEXITCODE" }
+          # Second build with a higher version from the same binary: used only by the upgrade test.
+          & $env:ISCC_PATH /Q "/DAppVersion=0.1.1" "/DSourceDir=..\staging" "/DOutputDir=..\upgrade-test" "/DOutputBase=TITAN-Control-Setup-x64-upgrade-test" installer\TITAN-Control.iss 2>&1 | Tee-Object -FilePath logs/iscc-upgrade.log -Append
+          if ($LASTEXITCODE -ne 0) { throw "ISCC upgrade-test exit $LASTEXITCODE" }
+          Get-ChildItem dist, upgrade-test | Format-Table Name, Length
+
+      - name: Generate SHA-256 checksum
+        shell: pwsh
+        run: |
+          $installer = 'dist/TITAN-Control-Setup-x64.exe'
+          $hash = (Get-FileHash -Algorithm SHA256 -LiteralPath $installer).Hash.ToLowerInvariant()
+          "$hash  TITAN-Control-Setup-x64.exe" | Set-Content -Path dist/TITAN-Control-Setup-x64.exe.sha256 -Encoding ascii -NoNewline
+          Get-Content dist/TITAN-Control-Setup-x64.exe.sha256
+
+      - name: Run installer tests (install, launch, upgrade, settings, uninstall)
+        id: tests
+        shell: pwsh
+        run: |
+          pwsh -NoProfile -ExecutionPolicy Bypass -File installer/Invoke-InstallerTests.ps1 `
+            -Installer dist/TITAN-Control-Setup-x64.exe `
+            -UpgradeInstaller upgrade-test/TITAN-Control-Setup-x64-upgrade-test.exe `
+            -ExpectedVersion $env:APP_VERSION -UpgradeVersion 0.1.1 `
+            -ResultsPath logs/installer-test-results.json -LogDir logs/installer
+          exit $LASTEXITCODE
+
+      - name: Write build manifest
+        if: always()
+        shell: pwsh
+        run: |
+          $installer = 'dist/TITAN-Control-Setup-x64.exe'
+          $exeHash = (Get-FileHash -Algorithm SHA256 -LiteralPath 'target/x86_64-pc-windows-msvc/release/titan-desktop.exe').Hash.ToLowerInvariant()
+          $instHash = if (Test-Path $installer) { (Get-FileHash -Algorithm SHA256 -LiteralPath $installer).Hash.ToLowerInvariant() } else { $null }
+          $manifest = [ordered]@{
+            product = 'TITAN Control'
+            channel = 'private-prototype'
+            commit = $env:GITHUB_SHA
+            ref = $env:GITHUB_REF
+            workflowRun = "$env:GITHUB_SERVER_URL/$env:GITHUB_REPOSITORY/actions/runs/$env:GITHUB_RUN_ID"
+            runnerImage = "$env:ImageOS $env:ImageVersion"
+            appVersion = $env:APP_VERSION
+            target = 'x86_64-pc-windows-msvc'
+            innoSetupVersion = $env:INNO_VERSION_FOUND
+            msvcRuntime = 'static CRT (+crt-static, target only); no VC++ Redistributable bundled'
+            nvidiaDriverBundled = $false
+            codeSigned = $false
+            executableSha256 = $exeHash
+            installerFile = 'TITAN-Control-Setup-x64.exe'
+            installerSha256 = $instHash
+            artifactVisibility = 'private GitHub Actions artifact only; no public Release'
+            testsFile = 'installer-test-results.json'
+            notTested = @('physical Windows 11 laptop', 'clean Windows image without prior profile', 'real NVIDIA GPU install path', 'SmartScreen reputation behaviour')
+          }
+          $manifest | ConvertTo-Json -Depth 4 | Set-Content -Path dist/build-manifest.json -Encoding utf8
+          Get-Content dist/build-manifest.json
+
+      - name: Upload installer artifacts (private)
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: titan-control-windows-x64-installer
+          path: |
+            dist/TITAN-Control-Setup-x64.exe
+            dist/TITAN-Control-Setup-x64.exe.sha256
+            dist/build-manifest.json
+          if-no-files-found: error
+          retention-days: 14
+
+      - name: Upload build and test logs (private)
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: titan-control-installer-logs
+          path: |
+            logs/
+          if-no-files-found: warn
+          retention-days: 14
