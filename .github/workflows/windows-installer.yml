@@ -71,6 +71,7 @@ jobs:
       - name: Install pinned Inno Setup
         shell: pwsh
         run: |
+          $ErrorActionPreference = 'Continue'
           New-Item -ItemType Directory -Force -Path logs | Out-Null
           function Emit-Tail([string]$Title, [string]$Path) {
             $lines = @(Get-Content -Path $Path -ErrorAction SilentlyContinue | Select-Object -Last 40)
@@ -103,6 +104,7 @@ jobs:
       - name: Compile installer
         shell: pwsh
         run: |
+          $ErrorActionPreference = 'Continue'
           New-Item -ItemType Directory -Force -Path dist, upgrade-test | Out-Null
           & $env:ISCC_PATH /Q "/DAppVersion=$env:APP_VERSION" "/DSourceDir=..\staging" "/DOutputDir=..\dist" installer\TITAN-Control.iss 2>&1 | Tee-Object -FilePath logs/iscc.log
           if ($LASTEXITCODE -ne 0) { throw "ISCC exit $LASTEXITCODE" }
