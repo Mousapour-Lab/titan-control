@@ -495,8 +495,10 @@ fn main() -> Result<()> {
                 if let Some(snapshot) = last_snapshot.as_ref() {
                     match hardware_sample_input(snapshot.as_ref()) {
                         Some(input) => {
-                            let submitted = worker_cell
-                                .borrow()
+                            let worker_guard = worker_cell
+                                .lock()
+                                .unwrap_or_else(|poisoned| poisoned.into_inner());
+                            let submitted = worker_guard
                                 .try_execute(move |store| store.hardware().insert_batch(&[input]));
                             match submitted {
                                 Ok(_request) => {}
