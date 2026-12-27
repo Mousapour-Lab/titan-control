@@ -170,6 +170,9 @@ jobs:
           }
           $manifest | ConvertTo-Json -Depth 4 | Set-Content -Path dist/build-manifest.json -Encoding utf8
           Get-Content dist/build-manifest.json
+          # Published as annotations so the values are readable without downloading the artifact.
+          Write-Output "::notice title=installer-sha256::$instHash  TITAN-Control-Setup-x64.exe"
+          Write-Output "::notice title=executable-sha256::$exeHash  titan-desktop.exe (inside installer as 'TITAN Control.exe')"
 
       - name: Upload installer artifacts (private)
         if: always()
