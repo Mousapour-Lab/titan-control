@@ -286,6 +286,8 @@ jobs:
               $result['read_successes'] = 0
               $result['read_attempts'] = 0
               $result['last_read_error'] = ''
+              $result['last_read_length'] = 0
+              $result['last_read_sample'] = ''
               for ($i = 0; $i -lt 24; $i++) {
                 Start-Sleep -Milliseconds 500
                 foreach ($candidate in $appLogCandidates) {
@@ -302,6 +304,12 @@ jobs:
                   } catch {
                     $result['last_read_error'] = $_.Exception.Message
                     try { $logText = Get-Content -Path $candidate -Raw -ErrorAction Stop } catch { $result['last_read_error'] = $_.Exception.Message }
+                  }
+                  $result['last_read_length'] = $logText.Length
+                  if ($logText.Length -gt 0) {
+                    $sample = ($logText -split "`n")[0]
+                    if ($sample.Length -gt 160) { $sample = $sample.Substring(0, 160) }
+                    $result['last_read_sample'] = ($sample -replace '%', 'pct')
                   }
                   $line = ($logText -split "`n" | Where-Object {
                     $_ -match ('"page"\s*:\s*"' + [regex]::Escape($Page) + '"') -and $_ -match '"message"\s*:\s*"navigation changed"'
@@ -555,7 +563,7 @@ jobs:
                   if ($overview.status -eq 'passed') { Finish-Step 'overview_capture' 'passed' $overview.detail }
                   else { Finish-Step 'overview_capture' 'failed' $overview.detail }
                 } else {
-                  Finish-Step 'overview_navigation' 'failed' "Click sent=$($overviewNav.click_sent); Overview log confirmation=$($overviewNav.confirmed); reads=$($overviewNav.read_successes)/$($overviewNav.read_attempts); last_error=$($overviewNav.last_read_error); candidates=$($overviewNav.log_candidates)."
+                  Finish-Step 'overview_navigation' 'failed' "Click sent=$($overviewNav.click_sent); Overview log confirmation=$($overviewNav.confirmed); reads=$($overviewNav.read_successes)/$($overviewNav.read_attempts); len=$($overviewNav.last_read_length); sample=$($overviewNav.last_read_sample); last_error=$($overviewNav.last_read_error); candidates=$($overviewNav.log_candidates)."
                   $m.screenshots.overview = [ordered]@{ page = 'Overview'; page_id = 0; page_title = 'Overview'; path = 'probe-output/overview.png'; attempted_at_utc = (Get-Date).ToUniversalTime().ToString('o'); status = 'skipped'; detail = 'Overview navigation was not confirmed; no screenshot was claimed.' }
                   Finish-Step 'overview_capture' 'skipped' 'Overview navigation was not confirmed.'
                 }
@@ -572,7 +580,7 @@ jobs:
                   if ($hardware.status -eq 'passed') { Finish-Step 'hardware_capture' 'passed' $hardware.detail }
                   else { Finish-Step 'hardware_capture' 'failed' $hardware.detail }
                 } else {
-                  Finish-Step 'hardware_navigation' 'failed' "Click sent=$($hardwareNav.click_sent); Hardware log confirmation=$($hardwareNav.confirmed); reads=$($hardwareNav.read_successes)/$($hardwareNav.read_attempts); last_error=$($hardwareNav.last_read_error); candidates=$($hardwareNav.log_candidates)."
+                  Finish-Step 'hardware_navigation' 'failed' "Click sent=$($hardwareNav.click_sent); Hardware log confirmation=$($hardwareNav.confirmed); reads=$($hardwareNav.read_successes)/$($hardwareNav.read_attempts); len=$($hardwareNav.last_read_length); sample=$($hardwareNav.last_read_sample); last_error=$($hardwareNav.last_read_error); candidates=$($hardwareNav.log_candidates)."
                   $m.screenshots.hardware = [ordered]@{ page = 'Hardware'; page_id = 1; page_title = 'Hardware'; path = 'probe-output/hardware.png'; attempted_at_utc = (Get-Date).ToUniversalTime().ToString('o'); status = 'skipped'; detail = 'Hardware navigation was not confirmed; no screenshot was claimed.' }
                   Finish-Step 'hardware_capture' 'skipped' 'Hardware navigation was not confirmed.'
                 }
