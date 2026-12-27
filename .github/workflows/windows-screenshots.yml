@@ -280,14 +280,10 @@ jobs:
             $result['foreground_acquired'] = $false
             $result['click_rounds'] = 0
             try {
-              $crect = New-Object 'TitanWin+RECT'
-              $null = [TitanWin]::GetClientRect($script:window, [ref]$crect)
-              $wrect = New-Object 'TitanWin+RECT'
-              $null = [TitanWin]::GetWindowRect($script:window, [ref]$wrect)
-              $result['client_rect'] = "w=$($crect.Right - $crect.Left) h=$($crect.Bottom - $crect.Top)"
+              $wrect = [TitanWin]::Rect($script:window)
               $result['window_rect'] = "l=$($wrect.Left) t=$($wrect.Top) r=$($wrect.Right) b=$($wrect.Bottom)"
-              $top = [TitanWin]::GetTopWindow($script:window)
-              $result['foreground_before'] = [string]$top
+              $crect = [TitanWin]::ClientRect($script:window)
+              $result['client_rect'] = "w=$($crect.Right - $crect.Left) h=$($crect.Bottom - $crect.Top)"
             } catch { $result['client_rect'] = 'ERR'; $result['window_rect'] = 'ERR' }
 
             # Up to three click/confirm rounds. Observed on the runner: clicks
@@ -307,7 +303,7 @@ jobs:
               Start-Sleep -Milliseconds 800
               $sent = [TitanWin]::ClickClientPoint($script:window, $x, $y)
               if ($sent) { $result.click_sent = $true }
-              for ($i = 0; $i -lt 14 -and -not $result.confirmed; $i++) {
+              for ($i = 0; $i -lt 26 -and -not $result.confirmed; $i++) {
                 Start-Sleep -Milliseconds 500
                 foreach ($candidate in $appLogCandidates) {
                   if (-not (Test-Path $candidate)) { continue }
@@ -401,6 +397,7 @@ jobs:
             [DllImport("user32.dll")] public static extern bool SetProcessDPIAware();
             [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr h, out RECT r);
             public static RECT Rect(IntPtr h) { RECT r; GetWindowRect(h, out r); return r; }
+            public static RECT ClientRect(IntPtr h) { RECT r; GetClientRect(h, out r); return r; }
             [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr h);
             [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
             [DllImport("user32.dll")] public static extern bool IsIconic(IntPtr h);
