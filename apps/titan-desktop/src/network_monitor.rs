@@ -179,11 +179,7 @@ impl<S: NetworkSource> NetworkMonitor<S> {
     }
 
     /// `sample_at` makes counter-rate behavior deterministic in tests.
-    pub fn sample_at(
-        &mut self,
-        sampled_at: SystemTime,
-        monotonic_at: Instant,
-    ) -> NetworkSnapshot {
+    pub fn sample_at(&mut self, sampled_at: SystemTime, monotonic_at: Instant) -> NetworkSnapshot {
         let adapters = self.sample_adapters(self.source.read_adapters(), monotonic_at);
         let tcp = self.source.read_tcp_connections();
         let udp = self.source.read_udp_endpoints();
@@ -239,11 +235,7 @@ impl<S: NetworkSource> NetworkMonitor<S> {
         }
     }
 
-    fn make_adapter_samples(
-        &mut self,
-        rows: Vec<RawAdapter>,
-        at: Instant,
-    ) -> Vec<NetworkAdapter> {
+    fn make_adapter_samples(&mut self, rows: Vec<RawAdapter>, at: Instant) -> Vec<NetworkAdapter> {
         let mut seen = HashSet::new();
         let mut result = Vec::with_capacity(rows.len());
 
@@ -290,11 +282,7 @@ impl<S: NetworkSource> NetworkMonitor<S> {
     }
 }
 
-fn counter_rate(
-    current: u64,
-    previous: Option<(u64, Instant)>,
-    at: Instant,
-) -> Measurement<f64> {
+fn counter_rate(current: u64, previous: Option<(u64, Instant)>, at: Instant) -> Measurement<f64> {
     let Some((old_value, old_at)) = previous else {
         return Measurement::Unavailable("A second counter sample is required for a rate.".into());
     };
@@ -389,8 +377,7 @@ impl NetworkSource for PlatformSource {
         #[cfg(not(windows))]
         {
             Measurement::Unsupported(
-                "Adapter enumeration in this module is implemented with Windows IP Helper."
-                    .into(),
+                "Adapter enumeration in this module is implemented with Windows IP Helper.".into(),
             )
         }
     }
@@ -509,7 +496,10 @@ mod windows_impl {
     }
 
     fn wide_string(value: &[u16]) -> String {
-        let end = value.iter().position(|unit| *unit == 0).unwrap_or(value.len());
+        let end = value
+            .iter()
+            .position(|unit| *unit == 0)
+            .unwrap_or(value.len());
         String::from_utf16_lossy(&value[..end]).trim().to_owned()
     }
 
@@ -517,8 +507,7 @@ mod windows_impl {
         (value != 0).then_some(value)
     }
 
-    type TableQuery =
-        unsafe extern "system" fn(*mut c_void, *mut u32, i32, u32, i32, u32) -> u32;
+    type TableQuery = unsafe extern "system" fn(*mut c_void, *mut u32, i32, u32, i32, u32) -> u32;
 
     fn query_raw_table(
         query: TableQuery,
@@ -561,7 +550,9 @@ mod windows_impl {
                 .len()
                 .checked_mul(size_of::<u64>())
                 .and_then(|n| u32::try_from(n).ok())
-                .ok_or_else(|| "Windows table allocation exceeds the API size limit.".to_string())?;
+                .ok_or_else(|| {
+                    "Windows table allocation exceeds the API size limit.".to_string()
+                })?;
             let mut returned_size = capacity;
 
             let code = unsafe {
@@ -591,8 +582,9 @@ mod windows_impl {
                 return Err("Windows IP Helper returned a size larger than the buffer.".into());
             }
 
-            let bytes =
-                unsafe { slice::from_raw_parts(aligned.as_ptr().cast::<u8>(), returned_size as usize) };
+            let bytes = unsafe {
+                slice::from_raw_parts(aligned.as_ptr().cast::<u8>(), returned_size as usize)
+            };
             return Ok(bytes.to_vec());
         }
 
@@ -700,11 +692,7 @@ mod windows_impl {
     }
 
     fn tcp_v4() -> Result<Vec<NetworkConnection>, String> {
-        let bytes = query_raw_table(
-            GetExtendedTcpTable,
-            AF_INET,
-            TCP_TABLE_OWNER_PID_ALL,
-        )?;
+        let bytes = query_raw_table(GetExtendedTcpTable, AF_INET, TCP_TABLE_OWNER_PID_ALL)?;
         parse_rows::<TcpRowV4>(&bytes).map(|rows| {
             rows.into_iter()
                 .map(|row| NetworkConnection {
@@ -725,11 +713,7 @@ mod windows_impl {
     }
 
     fn tcp_v6() -> Result<Vec<NetworkConnection>, String> {
-        let bytes = query_raw_table(
-            GetExtendedTcpTable,
-            AF_INET6,
-            TCP_TABLE_OWNER_PID_ALL,
-        )?;
+        let bytes = query_raw_table(GetExtendedTcpTable, AF_INET6, TCP_TABLE_OWNER_PID_ALL)?;
         parse_rows::<TcpRowV6>(&bytes).map(|rows| {
             rows.into_iter()
                 .map(|row| NetworkConnection {
@@ -805,12 +789,10 @@ mod tests {
         udp: VecDeque<Measurement<Vec<NetworkConnection>>>,
     }
 
-    fn pop_or_unsupported<T>(
-        queue: &mut VecDeque<Measurement<Vec<T>>>,
-    ) -> Measurement<Vec<T>> {
-        queue.pop_front().unwrap_or_else(|| {
-            Measurement::Unsupported("No mock source value was queued.".into())
-        })
+    fn pop_or_unsupported<T>(queue: &mut VecDeque<Measurement<Vec<T>>>) -> Measurement<Vec<T>> {
+        queue
+            .pop_front()
+            .unwrap_or_else(|| Measurement::Unsupported("No mock source value was queued.".into()))
     }
 
     impl NetworkSource for MockSource {
