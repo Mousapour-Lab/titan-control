@@ -53,6 +53,7 @@ function Flush-Report {
 function Add-Result([string]$Name, [bool]$Pass, [string]$Detail) {
   $status = if ($Pass) { 'PASS' } else { 'FAIL' }
   Write-Host ("[{0}] {1} - {2}" -f $status, $Name, $Detail)
+  $results.Add([pscustomobject]@{ name = $Name; status = $status; detail = $Detail })
   Add-Report ("[{0}] {1} - {2}" -f $status, $Name, $Detail)
 }
 
@@ -217,6 +218,10 @@ Test-Step 'T13 app launches after upgrade and stays running 10 s' {
 
 # ---------- T14-T16 uninstall ----------
 $uninst = Get-ChildItem -Path $installDir -Filter 'unins*.exe' -ErrorAction SilentlyContinue | Select-Object -First 1
+Add-Report ("pre-uninstall: installDir files = " + ((Get-ChildItem -Path $installDir -Recurse -ErrorAction SilentlyContinue | ForEach-Object { $_.FullName.Substring($installDir.Length) }) -join '; '))
+$running = @(Get-Process -ErrorAction SilentlyContinue | Where-Object { $_.Path -and $_.Path.StartsWith($installDir, [StringComparison]::OrdinalIgnoreCase) } | ForEach-Object { "$($_.ProcessName)#$($_.Id)" })
+Add-Report ("pre-uninstall: processes under installDir = " + ($running -join ', '))
+Add-Report ("pre-uninstall: uninstaller = " + $(if ($uninst) { $uninst.FullName } else { 'NOT FOUND' }))
 $codeX = if ($uninst) { Invoke-Setup $uninst.FullName @() 'uninstall.log' } else { -1 }
 Test-Step 'T14 silent uninstall exits 0 and removes program files' {
   if ($codeX -ne 0) { throw "exit code $codeX" }
