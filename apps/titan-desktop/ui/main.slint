@@ -74,6 +74,20 @@ export global ThemeTokens {
 // Shared components
 // ---------------------------------------------------------------------------
 
+// One measured DNS endpoint, formatted in Rust. Missing statistics are
+// rendered as "—" by the formatter; nothing here is invented in the UI.
+export struct DnsResultRow {
+    provider: string,
+    address: string,
+    median: string,
+    p95: string,
+    success: string,
+    timeout: string,
+    stability: string,
+    badge: string,
+    eligible: bool,
+}
+
 component SectionLabel inherits Text {
     color: ThemeTokens.text-muted;
     font-size: 11px;
@@ -569,12 +583,17 @@ component OverviewPage inherits Rectangle {
     in property <string> inventory-summary;
     in property <string> device-stats;
 
-    VerticalLayout {
-        x: ThemeTokens.sp-xl;
-        y: ThemeTokens.sp-md;
-        width: parent.width - 48px;
-        height: parent.height - 32px;
-        spacing: ThemeTokens.sp-sm;
+    ScrollView {
+        x: 0px;
+        y: 0px;
+        width: parent.width;
+        height: parent.height;
+
+        VerticalLayout {
+            x: ThemeTokens.sp-xl;
+            y: ThemeTokens.sp-md;
+            width: parent.width - 48px;
+            spacing: ThemeTokens.sp-sm;
 
         SectionLabel { text: "SYSTEM SNAPSHOT"; }
 
@@ -787,6 +806,7 @@ component OverviewPage inherits Rectangle {
             }
         }
     }
+    }
 }
 
 component HardwarePage inherits Rectangle {
@@ -795,12 +815,17 @@ component HardwarePage inherits Rectangle {
     in property <string> hardware-sensors;
     in property <string> device-stats;
 
-    VerticalLayout {
-        x: ThemeTokens.sp-xl;
-        y: ThemeTokens.sp-md;
-        width: parent.width - 48px;
-        height: parent.height - 32px;
-        spacing: ThemeTokens.sp-sm;
+    ScrollView {
+        x: 0px;
+        y: 0px;
+        width: parent.width;
+        height: parent.height;
+
+        VerticalLayout {
+            x: ThemeTokens.sp-xl;
+            y: ThemeTokens.sp-md;
+            width: parent.width - 48px;
+            spacing: ThemeTokens.sp-sm;
 
         Surface {
             preferred-height: 72px;
@@ -900,15 +925,21 @@ component HardwarePage inherits Rectangle {
             wrap: word-wrap;
         }
     }
+    }
 }
 
 component GamingPage inherits Rectangle {
-    VerticalLayout {
-        x: ThemeTokens.sp-xl;
-        y: ThemeTokens.sp-md;
-        width: parent.width - 48px;
-        height: parent.height - 32px;
-        spacing: ThemeTokens.sp-sm;
+    ScrollView {
+        x: 0px;
+        y: 0px;
+        width: parent.width;
+        height: parent.height;
+
+        VerticalLayout {
+            x: ThemeTokens.sp-xl;
+            y: ThemeTokens.sp-md;
+            width: parent.width - 48px;
+            spacing: ThemeTokens.sp-sm;
 
         FeatureHero {
             title: "Gaming";
@@ -945,15 +976,21 @@ component GamingPage inherits Rectangle {
 
         Rectangle { vertical-stretch: 1; }
     }
+    }
 }
 
 component PerformancePage inherits Rectangle {
-    VerticalLayout {
-        x: ThemeTokens.sp-xl;
-        y: ThemeTokens.sp-md;
-        width: parent.width - 48px;
-        height: parent.height - 32px;
-        spacing: ThemeTokens.sp-sm;
+    ScrollView {
+        x: 0px;
+        y: 0px;
+        width: parent.width;
+        height: parent.height;
+
+        VerticalLayout {
+            x: ThemeTokens.sp-xl;
+            y: ThemeTokens.sp-md;
+            width: parent.width - 48px;
+            spacing: ThemeTokens.sp-sm;
 
         FeatureHero {
             title: "Performance";
@@ -993,6 +1030,7 @@ component PerformancePage inherits Rectangle {
 
         Rectangle { vertical-stretch: 1; }
     }
+    }
 }
 
 component CoolingGpuPage inherits Rectangle {
@@ -1009,12 +1047,17 @@ component CoolingGpuPage inherits Rectangle {
     in property <string> gpu-power-value;
     in property <string> gpu-power-status;
 
-    VerticalLayout {
-        x: ThemeTokens.sp-xl;
-        y: ThemeTokens.sp-md;
-        width: parent.width - 48px;
-        height: parent.height - 32px;
-        spacing: ThemeTokens.sp-sm;
+    ScrollView {
+        x: 0px;
+        y: 0px;
+        width: parent.width;
+        height: parent.height;
+
+        VerticalLayout {
+            x: ThemeTokens.sp-xl;
+            y: ThemeTokens.sp-md;
+            width: parent.width - 48px;
+            spacing: ThemeTokens.sp-sm;
 
         FeatureHero {
             title: "Cooling & GPU";
@@ -1055,134 +1098,188 @@ component CoolingGpuPage inherits Rectangle {
 
         Rectangle { vertical-stretch: 1; }
     }
+    }
 }
 
 component NetworkPage inherits Rectangle {
-    VerticalLayout {
-        x: ThemeTokens.sp-xl;
-        y: ThemeTokens.sp-md;
-        width: parent.width - 48px;
-        height: parent.height - 32px;
-        spacing: ThemeTokens.sp-sm;
+    in property <bool> dns-running;
+    in property <float> dns-progress;
+    in property <string> dns-progress-text;
+    in property <string> dns-status-text;
+    in property <string> dns-privacy-notice;
+    in property <bool> dns-include-candidates;
+    in property <[DnsResultRow]> dns-rows;
+    callback start-dns-benchmark;
+    callback quick-retest-dns;
+    callback cancel-dns-benchmark;
+    callback set-dns-include-candidates(bool);
+
+    ScrollView {
+        x: 0px;
+        y: 0px;
+        width: parent.width;
+        height: parent.height;
+
+        VerticalLayout {
+            x: ThemeTokens.sp-xl;
+            y: ThemeTokens.sp-md;
+            width: parent.width - 48px;
+            spacing: ThemeTokens.sp-sm;
 
         FeatureHero {
-            title: "Network";
-            description: "Usage, connections and DNS benchmarking are planned. TITAN has no network code in this build and never changes Windows DNS settings without explicit approval.";
-            badge-text: "PLANNED";
-            badge-kind: 0;
+            title: "Network & DNS";
+            description: "Read-only diagnostics. The DNS benchmark measures resolver latency, success and timeout rates from this device on the current network. It never changes Windows DNS settings and does not measure game-server ping.";
+            badge-text: "DNS BENCHMARK";
+            badge-kind: 1;
         }
 
-        Surface {
-            preferred-height: 196px;
+        Text {
+            text: root.dns-privacy-notice;
+            color: ThemeTokens.text-muted;
+            font-size: 11px;
+            wrap: word-wrap;
+            overflow: clip;
+        }
 
-            VerticalLayout {
-                x: ThemeTokens.sp-lg;
-                y: ThemeTokens.sp-md;
-                width: parent.width - 40px;
-                spacing: ThemeTokens.sp-xs;
+        SettingRow {
+            label: "Include regional & Iranian candidates";
+            detail: "Opt-in only (off by default). These endpoints are unverified seeds and are measured only after explicit enable.";
+            checked: root.dns-include-candidates;
+            active: !root.dns-running;
+            toggled(v) => { root.set-dns-include-candidates(v); }
+        }
 
-                HorizontalLayout {
-                    spacing: ThemeTokens.sp-sm;
+        SectionLabel { text: "DNS BENCHMARK — GLOBAL PROFILE (A + AAAA, 2 ROUNDS)"; }
 
-                    SectionLabel { text: "PUBLIC DNS CANDIDATES"; }
-                    Rectangle { horizontal-stretch: 1; }
-                    StatusBadge { width: 180px; text: "NOT BENCHMARKED"; kind: 2; }
-                }
+        HorizontalLayout {
+            spacing: ThemeTokens.sp-sm;
 
-                HorizontalLayout {
-                    spacing: ThemeTokens.sp-sm;
-                    preferred-height: 20px;
+            ActionButton { label: "Start benchmark"; active: !root.dns-running; clicked => { root.start-dns-benchmark(); } }
+            ActionButton { label: "Quick retest"; active: !root.dns-running; clicked => { root.quick-retest-dns(); } }
+            ActionButton { label: "Cancel"; active: root.dns-running; clicked => { root.cancel-dns-benchmark(); } }
+            Rectangle { horizontal-stretch: 1; }
+        }
 
-                    Text { width: 150px; text: "Provider"; color: ThemeTokens.text-faint; font-size: 11px; font-weight: 600; }
-                    Text { width: 130px; text: "IPv4"; color: ThemeTokens.text-faint; font-size: 11px; font-weight: 600; }
-                    Text { width: 240px; text: "IPv6"; color: ThemeTokens.text-faint; font-size: 11px; font-weight: 600; }
-                    Text { horizontal-stretch: 1; text: "Privacy · Security · Family · Docs"; color: ThemeTokens.text-faint; font-size: 11px; font-weight: 600; }
-                    Text { width: 140px; text: "Status"; color: ThemeTokens.text-faint; font-size: 11px; font-weight: 600; }
-                }
+        Rectangle {
+            height: 10px;
+            border-radius: 5px;
+            background: ThemeTokens.border;
 
-                Rectangle { preferred-height: 1px; background: ThemeTokens.border; }
-
-                HorizontalLayout {
-                    spacing: ThemeTokens.sp-sm;
-                    preferred-height: 22px;
-                    alignment: center;
-
-                    Text { width: 150px; text: "Cloudflare"; color: ThemeTokens.text; font-size: 12px; }
-                    Text { width: 130px; text: "1.1.1.1"; color: ThemeTokens.text-secondary; font-size: 12px; }
-                    Text { width: 240px; text: "2606:4700:4700::1111"; color: ThemeTokens.text-secondary; font-size: 12px; }
-                    Text { horizontal-stretch: 1; text: "Pending validation"; color: ThemeTokens.text-muted; font-size: 12px; }
-                    Text { width: 140px; text: "Not measured"; color: ThemeTokens.warning; font-size: 12px; }
-                }
-                HorizontalLayout {
-                    spacing: ThemeTokens.sp-sm;
-                    preferred-height: 22px;
-                    alignment: center;
-
-                    Text { width: 150px; text: "Google Public DNS"; color: ThemeTokens.text; font-size: 12px; }
-                    Text { width: 130px; text: "8.8.8.8"; color: ThemeTokens.text-secondary; font-size: 12px; }
-                    Text { width: 240px; text: "2001:4860:4860::8888"; color: ThemeTokens.text-secondary; font-size: 12px; }
-                    Text { horizontal-stretch: 1; text: "Pending validation"; color: ThemeTokens.text-muted; font-size: 12px; }
-                    Text { width: 140px; text: "Not measured"; color: ThemeTokens.warning; font-size: 12px; }
-                }
-                HorizontalLayout {
-                    spacing: ThemeTokens.sp-sm;
-                    preferred-height: 22px;
-                    alignment: center;
-
-                    Text { width: 150px; text: "Quad9"; color: ThemeTokens.text; font-size: 12px; }
-                    Text { width: 130px; text: "9.9.9.9"; color: ThemeTokens.text-secondary; font-size: 12px; }
-                    Text { width: 240px; text: "2620:fe::fe"; color: ThemeTokens.text-secondary; font-size: 12px; }
-                    Text { horizontal-stretch: 1; text: "Pending validation"; color: ThemeTokens.text-muted; font-size: 12px; }
-                    Text { width: 140px; text: "Not measured"; color: ThemeTokens.warning; font-size: 12px; }
-                }
-
-                Rectangle { vertical-stretch: 1; }
-
-                Text {
-                    text: "Candidate addresses are listed for the planned benchmark only. Average / median / p95 latency, timeout and success rates are not measured yet.";
-                    color: ThemeTokens.text-faint;
-                    font-size: 11px;
-                    wrap: word-wrap;
-                }
+            Rectangle {
+                x: 0px;
+                y: 0px;
+                width: parent.width * root.dns-progress;
+                height: parent.height;
+                border-radius: 5px;
+                background: ThemeTokens.accent;
             }
         }
 
         HorizontalLayout {
             spacing: ThemeTokens.sp-sm;
-            alignment: center;
 
-            ActionButton { label: "Run DNS benchmark"; active: false; }
+            Text { text: root.dns-progress-text; color: ThemeTokens.text-secondary; font-size: 12px; font-weight: 600; }
+            Rectangle { horizontal-stretch: 1; }
             Text {
-                text: "Disabled — benchmark backend is not implemented.";
-                color: ThemeTokens.text-faint;
-                font-size: 12px;
+                text: root.dns-running ? "RUNNING" : "IDLE";
+                color: root.dns-running ? ThemeTokens.accent-secondary : ThemeTokens.text-faint;
+                font-size: 11px;
+                font-weight: 700;
+                letter-spacing: 1px;
             }
         }
 
-        CapabilityRow {
-            name: "Network usage & per-process usage";
-            detail: "No network counters are collected in this build";
-            badge-text: "Planned";
-            badge-kind: 0;
+        Text {
+            text: root.dns-status-text;
+            color: ThemeTokens.text-muted;
+            font-size: 11px;
+            wrap: word-wrap;
+            overflow: clip;
         }
-        CapabilityRow {
-            name: "Latency & packet-loss measurement";
-            detail: "Requires the planned network provider; nothing is measured today";
-            badge-text: "Planned";
-            badge-kind: 0;
+
+        SectionLabel { text: "MEASURED RESULTS — SORTED BY MEASURED QUALITY"; }
+
+        HorizontalLayout {
+            spacing: ThemeTokens.sp-sm;
+            preferred-height: 20px;
+
+            Text { horizontal-stretch: 1; text: "Provider · Variant"; color: ThemeTokens.text-faint; font-size: 11px; font-weight: 600; }
+            Text { width: 170px; text: "Address"; color: ThemeTokens.text-faint; font-size: 11px; font-weight: 600; }
+            Text { width: 90px; text: "Median"; color: ThemeTokens.text-faint; font-size: 11px; font-weight: 600; }
+            Text { width: 90px; text: "P95"; color: ThemeTokens.text-faint; font-size: 11px; font-weight: 600; }
+            Text { width: 80px; text: "Success"; color: ThemeTokens.text-faint; font-size: 11px; font-weight: 600; }
+            Text { width: 80px; text: "Timeout"; color: ThemeTokens.text-faint; font-size: 11px; font-weight: 600; }
+            Text { width: 80px; text: "Stability"; color: ThemeTokens.text-faint; font-size: 11px; font-weight: 600; }
+            Text { width: 110px; text: "Status"; color: ThemeTokens.text-faint; font-size: 11px; font-weight: 600; }
+        }
+
+        Rectangle { preferred-height: 1px; background: ThemeTokens.border; }
+
+        if root.dns-rows.length == 0: Text {
+            text: "No results yet. Run a benchmark: every global seed resolver is probed with identical queries, and this table is sorted by measured response rate, NOERROR rate, timeout rate, P95 and median latency, then stability. Missing statistics show as —, never as invented numbers.";
+            color: ThemeTokens.text-muted;
+            font-size: 12px;
+            wrap: word-wrap;
+            overflow: clip;
+        }
+
+        for row in root.dns-rows: HorizontalLayout {
+            spacing: ThemeTokens.sp-sm;
+            preferred-height: 24px;
+            alignment: center;
+
+            Text { horizontal-stretch: 1; text: row.provider; color: ThemeTokens.text; font-size: 12px; overflow: elide; }
+            Text { width: 170px; text: row.address; color: ThemeTokens.text-secondary; font-size: 12px; }
+            Text { width: 90px; text: row.median; color: ThemeTokens.text; font-size: 12px; font-weight: 600; }
+            Text { width: 90px; text: row.p95; color: ThemeTokens.text-secondary; font-size: 12px; }
+            Text { width: 80px; text: row.success; color: ThemeTokens.text-secondary; font-size: 12px; }
+            Text { width: 80px; text: row.timeout; color: row.timeout == "—" ? ThemeTokens.text-faint : ThemeTokens.warning; font-size: 12px; }
+            Text { width: 80px; text: row.stability; color: ThemeTokens.text-secondary; font-size: 12px; }
+            Text {
+                width: 110px;
+                text: row.badge;
+                font-size: 10px;
+                font-weight: 700;
+                letter-spacing: 0.5px;
+                color: row.eligible ? ThemeTokens.accent-secondary : ThemeTokens.warning;
+            }
+        }
+
+        SectionLabel { text: "RAINBOW SIX EUROPE PROFILE"; }
+
+        Text {
+            text: "Not runnable yet: no Ubisoft hostname has been officially reviewed and configured, and TITAN never guesses one. When verified hostnames exist, this profile will only measure their DNS lookups — it is not a match-ping measurement.";
+            color: ThemeTokens.text-muted;
+            font-size: 11px;
+            wrap: word-wrap;
+            overflow: clip;
+        }
+
+        Text {
+            text: "Catalog dns-seed-v1: every endpoint is a seed pending official-source review, and the privacy status of every provider is Unknown until reviewed. DNS resolution time is not overall internet speed.";
+            color: ThemeTokens.text-faint;
+            font-size: 11px;
+            wrap: word-wrap;
+            overflow: clip;
         }
 
         Rectangle { vertical-stretch: 1; }
     }
+    }
 }
 
 component OverlayPage inherits Rectangle {
-    VerticalLayout {
-        x: ThemeTokens.sp-xl;
-        y: ThemeTokens.sp-md;
-        width: parent.width - 48px;
-        height: parent.height - 32px;
-        spacing: ThemeTokens.sp-sm;
+    ScrollView {
+        x: 0px;
+        y: 0px;
+        width: parent.width;
+        height: parent.height;
+
+        VerticalLayout {
+            x: ThemeTokens.sp-xl;
+            y: ThemeTokens.sp-md;
+            width: parent.width - 48px;
+            spacing: ThemeTokens.sp-sm;
 
         FeatureHero {
             title: "Overlay";
@@ -1250,15 +1347,21 @@ component OverlayPage inherits Rectangle {
 
         Rectangle { vertical-stretch: 1; }
     }
+    }
 }
 
 component RecordingPage inherits Rectangle {
-    VerticalLayout {
-        x: ThemeTokens.sp-xl;
-        y: ThemeTokens.sp-md;
-        width: parent.width - 48px;
-        height: parent.height - 32px;
-        spacing: ThemeTokens.sp-sm;
+    ScrollView {
+        x: 0px;
+        y: 0px;
+        width: parent.width;
+        height: parent.height;
+
+        VerticalLayout {
+            x: ThemeTokens.sp-xl;
+            y: ThemeTokens.sp-md;
+            width: parent.width - 48px;
+            spacing: ThemeTokens.sp-sm;
 
         FeatureHero {
             title: "Recording";
@@ -1305,6 +1408,7 @@ component RecordingPage inherits Rectangle {
 
         Rectangle { vertical-stretch: 1; }
     }
+    }
 }
 
 component SystemPage inherits Rectangle {
@@ -1313,12 +1417,17 @@ component SystemPage inherits Rectangle {
     callback set-startup(bool);
     callback set-start-minimized(bool);
 
-    VerticalLayout {
-        x: ThemeTokens.sp-xl;
-        y: ThemeTokens.sp-md;
-        width: parent.width - 48px;
-        height: parent.height - 32px;
-        spacing: ThemeTokens.sp-sm;
+    ScrollView {
+        x: 0px;
+        y: 0px;
+        width: parent.width;
+        height: parent.height;
+
+        VerticalLayout {
+            x: ThemeTokens.sp-xl;
+            y: ThemeTokens.sp-md;
+            width: parent.width - 48px;
+            spacing: ThemeTokens.sp-sm;
 
         FeatureHero {
             title: "System";
@@ -1367,15 +1476,21 @@ component SystemPage inherits Rectangle {
 
         Rectangle { vertical-stretch: 1; }
     }
+    }
 }
 
 component HistoryPage inherits Rectangle {
-    VerticalLayout {
-        x: ThemeTokens.sp-xl;
-        y: ThemeTokens.sp-md;
-        width: parent.width - 48px;
-        height: parent.height - 32px;
-        spacing: ThemeTokens.sp-sm;
+    ScrollView {
+        x: 0px;
+        y: 0px;
+        width: parent.width;
+        height: parent.height;
+
+        VerticalLayout {
+            x: ThemeTokens.sp-xl;
+            y: ThemeTokens.sp-md;
+            width: parent.width - 48px;
+            spacing: ThemeTokens.sp-sm;
 
         FeatureHero {
             title: "History";
@@ -1419,6 +1534,7 @@ component HistoryPage inherits Rectangle {
 
         Rectangle { vertical-stretch: 1; }
     }
+    }
 }
 
 component SettingsPage inherits Rectangle {
@@ -1426,16 +1542,23 @@ component SettingsPage inherits Rectangle {
     in property <string> language-value;
     in property <bool> startup-enabled;
     in property <bool> start-minimized-enabled;
+    in property <int> sampling-mode;
     callback apply-theme(int);
     callback set-startup(bool);
     callback set-start-minimized(bool);
+    callback set-sampling-mode(int);
 
-    VerticalLayout {
-        x: ThemeTokens.sp-xl;
-        y: ThemeTokens.sp-md;
-        width: parent.width - 48px;
-        height: parent.height - 32px;
-        spacing: ThemeTokens.sp-sm;
+    ScrollView {
+        x: 0px;
+        y: 0px;
+        width: parent.width;
+        height: parent.height;
+
+        VerticalLayout {
+            x: ThemeTokens.sp-xl;
+            y: ThemeTokens.sp-md;
+            width: parent.width - 48px;
+            spacing: ThemeTokens.sp-sm;
 
         SectionLabel { text: "GLOBAL THEME — APPLIES INSTANTLY AND SURVIVES RESTART"; }
 
@@ -1518,11 +1641,38 @@ component SettingsPage inherits Rectangle {
             }
         }
 
-        CapabilityRow {
-            name: "Sampling";
-            detail: "Normal mode (3 s) is active. Idle/gaming adaptive modes exist in code; automatic switching awaits visibility/game detection";
-            badge-text: "Normal · 3 s";
-            badge-kind: 1;
+        Surface {
+            preferred-height: 122px;
+            border-radius: ThemeTokens.radius-sm;
+
+            VerticalLayout {
+                x: ThemeTokens.sp-md;
+                y: ThemeTokens.sp-md;
+                width: parent.width - 32px;
+                spacing: ThemeTokens.sp-sm;
+
+                VerticalLayout {
+                    spacing: 2px;
+
+                    Text { text: "Telemetry sampling"; color: ThemeTokens.text; font-size: 13px; font-weight: 600; }
+                    Text {
+                        text: "How often hardware sensors are read. Applies immediately and persists for the next startup.";
+                        color: ThemeTokens.text-muted;
+                        font-size: 11px;
+                        wrap: word-wrap;
+                        overflow: clip;
+                    }
+                }
+
+                HorizontalLayout {
+                    spacing: ThemeTokens.sp-sm;
+
+                    ActionButton { label: "Idle · 10 s"; active: root.sampling-mode == 0; clicked => { root.set-sampling-mode(0); } }
+                    ActionButton { label: "Normal · 3 s"; active: root.sampling-mode == 1; clicked => { root.set-sampling-mode(1); } }
+                    ActionButton { label: "Gaming · 1 s"; active: root.sampling-mode == 2; clicked => { root.set-sampling-mode(2); } }
+                    Rectangle { horizontal-stretch: 1; }
+                }
+            }
         }
         CapabilityRow {
             name: "Logs";
@@ -1538,6 +1688,7 @@ component SettingsPage inherits Rectangle {
         }
 
         Rectangle { vertical-stretch: 1; }
+    }
     }
 }
 
@@ -1586,11 +1737,24 @@ export component MainWindow inherits Window {
     in-out property <string> language-value: "en";
     in-out property <bool> startup-enabled: false;
     in-out property <bool> start-minimized-enabled: false;
+    in-out property <int> sampling-mode: 1;
+    in-out property <bool> dns-running: false;
+    in-out property <float> dns-progress: 0;
+    in-out property <string> dns-progress-text: "No benchmark run yet";
+    in-out property <string> dns-status-text: "Idle. Press Start benchmark to measure the global seed catalog from this network.";
+    in-out property <string> dns-privacy-notice: "";
+    in-out property <bool> dns-include-candidates: false;
+    in-out property <[DnsResultRow]> dns-rows;
 
     callback navigate(int);
     callback apply-theme(int);
     callback set-startup(bool);
     callback set-start-minimized(bool);
+    callback set-sampling-mode(int);
+    callback start-dns-benchmark;
+    callback quick-retest-dns;
+    callback cancel-dns-benchmark;
+    callback set-dns-include-candidates(bool);
 
     Rectangle {
         width: parent.width;
@@ -1936,6 +2100,17 @@ export component MainWindow inherits Window {
                         width: parent.width;
                         height: parent.height;
                         visible: root.active-page == 5;
+                        dns-running: root.dns-running;
+                        dns-progress: root.dns-progress;
+                        dns-progress-text: root.dns-progress-text;
+                        dns-status-text: root.dns-status-text;
+                        dns-privacy-notice: root.dns-privacy-notice;
+                        dns-include-candidates: root.dns-include-candidates;
+                        dns-rows: root.dns-rows;
+                        start-dns-benchmark => { root.start-dns-benchmark(); }
+                        quick-retest-dns => { root.quick-retest-dns(); }
+                        cancel-dns-benchmark => { root.cancel-dns-benchmark(); }
+                        set-dns-include-candidates(v) => { root.set-dns-include-candidates(v); }
                     }
 
                     OverlayPage {
@@ -1984,9 +2159,11 @@ export component MainWindow inherits Window {
                         language-value: root.language-value;
                         startup-enabled: root.startup-enabled;
                         start-minimized-enabled: root.start-minimized-enabled;
+                        sampling-mode: root.sampling-mode;
                         apply-theme(id) => { root.apply-theme(id); }
                         set-startup(v) => { root.set-startup(v); }
                         set-start-minimized(v) => { root.set-start-minimized(v); }
+                        set-sampling-mode(id) => { root.set-sampling-mode(id); }
                     }
                 }
             }
