@@ -163,6 +163,14 @@ impl Default for HistoryOptions {
 ///
 /// `Connection` access is serialized by a mutex. Independent stores opened on
 /// the same path rely on SQLite locking and the configured busy timeout.
+impl fmt::Debug for HistoryStore {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("HistoryStore")
+            .field("path", &self.path)
+            .finish_non_exhaustive()
+    }
+}
+
 pub struct HistoryStore {
     path: PathBuf,
     connection: Mutex<Connection>,
@@ -2288,6 +2296,12 @@ impl Drop for HistoryWorker {
                 drop(worker_thread);
             }
         }
+    }
+}
+
+impl<T> fmt::Debug for HistoryRequest<T> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("HistoryRequest").finish_non_exhaustive()
     }
 }
 
