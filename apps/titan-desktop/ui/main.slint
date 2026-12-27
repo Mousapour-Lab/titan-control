@@ -1128,6 +1128,10 @@ component NetworkPage inherits Rectangle {
     callback quick-retest-dns;
     callback cancel-dns-benchmark;
     callback set-dns-include-candidates(bool);
+    callback start-recording;
+    callback pause-resume-recording;
+    callback stop-recording;
+    callback probe-encoders;
 
     ScrollView {
         x: 0px;
@@ -1374,6 +1378,22 @@ component OverlayPage inherits Rectangle {
 }
 
 component RecordingPage inherits Rectangle {
+    in property <string> rec-resolution-label;
+    in property <string> rec-fps-label;
+    in property <string> rec-format-label;
+    in property <string> rec-duration-label;
+    in property <string> rec-size-label;
+    in property <string> rec-encoder-status;
+    in property <string> rec-output-dir;
+    in property <string> rec-status-detail;
+    in property <bool> rec-is-recording;
+    in property <bool> rec-is-paused;
+    in property <bool> rec-can-start;
+    callback start-recording;
+    callback pause-resume-recording;
+    callback stop-recording;
+    callback probe-encoders;
+
     ScrollView {
         x: 0px;
         y: 0px;
@@ -1386,51 +1406,73 @@ component RecordingPage inherits Rectangle {
             width: parent.width - 48px;
             spacing: ThemeTokens.sp-sm;
 
-        FeatureHero {
-            title: "Recording";
-            description: "Real screen recording is planned (FFmpeg / NVENC where available). Until that backend exists and is tested, every control below is disabled — TITAN captures nothing today.";
-            badge-text: "NOT AVAILABLE";
-            badge-kind: 2;
-        }
-
-        HorizontalLayout {
-            spacing: ThemeTokens.sp-sm;
-            preferred-height: 132px;
-
-            MetricCard { label: "RESOLUTION"; value: "—"; status: "Not configured"; accent: ThemeTokens.accent; percent: -1; }
-            MetricCard { label: "FPS"; value: "—"; status: "Not configured"; accent: ThemeTokens.accent-secondary; percent: -1; }
-            MetricCard { label: "QUALITY / FORMAT"; value: "—"; status: "Not configured"; accent: ThemeTokens.accent-tertiary; percent: -1; }
-            MetricCard { label: "DURATION · FILE SIZE"; value: "—"; status: "No recording exists"; accent: ThemeTokens.warning; percent: -1; }
-        }
-
-        HorizontalLayout {
-            spacing: ThemeTokens.sp-sm;
-
-            ActionButton { label: "Start recording"; active: false; }
-            ActionButton { label: "Pause"; active: false; }
-            ActionButton { label: "Stop"; active: false; }
-            Text {
-                text: "Save path, encoder and duration appear here once capture is real.";
-                color: ThemeTokens.text-faint;
-                font-size: 12px;
+            FeatureHero {
+                title: "Recording";
+                description: "Screen capture powered by your own FFmpeg install (ddagrab with gdigrab fallback; runtime-verified NVENC or CPU encoder). TITAN bundles no FFmpeg binary and captures only while you press Start.";
+                badge-text: root.rec-is-recording ? "RECORDING" : root.rec-is-paused ? "PAUSED" : "READY";
+                badge-kind: root.rec-is-recording ? 1 : root.rec-is-paused ? 2 : 0;
             }
-        }
 
-        CapabilityRow {
-            name: "FFmpeg encoder status";
-            detail: "FFmpeg is not integrated; no capture pipeline exists in this build";
-            badge-text: "Not available";
-            badge-kind: 2;
-        }
-        CapabilityRow {
-            name: "NVIDIA NVENC";
-            detail: "Optional hardware encoder; its absence must never crash the app (planned handling)";
-            badge-text: "Not available";
-            badge-kind: 2;
-        }
+            HorizontalLayout {
+                spacing: ThemeTokens.sp-sm;
+                preferred-height: 132px;
 
-        Rectangle { vertical-stretch: 1; }
-    }
+                MetricCard { label: "RESOLUTION"; value: root.rec-resolution-label; status: "Capture target"; accent: ThemeTokens.accent; percent: -1; }
+                MetricCard { label: "FPS"; value: root.rec-fps-label; status: "Target frame rate"; accent: ThemeTokens.accent-secondary; percent: -1; }
+                MetricCard { label: "QUALITY / FORMAT"; value: root.rec-format-label; status: root.rec-encoder-status; accent: ThemeTokens.accent-tertiary; percent: -1; }
+                MetricCard { label: "DURATION · FILE SIZE"; value: root.rec-duration-label + " · " + root.rec-size-label; status: "Current/last capture"; accent: ThemeTokens.warning; percent: -1; }
+            }
+
+            HorizontalLayout {
+                spacing: ThemeTokens.sp-sm;
+
+                ActionButton {
+                    label: "Start recording";
+                    active: root.rec-can-start && !root.rec-is-recording && !root.rec-is-paused;
+                    clicked => { root.start-recording(); }
+                }
+                ActionButton {
+                    label: root.rec-is-paused ? "Resume" : "Pause";
+                    active: root.rec-is-recording || root.rec-is-paused;
+                    clicked => { root.pause-resume-recording(); }
+                }
+                ActionButton {
+                    label: "Stop";
+                    active: root.rec-is-recording || root.rec-is-paused;
+                    clicked => { root.stop-recording(); }
+                }
+                ActionButton {
+                    label: "Verify FFmpeg";
+                    active: !root.rec-is-recording && !root.rec-is-paused;
+                    clicked => { root.probe-encoders(); }
+                }
+            }
+
+            Surface {
+                preferred-height: 76px;
+                VerticalLayout {
+                    x: ThemeTokens.sp-md;
+                    y: ThemeTokens.sp-sm;
+                    width: parent.width - 32px;
+                    spacing: ThemeTokens.sp-xxs;
+                    SectionLabel { text: "OUTPUT & ENCODER DETAILS"; }
+                    Text {
+                        text: "Folder: " + root.rec-output-dir;
+                        color: ThemeTokens.text-secondary;
+                        font-size: 12px;
+                        overflow: elide;
+                    }
+                    Text {
+                        text: root.rec-status-detail;
+                        color: ThemeTokens.text-muted;
+                        font-size: 11px;
+                        wrap: word-wrap;
+                    }
+                }
+            }
+
+            Rectangle { vertical-stretch: 1; }
+        }
     }
 }
 
@@ -1771,6 +1813,17 @@ export component MainWindow inherits Window {
     in-out property <string> network-adapters-text: "Network adapters: sampling not started yet.";
     in-out property <string> gaming-status-text: "Game detection starting…";
     in-out property <string> performance-status-text: "Frame capture: Unsupported — no verified frame provider adapter is integrated yet.";
+    in-out property <string> rec-resolution-label: "—";
+    in-out property <string> rec-fps-label: "—";
+    in-out property <string> rec-format-label: "—";
+    in-out property <string> rec-duration-label: "—";
+    in-out property <string> rec-size-label: "—";
+    in-out property <string> rec-encoder-status: "Not probed yet";
+    in-out property <string> rec-output-dir: "—";
+    in-out property <string> rec-status-detail: "Probing FFmpeg…";
+    in-out property <bool> rec-is-recording: false;
+    in-out property <bool> rec-is-paused: false;
+    in-out property <bool> rec-can-start: true;
 
     callback navigate(int);
     callback apply-theme(int);
@@ -2156,6 +2209,21 @@ export component MainWindow inherits Window {
                         width: parent.width;
                         height: parent.height;
                         visible: root.active-page == 7;
+                        rec-resolution-label: root.rec-resolution-label;
+                        rec-fps-label: root.rec-fps-label;
+                        rec-format-label: root.rec-format-label;
+                        rec-duration-label: root.rec-duration-label;
+                        rec-size-label: root.rec-size-label;
+                        rec-encoder-status: root.rec-encoder-status;
+                        rec-output-dir: root.rec-output-dir;
+                        rec-status-detail: root.rec-status-detail;
+                        rec-is-recording: root.rec-is-recording;
+                        rec-is-paused: root.rec-is-paused;
+                        rec-can-start: root.rec-can-start;
+                        start-recording => { root.start-recording(); }
+                        pause-resume-recording => { root.pause-resume-recording(); }
+                        stop-recording => { root.stop-recording(); }
+                        probe-encoders => { root.probe-encoders(); }
                     }
 
                     SystemPage {

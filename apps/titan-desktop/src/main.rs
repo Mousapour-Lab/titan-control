@@ -9,6 +9,7 @@ mod history;
 mod history_store;
 mod network_monitor;
 mod performance;
+mod recording;
 mod provider;
 mod providers;
 mod scheduler;
@@ -337,6 +338,65 @@ fn main() -> Result<()> {
         }
     }
 
+    // Recording (Stage 6): FFmpeg controller on its own thread with an
+    // mpsc command channel (same pattern as the DNS worker). The GUI only
+    // sends intents and renders progress snapshots from the mailbox;
+    // probe/start/stop never block the Slint event loop. Recording writes
+    // only to <app-data>/recordings and only after an explicit Start.
+    let recording_mailbox: Arc<Mutex<Option<Arc<recording::RecordingProgress>>>> =
+        Arc::new(Mutex::new(None));
+    let (recording_tx, recording_rx) = std::sync::mpsc::channel::<RecordingCommand>();
+    let recording_commands = Rc::new(RefCell::new(Some(recording_tx)));
+    let recording_output_dir = recording_output_dir();
+    ui.set_rec_output_dir(recording_output_dir.display().to_string().into());
+    ui.set_rec_resolution_label(
+        recording::Resolution::default().display_label().into(),
+    );
+    ui.set_rec_fps_label(format!("{} FPS", recording::FrameRate::default().as_u32()).into());
+    ui.set_rec_format_label("MP4 · Auto".into());
+    let recording_thread_handle = {
+        let mailbox = Arc::clone(&recording_mailbox);
+        let history_for_recording = history_worker.clone();
+        let output_dir = recording_output_dir.clone();
+        match std::thread::Builder::new()
+            .name("titan-recording".to_owned())
+            .spawn(move || {
+                run_recording_worker(recording_rx, mailbox, output_dir, history_for_recording)
+            }) {
+            Ok(handle) => Some(handle),
+            Err(error) => {
+                warn!(%error, "recording worker thread could not be started; recording stays unavailable");
+                None
+            }
+        }
+    };
+
+    // Recording controls (explicit user intents only).
+    {
+        let commands = Rc::clone(&recording_commands);
+        ui.on_start_recording(move || {
+            send_recording_command(&commands, RecordingCommand::Start);
+        });
+    }
+    {
+        let commands = Rc::clone(&recording_commands);
+        ui.on_pause_resume_recording(move || {
+            send_recording_command(&commands, RecordingCommand::PauseResume);
+        });
+    }
+    {
+        let commands = Rc::clone(&recording_commands);
+        ui.on_stop_recording(move || {
+            send_recording_command(&commands, RecordingCommand::Stop);
+        });
+    }
+    {
+        let commands = Rc::clone(&recording_commands);
+        ui.on_probe_encoders(move || {
+            send_recording_command(&commands, RecordingCommand::Probe);
+        });
+    }
+
     // DNS benchmark controls (Milestone 3). The benchmark runs on a
     // dedicated worker thread with its own lazily-created tokio runtime;
     // progress/completion flow back through a bounded channel that the
@@ -408,6 +468,7 @@ fn main() -> Result<()> {
     let history_timer_worker = history_worker.clone();
     let gaming_timer_mailbox = Arc::clone(&gaming_mailbox);
     let performance_timer_state = Arc::clone(&performance_report_state);
+    let recording_timer_mailbox = Arc::clone(&recording_mailbox);
     let gaming_timer_worker = Arc::clone(&worker);
     let gaming_timer_restore = Rc::clone(&gaming_auto_restore);
     let mut history_ready_logged = false;
@@ -419,6 +480,7 @@ fn main() -> Result<()> {
     let mut last_network_sample: Option<SystemTime> = None;
     let mut last_gaming_poll: Option<u64> = None;
     let mut gaming_applied_mode: Option<SamplingMode> = None;
+    let mut last_recording_progress: Option<Arc<recording::RecordingProgress>> = None;
     timer.start(TimerMode::Repeated, Duration::from_secs(1), move || {
         let snapshot = match latest_snapshot.lock() {
             Ok(slot) => slot.as_ref().cloned(),
@@ -596,6 +658,27 @@ fn main() -> Result<()> {
             }
         }
 
+        // Recording (Stage 6): repaint from the worker mailbox whenever a
+        // newer progress snapshot arrived.
+        {
+            let fresh = match recording_timer_mailbox.lock() {
+                Ok(slot) => slot.as_ref().cloned(),
+                Err(_) => None,
+            };
+            if let Some(progress) = fresh {
+                let is_new = match last_recording_progress.as_ref() {
+                    Some(previous) => !Arc::ptr_eq(previous, &progress),
+                    None => true,
+                };
+                if is_new {
+                    last_recording_progress = Some(progress.clone());
+                    if let Some(ui) = ui_weak.upgrade() {
+                        apply_recording_progress(&ui, progress.as_ref());
+                    }
+                }
+            }
+        }
+
         // Drain DNS benchmark worker events (progress + completion).
         let dns_events: Vec<DnsWorkerEvent> = {
             let state = dns_timer_state.borrow();
@@ -655,6 +738,12 @@ fn main() -> Result<()> {
     // released before the final worker handle shuts the thread down.
     drop(ui);
     drop(worker);
+    // Release recording command senders so the worker drains, finalizes
+    // any active capture, and exits before the process does.
+    drop(recording_commands);
+    if let Some(handle) = recording_thread_handle {
+        let _ = handle.join();
+    }
     info!("application event loop ended");
     result
 }
@@ -1681,6 +1770,311 @@ fn sampling_mode_label(mode: SamplingMode) -> &'static str {
         SamplingMode::Idle => "Idle (10 s)",
         SamplingMode::Normal => "Normal (3 s)",
         SamplingMode::Gaming => "Gaming (1 s)",
+    }
+}
+
+/// User intents for the recording worker thread. Every capture begins
+/// with an explicit Start intent from the UI; nothing auto-starts.
+#[derive(Debug, Clone, Copy)]
+enum RecordingCommand {
+    Probe,
+    Start,
+    PauseResume,
+    Stop,
+}
+
+fn send_recording_command(
+    commands: &Rc<RefCell<Option<std::sync::mpsc::Sender<RecordingCommand>>>>,
+    command: RecordingCommand,
+) {
+    let commands = commands.borrow();
+    if let Some(tx) = commands.as_ref()
+        && let Err(error) = tx.send(command)
+    {
+        warn!(%error, "recording command could not be delivered to the worker");
+    }
+}
+
+fn recording_output_dir() -> std::path::PathBuf {
+    match config::AppConfig::default_directory() {
+        Ok(dir) => dir.join("recordings"),
+        Err(error) => {
+            warn!(%error, "app data directory unavailable; recordings would use ./recordings");
+            std::path::PathBuf::from("recordings")
+        }
+    }
+}
+
+fn unix_now_ms() -> i64 {
+    let millis = SystemTime::now()
+        .duration_since(SystemTime::UNIX_EPOCH)
+        .map(|d| d.as_millis())
+        .unwrap_or(0);
+    i64::try_from(millis).unwrap_or(i64::MAX)
+}
+
+fn post_recording_progress(
+    controller: &mut recording::RecordingController,
+    mailbox: &Arc<Mutex<Option<Arc<recording::RecordingProgress>>>>,
+) {
+    let progress = Arc::new(controller.poll());
+    if let Ok(mut slot) = mailbox.lock() {
+        *slot = Some(progress);
+    }
+}
+
+fn record_recording_history(
+    worker: &Option<Arc<Mutex<history::HistoryWorker>>>,
+    input: history::RecordingMetadataInput,
+) {
+    let Some(worker) = worker else {
+        return;
+    };
+    let guard = worker.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    match guard.try_execute(move |store| store.recordings().insert(&input)) {
+        Ok(request) => match request.wait(Duration::from_secs(10)) {
+            Ok(Ok(id)) => info!(id, "recording stored in history"),
+            Ok(Err(error)) => warn!(%error, "recording could not be stored in history"),
+            Err(error) => warn!(%error, "recording history request failed"),
+        },
+        Err(error) => warn!(%error, "recording history submission failed"),
+    }
+}
+
+/// Recording worker loop (Stage 6). Owns the FFmpeg controller; probes
+/// encoders at startup, executes UI intents, and posts progress snapshots
+/// for the GUI timer. On channel disconnect it shuts the controller down
+/// (graceful FFmpeg stop) before exiting.
+fn run_recording_worker(
+    rx: std::sync::mpsc::Receiver<RecordingCommand>,
+    mailbox: Arc<Mutex<Option<Arc<recording::RecordingProgress>>>>,
+    output_dir: std::path::PathBuf,
+    history_worker: Option<Arc<Mutex<history::HistoryWorker>>>,
+) {
+    use recording::{RecordingState, VideoCodec};
+
+    let mut controller = recording::RecordingController::new();
+    let mut started_at_ms: Option<i64> = None;
+    let mut last_dims: Option<(u32, u32, f64)> = None;
+
+    match controller.probe(None, None, VideoCodec::default(), true) {
+        Ok(_) => info!(
+            status = %controller.encoder_status().summary(),
+            "recording encoder probe finished"
+        ),
+        Err(error) => {
+            warn!(%error, "recording encoder probe failed (recording stays unavailable until FFmpeg is installed)");
+        }
+    }
+    post_recording_progress(&mut controller, &mailbox);
+
+    loop {
+        match rx.recv_timeout(Duration::from_millis(500)) {
+            Ok(RecordingCommand::Probe) => {
+                match controller.probe(None, None, VideoCodec::default(), true) {
+                    Ok(_) => info!(
+                        status = %controller.encoder_status().summary(),
+                        "recording encoder probe finished"
+                    ),
+                    Err(error) => warn!(%error, "recording encoder probe failed"),
+                }
+            }
+            Ok(RecordingCommand::Start) => {
+                let config = recording::RecordingConfig::with_output_dir(output_dir.clone());
+                last_dims = config
+                    .resolution
+                    .dimensions()
+                    .map(|(w, h)| (w, h, f64::from(config.frame_rate.as_u32())));
+                started_at_ms = Some(unix_now_ms());
+                match controller.start(config) {
+                    Ok(()) => info!("recording started"),
+                    Err(error) => {
+                        warn!(%error, "recording could not start");
+                        started_at_ms = None;
+                    }
+                }
+            }
+            Ok(RecordingCommand::PauseResume) => {
+                let result = match controller.progress().state {
+                    RecordingState::Recording { .. } => controller.pause(),
+                    RecordingState::Paused { .. } => controller.resume(),
+                    _ => Ok(()),
+                };
+                if let Err(error) = result {
+                    warn!(%error, "pause/resume failed");
+                }
+            }
+            Ok(RecordingCommand::Stop) => {
+                match controller.stop() {
+                    Ok(artifact) => {
+                        info!(
+                            path = %artifact.output_path.display(),
+                            size_bytes = artifact.file_size_bytes,
+                            "recording finished"
+                        );
+                        if let Some(start) = started_at_ms {
+                            let (mut width, mut height, fps) = last_dims.unwrap_or((0, 0, 0.0));
+                            if let recording::PlaybackValidation::Verified {
+                                width: vw,
+                                height: vh,
+                                ..
+                            } = artifact.validation
+                            {
+                                width = vw;
+                                height = vh;
+                            }
+                            record_recording_history(
+                                &history_worker,
+                                history::RecordingMetadataInput {
+                                    started_at_ms: start,
+                                    ended_at_ms: Some(unix_now_ms()),
+                                    status: history::RecordingStatus::Completed,
+                                    output_path: Some(
+                                        artifact.output_path.display().to_string(),
+                                    ),
+                                    file_size_bytes: Some(artifact.file_size_bytes),
+                                    duration_ms: Some(u64::try_from(
+                                        artifact.active_duration.as_millis(),
+                                    )
+                                    .unwrap_or(u64::MAX)),
+                                    width: (width > 0).then_some(width),
+                                    height: (height > 0).then_some(height),
+                                    nominal_fps: (fps > 0.0).then_some(fps),
+                                    video_codec: Some(
+                                        artifact.encoder_used.ffmpeg_name().to_owned(),
+                                    ),
+                                    error: None,
+                                },
+                            );
+                        }
+                    }
+                    Err(error) => {
+                        warn!(%error, "recording stop failed");
+                        if let Some(start) = started_at_ms {
+                            record_recording_history(
+                                &history_worker,
+                                history::RecordingMetadataInput {
+                                    started_at_ms: start,
+                                    ended_at_ms: Some(unix_now_ms()),
+                                    status: history::RecordingStatus::Failed,
+                                    output_path: None,
+                                    file_size_bytes: None,
+                                    duration_ms: None,
+                                    width: None,
+                                    height: None,
+                                    nominal_fps: None,
+                                    video_codec: None,
+                                    error: Some(error.to_string()),
+                                },
+                            );
+                        }
+                    }
+                }
+                started_at_ms = None;
+            }
+            Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {}
+            Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => break,
+        }
+        post_recording_progress(&mut controller, &mailbox);
+    }
+    controller.shutdown();
+}
+
+fn apply_recording_progress(ui: &MainWindow, progress: &recording::RecordingProgress) {
+    use recording::RecordingState;
+
+    let (duration, size, detail, is_recording, is_paused, can_start) = match &progress.state {
+        RecordingState::Idle => (
+            "—".to_owned(),
+            "—".to_owned(),
+            "Ready. Press Start recording; output goes to the folder below.".to_owned(),
+            false,
+            false,
+            true,
+        ),
+        RecordingState::Recording {
+            encoder_used,
+            capture_backend_used,
+            ..
+        } => (
+            format_recording_duration(progress.active_duration),
+            format_byte_size(progress.file_size_bytes),
+            format!(
+                "Recording · {} · {}",
+                encoder_used.display_name(),
+                capture_backend_used.label()
+            ),
+            true,
+            false,
+            false,
+        ),
+        RecordingState::Paused {
+            encoder_used,
+            capture_backend_used,
+            ..
+        } => (
+            format_recording_duration(progress.active_duration),
+            format_byte_size(progress.file_size_bytes),
+            format!(
+                "Paused · {} · {}",
+                encoder_used.display_name(),
+                capture_backend_used.label()
+            ),
+            false,
+            true,
+            false,
+        ),
+        RecordingState::Completed(artifact) => (
+            format_recording_duration(artifact.active_duration),
+            format_byte_size(artifact.file_size_bytes),
+            format!("Saved to {}", artifact.output_path.display()),
+            false,
+            false,
+            true,
+        ),
+        RecordingState::Failed(error) => (
+            "—".to_owned(),
+            "—".to_owned(),
+            format!("Failed: {error}"),
+            false,
+            false,
+            true,
+        ),
+    };
+
+    ui.set_rec_duration_label(duration.into());
+    ui.set_rec_size_label(size.into());
+    ui.set_rec_status_detail(detail.into());
+    ui.set_rec_encoder_status(progress.encoder_status.summary().into());
+    ui.set_rec_is_recording(is_recording);
+    ui.set_rec_is_paused(is_paused);
+    ui.set_rec_can_start(can_start);
+}
+
+fn format_recording_duration(duration: Duration) -> String {
+    let total_secs = duration.as_secs();
+    let hours = total_secs / 3600;
+    let minutes = (total_secs % 3600) / 60;
+    let seconds = total_secs % 60;
+    if hours > 0 {
+        format!("{hours}:{minutes:02}:{seconds:02}")
+    } else {
+        format!("{minutes:02}:{seconds:02}")
+    }
+}
+
+fn format_byte_size(bytes: u64) -> String {
+    const UNITS: [&str; 5] = ["B", "KiB", "MiB", "GiB", "TiB"];
+    let mut value = bytes as f64;
+    let mut unit = 0usize;
+    while value >= 1024.0 && unit < UNITS.len() - 1 {
+        value /= 1024.0;
+        unit += 1;
+    }
+    if unit == 0 {
+        format!("{value:.0} {}", UNITS[unit])
+    } else {
+        format!("{value:.1} {}", UNITS[unit])
     }
 }
 
