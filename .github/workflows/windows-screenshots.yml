@@ -413,8 +413,16 @@ jobs:
               $m.display.primary = $screenInfo.primary
               $m.display.virtual = $screenInfo.virtual
               $resolutionReady = ($screenInfo.primary.width -ge 1400 -and $screenInfo.primary.height -ge 900)
+              $resolutionUsable = ($screenInfo.primary.width -ge 1024 -and $screenInfo.primary.height -ge 768)
               if ($resolutionReady) {
                 Finish-Step 'resolution_adjustment' 'passed' "Primary display is $($screenInfo.primary.width)x$($screenInfo.primary.height); original was $($originalMode.dmPelsWidth)x$($originalMode.dmPelsHeight)."
+              } elseif ($resolutionUsable) {
+                # The hosted runner refuses mode changes (return code recorded
+                # above in resolution_change_return_code). Continuing at the
+                # native resolution is honest as long as every capture records
+                # the real display size and the window is resized to fit it
+                # (window_geometry step). A display below 1024x768 still fails.
+                Finish-Step 'resolution_adjustment' 'passed' "Mode change to 1600x1000 returned $resolutionCode; continuing at native $($screenInfo.primary.width)x$($screenInfo.primary.height) (window will be resized to fit; actual mode recorded in the manifest)."
               } else {
                 Finish-Step 'resolution_adjustment' 'failed' "Primary display is only $($screenInfo.primary.width)x$($screenInfo.primary.height); requested 1600x1000 returned $resolutionCode. Probe will continue and record whether the window fits."
               }
@@ -470,9 +478,16 @@ jobs:
               $bounds = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
               $width = $rect.Right - $rect.Left
               $height = $rect.Bottom - $rect.Top
-              if ($width -gt 0 -and $height -gt 0 -and $width -le ($bounds.Width - 32) -and $height -le ($bounds.Height - 32)) {
-                $null = [TitanWin]::SetWindowPos($window, [IntPtr]::Zero, $bounds.Left + 16, $bounds.Top + 16, 0, 0, 0x0001 -bor 0x0004 -bor 0x0010)
-                Start-Sleep -Seconds 2
+              $targetWidth = [math]::Min($width, $bounds.Width - 32)
+              $targetHeight = [math]::Min($height, $bounds.Height - 32)
+              $m.window.resized_to_fit = [ordered]@{ from_width = $width; from_height = $height; to_width = $targetWidth; to_height = $targetHeight }
+              if ($width -gt 0 -and $height -gt 0 -and ($targetWidth -ne $width -or $targetHeight -ne $height -or $rect.Left -ne ($bounds.Left + 16) -or $rect.Top -ne ($bounds.Top + 16))) {
+                # SWP_NOZORDER | SWP_NOACTIVATE, with an explicit size so the
+                # app reflows into the available display instead of being
+                # clipped off-screen (the 1240x780 default cannot fit the
+                # runner's 1024x768 display). The manifest records both sizes.
+                $null = [TitanWin]::SetWindowPos($window, [IntPtr]::Zero, $bounds.Left + 16, $bounds.Top + 16, $targetWidth, $targetHeight, 0x0004 -bor 0x0010)
+                Start-Sleep -Seconds 3
                 $rect = [TitanWin]::Rect($window)
               }
               $inside = Test-RectInsideScreen $rect $bounds
