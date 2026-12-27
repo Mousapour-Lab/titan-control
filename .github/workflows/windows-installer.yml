@@ -71,8 +71,18 @@ jobs:
       - name: Install pinned Inno Setup
         shell: pwsh
         run: |
-          choco install innosetup --version=$env:INNO_SETUP_VERSION --yes --no-progress --limit-output | Tee-Object -FilePath logs/choco-innosetup.log
-          if ($LASTEXITCODE -ne 0) { throw "choco exit $LASTEXITCODE" }
+          New-Item -ItemType Directory -Force -Path logs | Out-Null
+          function Emit-Tail([string]$Title, [string]$Path) {
+            $lines = @(Get-Content -Path $Path -ErrorAction SilentlyContinue | Select-Object -Last 40)
+            $text = (($lines -join "`n") -replace '%', '%25' -replace "`r", '%0D' -replace "`n", '%0A')
+            if ($text.Length -gt 3500) { $text = $text.Substring($text.Length - 3500) }
+            Write-Output "::notice title=$Title::$text"
+          }
+          choco --version | Tee-Object -FilePath logs/choco-innosetup.log
+          choco info innosetup --exact --version=$env:INNO_SETUP_VERSION 2>&1 | Tee-Object -FilePath logs/choco-info.log -Append
+          choco install innosetup --version=$env:INNO_SETUP_VERSION --yes --no-progress --force 2>&1 | Tee-Object -FilePath logs/choco-innosetup.log -Append
+          $chocoExit = $LASTEXITCODE
+          if ($chocoExit -ne 0) { Emit-Tail 'choco-innosetup-tail' 'logs/choco-innosetup.log'; throw "choco exit $chocoExit" }
           $iscc = 'C:\Program Files (x86)\Inno Setup 6\ISCC.exe'
           if (-not (Test-Path $iscc)) { throw "ISCC not found at $iscc" }
           $ver = (Get-Item $iscc).VersionInfo.ProductVersion
