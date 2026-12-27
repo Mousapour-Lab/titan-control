@@ -276,9 +276,22 @@ jobs:
               for ($i = 0; $i -lt 20; $i++) {
                 Start-Sleep -Milliseconds 500
                 if (Test-Path $LogPath) {
-                  $line = Get-Content -Path $LogPath -ErrorAction SilentlyContinue | Where-Object {
+                  # Start-Process -RedirectStandardError keeps the file open in
+                  # the child, so a plain Get-Content read fails with a sharing
+                  # violation (SilentlyContinue hides it) and navigation is
+                  # never confirmed even though the app logged it. Open with
+                  # FileShare.ReadWrite so the live log can be read.
+                  $logText = ''
+                  try {
+                    $stream = [System.IO.File]::Open($LogPath, [System.IO.FileMode]::Open, [System.IO.FileAccess]::Read, [System.IO.FileShare]::ReadWrite)
+                    try {
+                      $reader = [System.IO.StreamReader]::new($stream)
+                      try { $logText = $reader.ReadToEnd() } finally { $reader.Dispose() }
+                    } finally { $stream.Dispose() }
+                  } catch {}
+                  $line = ($logText -split "`n" | Where-Object {
                     $_ -match ('"page"\s*:\s*"' + [regex]::Escape($Page) + '"') -and $_ -match '"message"\s*:\s*"navigation changed"'
-                  } | Select-Object -Last 1
+                  } | Select-Object -Last 1)
                   if ($line) { $result.confirmed = $true; $result.log_line = $line; break }
                 }
                 # One retry click halfway through the wait: the first click can
