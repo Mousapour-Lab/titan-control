@@ -152,12 +152,21 @@ mod tests {
     use std::time::{SystemTime, UNIX_EPOCH};
 
     fn unique_test_path() -> PathBuf {
+        // Nanosecond timestamps alone can collide when tests start in the
+        // same clock tick (observed flake: two tests sharing one path
+        // overwrote each other's config). A process-wide counter keeps
+        // every parallel test on its own path.
+        static COUNTER: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+        let sequence = COUNTER.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         let nonce = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .expect("clock before Unix epoch")
             .as_nanos();
         env::temp_dir()
-            .join(format!("titan-config-test-{}-{nonce}", std::process::id()))
+            .join(format!(
+                "titan-config-test-{}-{nonce}-{sequence}",
+                std::process::id()
+            ))
             .join("settings.toml")
     }
 
