@@ -1,6 +1,8 @@
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 
 mod config;
+mod dns_benchmark;
+mod dns_store;
 mod provider;
 mod providers;
 mod scheduler;
@@ -13,6 +15,10 @@ use config::AppConfig;
 use scheduler::{SamplingMode, SamplingWorker};
 use slint::{ComponentHandle, Timer, TimerMode};
 use state::{AppEvent, AppState, Page};
+use std::cell::RefCell;
+use std::rc::Rc;
+use std::sync::atomic::{AtomicBool, Ordering as AtomicOrdering};
+use std::sync::mpsc::{Receiver, Sender};
 use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime};
 use telemetry::{DeviceClass, DeviceStatus, ReadingStatus, SensorReading, TelemetrySnapshot, Unit};
@@ -51,10 +57,32 @@ fn main() -> Result<()> {
     ui.set_language_value(config.language.clone().into());
     ui.set_startup_enabled(config.launch_at_startup);
     ui.set_start_minimized_enabled(config.start_minimized);
+    ui.set_sampling_mode(config.sampling_mode_id());
+    ui.set_dns_privacy_notice(dns_benchmark::DNS_PRIVACY_NOTICE.into());
+    ui.set_dns_include_candidates(config.dns_include_candidates);
     ui.set_telemetry_state("Waiting".into());
+    // One shared config behind every settings callback (single GUI thread):
+    // each save writes the whole file, so independent clones could clobber
+    // each other's fields when a different preference is changed later.
+    let config_state = Rc::new(RefCell::new(config));
+    let config_path_shared = config_path.clone();
+
+    let initial_sampling_mode = sampling_mode_from_id(config_state.borrow().sampling_mode_id());
+    let (latest_snapshot, worker) = SamplingWorker::start(initial_sampling_mode)
+        .context("failed to start bounded telemetry worker")?;
+    let worker = Arc::new(worker);
+    let current_sampling_mode = Rc::new(std::cell::Cell::new(initial_sampling_mode));
+
+    let dns_state = Rc::new(RefCell::new(DnsUiState {
+        running: false,
+        cancel: None,
+        include_candidates: config_state.borrow().dns_include_candidates,
+        events_rx: None,
+    }));
+
     let ui_weak = ui.as_weak();
     // Shared between the navigation and theme callbacks (single GUI thread).
-    let state = std::rc::Rc::new(std::cell::RefCell::new(AppState::default()));
+    let state = Rc::new(RefCell::new(AppState::default()));
     state.borrow_mut().seed_theme(initial_theme);
     let navigate_state = std::rc::Rc::clone(&state);
     ui.on_navigate(move |page_id| {
@@ -82,18 +110,24 @@ fn main() -> Result<()> {
     // Theme switching: apply immediately (no restart), persist to
     // settings.toml so the choice survives the next launch.
     let ui_weak = ui.as_weak();
-    let mut theme_config = config.clone();
-    let theme_config_path = config_path.clone();
-    let theme_state = std::rc::Rc::clone(&state);
+    let theme_config = Rc::clone(&config_state);
+    let theme_config_path = config_path_shared.clone();
+    let theme_state = Rc::clone(&state);
     ui.on_apply_theme(move |theme_id| {
         let theme = ThemeId::from_id(theme_id);
         theme_state
             .borrow_mut()
             .dispatch(AppEvent::ApplyTheme(theme));
-        theme_config.set_theme(theme);
-        if let Err(error) = theme_config.save_to(&theme_config_path) {
-            warn!(%error, theme = theme.as_str(), "theme applied in memory but could not be persisted");
-        } else {
+        let mut persisted = true;
+        {
+            let mut cfg = theme_config.borrow_mut();
+            cfg.set_theme(theme);
+            if let Err(error) = cfg.save_to(&theme_config_path) {
+                warn!(%error, theme = theme.as_str(), "theme applied in memory but could not be persisted");
+                persisted = false;
+            }
+        }
+        if persisted {
             info!(theme = theme.as_str(), "theme applied and persisted");
         }
         if let Some(ui) = ui_weak.upgrade() {
@@ -102,15 +136,18 @@ fn main() -> Result<()> {
         }
     });
 
-    // Stored preferences only: neither toggle registers anything with the
-    // OS in this milestone, and the Settings page says so explicitly.
+    // Stored preferences: startup/minimized are persisted (OS-level startup
+    // registration arrives with the System milestone and the UI says so).
     let ui_weak = ui.as_weak();
-    let mut startup_config = config.clone();
-    let startup_config_path = config_path.clone();
+    let startup_config = Rc::clone(&config_state);
+    let startup_config_path = config_path_shared.clone();
     ui.on_set_startup(move |enabled| {
-        startup_config.launch_at_startup = enabled;
-        if let Err(error) = startup_config.save_to(&startup_config_path) {
-            warn!(%error, "startup preference could not be persisted");
+        {
+            let mut cfg = startup_config.borrow_mut();
+            cfg.launch_at_startup = enabled;
+            if let Err(error) = cfg.save_to(&startup_config_path) {
+                warn!(%error, "startup preference could not be persisted");
+            }
         }
         if let Some(ui) = ui_weak.upgrade() {
             ui.set_startup_enabled(enabled);
@@ -118,23 +155,114 @@ fn main() -> Result<()> {
     });
 
     let ui_weak = ui.as_weak();
-    let mut minimized_config = config.clone();
-    let minimized_config_path = config_path.clone();
+    let minimized_config = Rc::clone(&config_state);
+    let minimized_config_path = config_path_shared.clone();
     ui.on_set_start_minimized(move |enabled| {
-        minimized_config.start_minimized = enabled;
-        if let Err(error) = minimized_config.save_to(&minimized_config_path) {
-            warn!(%error, "start-minimized preference could not be persisted");
+        {
+            let mut cfg = minimized_config.borrow_mut();
+            cfg.start_minimized = enabled;
+            if let Err(error) = cfg.save_to(&minimized_config_path) {
+                warn!(%error, "start-minimized preference could not be persisted");
+            }
         }
         if let Some(ui) = ui_weak.upgrade() {
             ui.set_start_minimized_enabled(enabled);
         }
     });
-    // `config` itself is consumed by the clones above.
-    let _ = &mut config;
 
-    let (latest_snapshot, worker) = SamplingWorker::start(SamplingMode::Normal)
-        .context("failed to start bounded telemetry worker")?;
+    // Sampling mode: persisted and applied live to the telemetry worker
+    // (bounded command queue; the worker applies it between samples).
     let ui_weak = ui.as_weak();
+    let sampling_config = Rc::clone(&config_state);
+    let sampling_config_path = config_path_shared.clone();
+    let sampling_worker = Arc::clone(&worker);
+    let sampling_mode_cell = Rc::clone(&current_sampling_mode);
+    ui.on_set_sampling_mode(move |mode_id| {
+        let mode = sampling_mode_from_id(mode_id);
+        sampling_mode_cell.set(mode);
+        {
+            let mut cfg = sampling_config.borrow_mut();
+            cfg.set_sampling_mode_id(mode_id);
+            if let Err(error) = cfg.save_to(&sampling_config_path) {
+                warn!(%error, "sampling mode could not be persisted");
+            }
+        }
+        match sampling_worker.set_mode(mode) {
+            Ok(()) => info!(sampling_mode = ?mode, "sampling mode applied to telemetry worker"),
+            Err(error) => warn!(%error, "sampling mode change rejected by telemetry worker"),
+        }
+        if let Some(ui) = ui_weak.upgrade() {
+            ui.set_sampling_mode(sampling_mode_id_of(mode));
+        }
+    });
+
+    // DNS benchmark controls (Milestone 3). The benchmark runs on a
+    // dedicated worker thread with its own lazily-created tokio runtime;
+    // progress/completion flow back through a bounded channel that the
+    // 1-second UI timer drains. The GUI thread never touches the network.
+    let ui_weak = ui.as_weak();
+    let dns_start_state = Rc::clone(&dns_state);
+    ui.on_start_dns_benchmark(move || {
+        if begin_dns_run(&dns_start_state, false) {
+            info!("DNS benchmark requested (full scan)");
+            if let Some(ui) = ui_weak.upgrade() {
+                ui.set_dns_running(true);
+                ui.set_dns_progress(0.0);
+                ui.set_dns_progress_text("Starting…".into());
+                ui.set_dns_status_text(
+                    "Running full scan against the global seed catalog…".into(),
+                );
+            }
+        }
+    });
+
+    let ui_weak = ui.as_weak();
+    let dns_quick_state = Rc::clone(&dns_state);
+    ui.on_quick_retest_dns(move || {
+        if begin_dns_run(&dns_quick_state, true) {
+            info!("DNS benchmark requested (quick retest)");
+            if let Some(ui) = ui_weak.upgrade() {
+                ui.set_dns_running(true);
+                ui.set_dns_progress(0.0);
+                ui.set_dns_progress_text("Starting…".into());
+                ui.set_dns_status_text(
+                    "Quick retest: re-measuring the saved shortlist when it is fresh…".into(),
+                );
+            }
+        }
+    });
+
+    let dns_cancel_state = Rc::clone(&dns_state);
+    ui.on_cancel_dns_benchmark(move || {
+        let state = dns_cancel_state.borrow();
+        if let Some(cancel) = &state.cancel {
+            cancel.store(true, AtomicOrdering::Relaxed);
+            info!("DNS benchmark cancellation requested");
+        }
+    });
+
+    let ui_weak = ui.as_weak();
+    let dns_toggle_state = Rc::clone(&dns_state);
+    let dns_toggle_config = Rc::clone(&config_state);
+    let dns_toggle_path = config_path_shared.clone();
+    ui.on_set_dns_include_candidates(move |enabled| {
+        dns_toggle_state.borrow_mut().include_candidates = enabled;
+        {
+            let mut cfg = dns_toggle_config.borrow_mut();
+            cfg.dns_include_candidates = enabled;
+            if let Err(error) = cfg.save_to(&dns_toggle_path) {
+                warn!(%error, "DNS candidate opt-in could not be persisted");
+            }
+        }
+        info!(include_candidates = enabled, "regional/Iranian DNS candidate opt-in changed");
+        if let Some(ui) = ui_weak.upgrade() {
+            ui.set_dns_include_candidates(enabled);
+        }
+    });
+
+    let ui_weak = ui.as_weak();
+    let dns_timer_state = Rc::clone(&dns_state);
+    let mode_timer_state = Rc::clone(&current_sampling_mode);
     let timer = Timer::default();
     let mut last_snapshot: Option<Arc<TelemetrySnapshot>> = None;
     let mut last_update = Instant::now();
@@ -164,7 +292,7 @@ fn main() -> Result<()> {
             }
         }
 
-        if !received_new_snapshot && last_update.elapsed() >= SamplingMode::Normal.interval() * 3 {
+        if !received_new_snapshot && last_update.elapsed() >= mode_timer_state.get().interval() * 3 {
             if let Some(ui) = ui_weak.upgrade() {
                 if let Some(snapshot) = last_snapshot.as_ref() {
                     if !stale_notice_shown {
@@ -179,14 +307,65 @@ fn main() -> Result<()> {
                 }
             }
         }
+
+        // Drain DNS benchmark worker events (progress + completion).
+        let dns_events: Vec<DnsWorkerEvent> = {
+            let state = dns_timer_state.borrow();
+            let mut drained = Vec::new();
+            if let Some(receiver) = state.events_rx.as_ref() {
+                while let Ok(event) = receiver.try_recv() {
+                    drained.push(event);
+                }
+            }
+            drained
+        };
+        if !dns_events.is_empty() {
+            if let Some(ui) = ui_weak.upgrade() {
+                for event in dns_events {
+                    match event {
+                        DnsWorkerEvent::Progress { completed, total } => {
+                            ui.set_dns_progress(if total > 0 {
+                                completed as f32 / total as f32
+                            } else {
+                                0.0
+                            });
+                            ui.set_dns_progress_text(
+                                format!("{completed} / {total} probes").into(),
+                            );
+                        }
+                        DnsWorkerEvent::Completed { rows, status } => {
+                            {
+                                let mut state = dns_timer_state.borrow_mut();
+                                state.running = false;
+                                state.cancel = None;
+                                state.events_rx = None;
+                            }
+                            ui.set_dns_running(false);
+                            if rows.is_empty() {
+                                ui.set_dns_progress(0.0);
+                                ui.set_dns_progress_text("No results".into());
+                            } else {
+                                ui.set_dns_progress(1.0);
+                                ui.set_dns_progress_text("Done".into());
+                            }
+                            ui.set_dns_status_text(status.into());
+                            ui.set_dns_rows(slint::ModelRc::new(slint::VecModel::from(rows)));
+                        }
+                    }
+                }
+            }
+        }
     });
 
     info!(
-        sampling_interval_seconds = SamplingMode::Normal.interval().as_secs(),
+        sampling_interval_seconds = initial_sampling_mode.interval().as_secs(),
         "desktop shell and read-only telemetry pipeline ready"
     );
     let result = ui.run().context("Slint event loop failed");
     timer.stop();
+    // Drop the window first so callback-held worker/DNS references are
+    // released before the final worker handle shuts the thread down.
+    drop(ui);
     drop(worker);
     info!("application event loop ended");
     result
@@ -294,7 +473,7 @@ fn page_subtitle(page: Page) -> &'static str {
             "Read-only GPU and cooling telemetry. Controls are prohibited in this stage."
         }
         Page::Network => {
-            "Network usage and DNS benchmarking are planned. No DNS changes are ever made silently."
+            "Read-only DNS benchmark against public resolvers. Windows DNS is never changed."
         }
         Page::Overlay => "A lightweight in-game overlay is planned. No injection is used.",
         Page::Recording => "Real recording is planned. Nothing is being captured today.",
@@ -366,9 +545,325 @@ fn module_notice(page: Page) -> &'static str {
         Page::Overview | Page::Hardware => {
             "Read-only provider data is provisional until compared with independent tools on the target PC."
         }
+        Page::Network => {
+            "The benchmark queries only fixed diagnostic hostnames. It does not measure game-server ping; catalog endpoints are seeds pending official review."
+        }
         _ => {
             "This section is reserved for a later milestone; read-only hardware sampling remains active."
         }
+    }
+}
+
+
+// ---------------------------------------------------------------------------
+// DNS benchmark wiring (Network Center, Milestone 3)
+// ---------------------------------------------------------------------------
+
+/// GUI-side mirror of the in-flight benchmark. Lives on the GUI thread
+/// behind `Rc<RefCell<...>>`; the worker thread only sees the cancel flag
+/// and the bounded event channel.
+struct DnsUiState {
+    running: bool,
+    cancel: Option<Arc<AtomicBool>>,
+    include_candidates: bool,
+    events_rx: Option<Receiver<DnsWorkerEvent>>,
+}
+
+enum DnsWorkerEvent {
+    Progress { completed: usize, total: usize },
+    Completed { rows: Vec<DnsResultRow>, status: String },
+}
+
+fn sampling_mode_from_id(id: i32) -> SamplingMode {
+    match id {
+        0 => SamplingMode::Idle,
+        2 => SamplingMode::Gaming,
+        _ => SamplingMode::Normal,
+    }
+}
+
+fn sampling_mode_id_of(mode: SamplingMode) -> i32 {
+    match mode {
+        SamplingMode::Idle => 0,
+        SamplingMode::Gaming => 2,
+        SamplingMode::Normal => 1,
+    }
+}
+
+/// Starts the DNS worker unless one is already running. Returns whether a
+/// run was actually started (the caller then flips the UI to "running").
+fn begin_dns_run(state: &Rc<RefCell<DnsUiState>>, quick_retest: bool) -> bool {
+    let (tx, cancel, include_candidates) = {
+        let mut state = state.borrow_mut();
+        if state.running {
+            return false;
+        }
+        let (tx, rx) = std::sync::mpsc::channel::<DnsWorkerEvent>();
+        let cancel = Arc::new(AtomicBool::new(false));
+        state.running = true;
+        state.cancel = Some(Arc::clone(&cancel));
+        state.events_rx = Some(rx);
+        (tx, cancel, state.include_candidates)
+    };
+
+    let spawned = std::thread::Builder::new()
+        .name("titan-dns-benchmark".to_owned())
+        .spawn(move || run_dns_worker(tx, cancel, include_candidates, quick_retest));
+    match spawned {
+        Ok(_) => true,
+        Err(error) => {
+            warn!(%error, "could not spawn DNS benchmark worker");
+            let mut state = state.borrow_mut();
+            state.running = false;
+            state.cancel = None;
+            state.events_rx = None;
+            false
+        }
+    }
+}
+
+/// Worker-thread entry point: plans endpoints, runs the benchmark on a
+/// lazily created tokio runtime, persists the shortlist, and reports rows
+/// back over the bounded channel. Never touches the GUI thread.
+fn run_dns_worker(
+    tx: Sender<DnsWorkerEvent>,
+    cancel: Arc<AtomicBool>,
+    include_candidates: bool,
+    quick_retest: bool,
+) {
+    let (endpoints, plan_note) = match plan_dns_endpoints(include_candidates, quick_retest) {
+        Ok(plan) => plan,
+        Err(error) => {
+            let _ = tx.send(DnsWorkerEvent::Completed {
+                rows: Vec::new(),
+                status: format!("Could not prepare the benchmark: {error}"),
+            });
+            return;
+        }
+    };
+
+    let runtime = match tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+    {
+        Ok(runtime) => runtime,
+        Err(error) => {
+            let _ = tx.send(DnsWorkerEvent::Completed {
+                rows: Vec::new(),
+                status: format!("Could not start the benchmark runtime: {error}"),
+            });
+            return;
+        }
+    };
+
+    let tx_progress = tx.clone();
+    let joined = runtime.block_on(async move {
+        let profile = dns_benchmark::global_profile();
+        let config = dns_benchmark::BenchmarkConfig::default();
+        let (progress_tx, mut progress_rx) =
+            tokio::sync::mpsc::channel::<dns_benchmark::BenchmarkProgress>(128);
+        let mut handle = tokio::spawn(dns_benchmark::run_benchmark(
+            &profile,
+            endpoints,
+            config,
+            Arc::clone(&cancel),
+            Some(progress_tx),
+        ));
+        let mut channel_open = true;
+        loop {
+            if channel_open {
+                tokio::select! {
+                    joined = &mut handle => break joined,
+                    maybe = progress_rx.recv() => {
+                        match maybe {
+                            Some(progress) => {
+                                let _ = tx_progress.send(DnsWorkerEvent::Progress {
+                                    completed: progress.completed_samples,
+                                    total: progress.total_samples,
+                                });
+                            }
+                            None => channel_open = false,
+                        }
+                    }
+                }
+            } else {
+                break (&mut handle).await;
+            }
+        }
+    });
+
+    let run = match joined {
+        Ok(Ok(run)) => run,
+        Ok(Err(error)) => {
+            let _ = tx.send(DnsWorkerEvent::Completed {
+                rows: Vec::new(),
+                status: format!("Benchmark failed: {error}"),
+            });
+            return;
+        }
+        Err(error) => {
+            let _ = tx.send(DnsWorkerEvent::Completed {
+                rows: Vec::new(),
+                status: format!("Benchmark task failed: {error}"),
+            });
+            return;
+        }
+    };
+
+    let mut sorted: Vec<&dns_benchmark::EndpointReport> = run.reports.iter().collect();
+    sorted.sort_by(|a, b| dns_benchmark::compare_report_quality(a, b));
+    let rows = format_dns_rows(&sorted);
+
+    let mut status = String::new();
+    if let Some(note) = plan_note {
+        status.push_str(&note);
+        status.push(' ');
+    }
+    if run.cancelled {
+        status.push_str(&format!(
+            "Cancelled — partial results shown ({} of {} probes); nothing was saved.",
+            run.completed_samples, run.total_samples
+        ));
+    } else {
+        let shortlists = dns_benchmark::build_shortlists(
+            "global",
+            &run.reports,
+            &[],
+            dns_store::now_unix_secs(),
+            3,
+        );
+        match dns_store::save_current_shortlists(&shortlists) {
+            Ok(saved_classes) => status.push_str(&format!(
+                "Done — {} of {} probes across {} resolvers. Shortlist saved for {} filter classes; a quick retest re-measures instead of trusting stored values.",
+                run.completed_samples,
+                run.total_samples,
+                run.reports.len(),
+                saved_classes
+            )),
+            Err(error) => {
+                warn!(%error, "DNS shortlist could not be saved");
+                status.push_str(&format!(
+                    "Done — {} of {} probes across {} resolvers. The shortlist could NOT be saved ({error}).",
+                    run.completed_samples,
+                    run.total_samples,
+                    run.reports.len()
+                ));
+            }
+        }
+    }
+    if !run.worker_errors.is_empty() {
+        warn!(errors = ?run.worker_errors, "DNS benchmark worker errors");
+        status.push_str(&format!(" ({} worker errors logged)", run.worker_errors.len()));
+    }
+    info!(%status, "DNS benchmark finished");
+    let _ = tx.send(DnsWorkerEvent::Completed { rows, status });
+}
+
+/// Decides which endpoints a run measures. A full scan uses the global
+/// seed catalog (regional/Iranian candidates only on explicit opt-in). A
+/// quick retest re-measures the endpoints in the saved shortlist when it
+/// is still fresh under the current catalog revision; otherwise it falls
+/// back to a full scan and says so.
+fn plan_dns_endpoints(
+    include_candidates: bool,
+    quick_retest: bool,
+) -> std::result::Result<(Vec<dns_benchmark::ResolverEndpoint>, Option<String>), String> {
+    let catalog = dns_benchmark::select_catalog_endpoints(dns_benchmark::CatalogSelection {
+        include_global_seed_list: true,
+        include_additional_candidates: include_candidates,
+        include_network_local_candidates: false,
+    })?;
+    if !quick_retest {
+        return Ok((catalog, None));
+    }
+
+    let saved = dns_store::load_current_shortlists().unwrap_or_default();
+    let now = dns_store::now_unix_secs();
+    let mut chosen: Vec<dns_benchmark::ResolverEndpoint> = Vec::new();
+    let mut seen: std::collections::HashSet<String> = std::collections::HashSet::new();
+    let mut any_usable = false;
+    for shortlist in saved.iter().filter(|s| s.benchmark_profile_id == "global") {
+        let plan = dns_benchmark::select_quick_retest(
+            &catalog,
+            Some(shortlist),
+            "global",
+            shortlist.filter_class,
+            &[],
+            dns_benchmark::DNS_CATALOG_REVISION,
+            now,
+            dns_benchmark::SHORTLIST_MAX_AGE_SECS,
+        );
+        any_usable |= plan.shortlist_was_usable;
+        for endpoint in plan.endpoints {
+            if seen.insert(endpoint.endpoint_id.clone()) {
+                chosen.push(endpoint);
+            }
+        }
+    }
+
+    if any_usable && !chosen.is_empty() {
+        let count = chosen.len();
+        Ok((
+            chosen,
+            Some(format!(
+                "Quick retest: re-measuring {count} saved shortlist resolvers."
+            )),
+        ))
+    } else {
+        Ok((
+            catalog,
+            Some("Saved shortlist is missing or stale — running a full scan instead.".into()),
+        ))
+    }
+}
+
+/// Formats measured reports into table rows. Missing statistics render as
+/// "—", never as invented numbers.
+fn format_dns_rows(reports: &[&dns_benchmark::EndpointReport]) -> Vec<DnsResultRow> {
+    reports
+        .iter()
+        .map(|report| {
+            let stats = &report.stats;
+            let badge = if stats.eligible_for_shortlist {
+                "SHORTLIST"
+            } else if stats.valid_dns_responses == 0 {
+                "NO RESPONSE"
+            } else {
+                ""
+            };
+            DnsResultRow {
+                provider: format!("{} · {}", report.provider, report.variant).into(),
+                address: report.address.clone().into(),
+                median: fmt_ms(stats.median_response_ms),
+                p95: fmt_ms(stats.p95_response_ms),
+                success: fmt_pct(stats.response_rate_pct),
+                timeout: fmt_pct(stats.timeout_rate_pct),
+                stability: fmt_pct(stats.stability_pct),
+                badge: badge.into(),
+                eligible: stats.eligible_for_shortlist,
+            }
+        })
+        .collect()
+}
+
+fn fmt_ms(value: Option<f64>) -> slint::SharedString {
+    match value {
+        Some(value) if value.is_finite() => format!("{value:.1} ms").into(),
+        _ => "—".into(),
+    }
+}
+
+fn fmt_pct(value: Option<f64>) -> slint::SharedString {
+    match value {
+        Some(value) if value.is_finite() => {
+            let rounded = value.round();
+            if (value - rounded).abs() < 0.05 {
+                format!("{rounded:.0}%").into()
+            } else {
+                format!("{value:.1}%").into()
+            }
+        }
+        _ => "—".into(),
     }
 }
 
@@ -1109,6 +1604,83 @@ mod tests {
             SystemTime::UNIX_EPOCH,
         );
         assert_eq!(percent_value(Some(&real_zero)), 0.0);
+    }
+
+    fn dns_test_report(
+        eligible: bool,
+        valid_responses: usize,
+        median_ms: Option<f64>,
+    ) -> crate::dns_benchmark::EndpointReport {
+        use crate::dns_benchmark::{
+            BenchmarkStats, EndpointReport, EvidenceStatus, FilterClass, PrivacyStatus,
+        };
+        EndpointReport {
+            benchmark_profile_id: "global".into(),
+            endpoint_id: "test:v4".into(),
+            profile_id: "test".into(),
+            provider: "TestDNS".into(),
+            variant: "Standard".into(),
+            region_label: "Global".into(),
+            address: "192.0.2.53".into(),
+            port: 53,
+            filter_class: FilterClass::Standard,
+            evidence_status: EvidenceStatus::SeedNeedsOfficialReview,
+            privacy_status: PrivacyStatus::Unknown,
+            source_reference_for_review: None,
+            note: String::new(),
+            measured_at_unix_secs: 1,
+            samples: Vec::new(),
+            stats: BenchmarkStats {
+                scheduled: 20,
+                attempted: 20,
+                network_unavailable: 0,
+                valid_dns_responses: valid_responses,
+                noerror_responses: valid_responses,
+                positive_answers: valid_responses,
+                nxdomain: 0,
+                servfail: 0,
+                refused: 0,
+                other_rcode: 0,
+                timeouts: 20 - valid_responses,
+                transport_errors: 0,
+                invalid_responses: 0,
+                response_rate_pct: Some(100.0),
+                noerror_rate_pct: Some(100.0),
+                positive_answer_rate_pct: Some(100.0),
+                timeout_rate_pct: Some(0.0),
+                average_response_ms: median_ms,
+                median_response_ms: median_ms,
+                p95_response_ms: median_ms.map(|v| v * 1.5),
+                response_mad_ms: Some(1.0),
+                stability_pct: Some(92.0),
+                average_positive_answer_ms: median_ms,
+                median_positive_answer_ms: median_ms,
+                eligible_for_shortlist: eligible,
+            },
+        }
+    }
+
+    #[test]
+    fn dns_row_formatting_never_invents_missing_statistics() {
+        assert_eq!(&*fmt_ms(Some(12.34)), "12.3 ms");
+        assert_eq!(&*fmt_ms(None), "—");
+        assert_eq!(&*fmt_pct(Some(100.0)), "100%");
+        assert_eq!(&*fmt_pct(Some(95.24)), "95.2%");
+        assert_eq!(&*fmt_pct(None), "—");
+
+        let eligible = dns_test_report(true, 20, Some(10.0));
+        let rows = format_dns_rows(&[&eligible]);
+        assert_eq!(rows.len(), 1);
+        assert_eq!(&*rows[0].provider, "TestDNS · Standard");
+        assert_eq!(&*rows[0].median, "10.0 ms");
+        assert_eq!(&*rows[0].badge, "SHORTLIST");
+        assert!(rows[0].eligible);
+
+        let silent = dns_test_report(false, 0, None);
+        let rows = format_dns_rows(&[&silent]);
+        assert_eq!(&*rows[0].badge, "NO RESPONSE");
+        assert_eq!(&*rows[0].median, "—");
+        assert!(!rows[0].eligible);
     }
 
     #[test]
