@@ -11,16 +11,15 @@
 //! bounded asynchronous work and poll the returned [`HistoryRequest`].
 
 use rusqlite::{
-    Connection, ErrorCode, OptionalExtension, Row, TransactionBehavior, params,
-    params_from_iter,
+    Connection, ErrorCode, OptionalExtension, Row, TransactionBehavior, params, params_from_iter,
     types::{Type, Value},
 };
 use std::{
     collections::HashSet,
     fmt,
     io::{self, Write},
-    path::{Path, PathBuf},
     panic::{AssertUnwindSafe, catch_unwind},
+    path::{Path, PathBuf},
     sync::{
         Mutex, MutexGuard,
         mpsc::{self, Receiver, RecvTimeoutError, SyncSender, TryRecvError, TrySendError},
@@ -111,7 +110,10 @@ impl HistoryError {
     }
 
     fn worker_stopped() -> Self {
-        Self::new(HistoryErrorKind::WorkerStopped, "history worker has stopped")
+        Self::new(
+            HistoryErrorKind::WorkerStopped,
+            "history worker has stopped",
+        )
     }
 
     fn from_io(operation: &str, error: io::Error) -> Self {
@@ -132,9 +134,7 @@ impl From<rusqlite::Error> for HistoryError {
         let kind = match &error {
             rusqlite::Error::SqliteFailure(info, _) => match &info.code {
                 ErrorCode::DatabaseBusy | ErrorCode::DatabaseLocked => HistoryErrorKind::Busy,
-                ErrorCode::DatabaseCorrupt | ErrorCode::NotADatabase => {
-                    HistoryErrorKind::Corrupt
-                }
+                ErrorCode::DatabaseCorrupt | ErrorCode::NotADatabase => HistoryErrorKind::Corrupt,
                 ErrorCode::DiskFull => HistoryErrorKind::StorageFull,
                 _ => HistoryErrorKind::Sqlite,
             },
@@ -187,8 +187,9 @@ impl HistoryStore {
             .parent()
             .filter(|parent| !parent.as_os_str().is_empty())
         {
-            std::fs::create_dir_all(parent)
-                .map_err(|error| HistoryError::from_io("could not create database directory", error))?;
+            std::fs::create_dir_all(parent).map_err(|error| {
+                HistoryError::from_io("could not create database directory", error)
+            })?;
         }
 
         let mut connection = Connection::open(&path)?;
@@ -199,8 +200,7 @@ impl HistoryStore {
         // different journal mode on filesystems where WAL is unavailable;
         // that is not treated as data loss or as permission to create another
         // database.
-        let _: String =
-            connection.query_row("PRAGMA journal_mode=WAL", [], |row| row.get(0))?;
+        let _: String = connection.query_row("PRAGMA journal_mode=WAL", [], |row| row.get(0))?;
         connection.pragma_update(None, "synchronous", "NORMAL")?;
         connection.pragma_update(None, "wal_autocheckpoint", 1_000_i64)?;
 
@@ -272,11 +272,10 @@ impl HistoryStore {
     /// as permission to discard or replace any database files.
     pub fn checkpoint_wal(&self) -> HistoryResult<WalCheckpointReport> {
         let connection = self.lock_connection()?;
-        let (busy, log_frames, checkpointed_frames): (i64, i64, i64) = connection.query_row(
-            "PRAGMA wal_checkpoint(PASSIVE)",
-            [],
-            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
-        )?;
+        let (busy, log_frames, checkpointed_frames): (i64, i64, i64) =
+            connection.query_row("PRAGMA wal_checkpoint(PASSIVE)", [], |row| {
+                Ok((row.get(0)?, row.get(1)?, row.get(2)?))
+            })?;
         Ok(WalCheckpointReport {
             busy: busy != 0,
             log_frames,
@@ -299,8 +298,7 @@ impl HistoryStore {
     /// their explicit cutoff is applied.
     pub fn apply_retention(&self, cutoffs: RetentionCutoffs) -> HistoryResult<RetentionReport> {
         let mut connection = self.lock_connection()?;
-        let transaction =
-            connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
         let mut report = RetentionReport::default();
 
         if let Some(cutoff) = cutoffs.hardware_before_ms {
@@ -408,9 +406,8 @@ impl HistoryStore {
         let predicate = format!(
             "captured_at_ms >= ?1 AND captured_at_ms < ?2 AND sensor_id IN ({placeholders})"
         );
-        let count_sql = format!(
-            "SELECT COUNT(*) FROM titan_history_sensor_history WHERE {predicate}"
-        );
+        let count_sql =
+            format!("SELECT COUNT(*) FROM titan_history_sensor_history WHERE {predicate}");
         let query_sql = format!(
             "SELECT captured_at_ms, sensor_id, display_name, value, unit, status, \
                     status_detail, source \
@@ -418,11 +415,10 @@ impl HistoryStore {
              ORDER BY captured_at_ms ASC, id ASC"
         );
         let query_values = csv_query_values(request);
-        let total: i64 = transaction.query_row(
-            &count_sql,
-            params_from_iter(query_values.iter()),
-            |row| row.get(0),
-        )?;
+        let total: i64 =
+            transaction.query_row(&count_sql, params_from_iter(query_values.iter()), |row| {
+                row.get(0)
+            })?;
         let total = to_u64(total, "CSV row count")?;
         if total > MAX_CSV_EXPORT_ROWS {
             return Err(HistoryError::validation(format!(
@@ -480,8 +476,7 @@ impl HistoryStore {
 }
 
 fn apply_migrations(connection: &mut Connection) -> HistoryResult<()> {
-    let transaction =
-        connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
+    let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
     transaction.execute_batch(MIGRATION_TABLE_SQL)?;
 
     let mut current: i64 = transaction.query_row(
@@ -630,7 +625,9 @@ fn to_u64(value: i64, label: &str) -> HistoryResult<u64> {
 
 fn validate_nonempty(field: &str, value: &str, max_bytes: usize) -> HistoryResult<()> {
     if value.trim().is_empty() {
-        return Err(HistoryError::validation(format!("{field} must not be empty")));
+        return Err(HistoryError::validation(format!(
+            "{field} must not be empty"
+        )));
     }
     if value.len() > max_bytes {
         return Err(HistoryError::validation(format!(
@@ -640,11 +637,7 @@ fn validate_nonempty(field: &str, value: &str, max_bytes: usize) -> HistoryResul
     Ok(())
 }
 
-fn validate_optional_text(
-    field: &str,
-    value: Option<&str>,
-    max_bytes: usize,
-) -> HistoryResult<()> {
+fn validate_optional_text(field: &str, value: Option<&str>, max_bytes: usize) -> HistoryResult<()> {
     if let Some(value) = value {
         if value.len() > max_bytes {
             return Err(HistoryError::validation(format!(
@@ -855,8 +848,7 @@ fn validate_sensor_input(sensor: &SensorSampleInput) -> HistoryResult<()> {
 
 fn map_sensor_row(row: &Row<'_>) -> rusqlite::Result<SensorHistoryRecord> {
     let unit_text: String = row.get(7)?;
-    let unit =
-        SensorUnit::from_db(&unit_text).ok_or_else(|| db_enum_error(7, &unit_text))?;
+    let unit = SensorUnit::from_db(&unit_text).ok_or_else(|| db_enum_error(7, &unit_text))?;
     let status_text: String = row.get(9)?;
     let status =
         SensorStatus::from_db(&status_text).ok_or_else(|| db_enum_error(9, &status_text))?;
@@ -913,8 +905,7 @@ impl HardwareRepository<'_> {
         }
 
         let mut connection = self.store.lock_connection()?;
-        let transaction =
-            connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
         let mut sample_ids = Vec::with_capacity(samples.len());
         {
             let mut sample_statement = transaction.prepare_cached(
@@ -1013,11 +1004,7 @@ impl HardwareRepository<'_> {
             "SELECT COUNT(*) FROM titan_history_sensor_history \
              WHERE captured_at_ms >= ?1 AND captured_at_ms < ?2 \
                AND (?3 IS NULL OR sensor_id = ?3)",
-            params![
-                range.start_inclusive_ms,
-                range.end_exclusive_ms,
-                sensor_id
-            ],
+            params![range.start_inclusive_ms, range.end_exclusive_ms, sensor_id],
             |row| row.get(0),
         )?;
         let mut statement = connection.prepare_cached(
@@ -1151,8 +1138,8 @@ fn validate_dns_result(result: &DnsResolverResultInput) -> HistoryResult<()> {
 
 fn map_dns_session_row(row: &Row<'_>) -> rusqlite::Result<DnsBenchmarkSessionRecord> {
     let status_text: String = row.get(4)?;
-    let status = DnsSessionStatus::from_db(&status_text)
-        .ok_or_else(|| db_enum_error(4, &status_text))?;
+    let status =
+        DnsSessionStatus::from_db(&status_text).ok_or_else(|| db_enum_error(4, &status_text))?;
     Ok(DnsBenchmarkSessionRecord {
         id: row.get(0)?,
         profile_id: row.get(1)?,
@@ -1193,7 +1180,11 @@ impl DnsRepository<'_> {
     /// Stores a benchmark session and all resolver results atomically.
     pub fn insert_session(&self, session: &DnsBenchmarkSessionInput) -> HistoryResult<i64> {
         validate_nonempty("DNS profile_id", &session.profile_id, MAX_SHORT_TEXT_BYTES)?;
-        validate_optional_text("DNS session note", session.note.as_deref(), MAX_DETAIL_BYTES)?;
+        validate_optional_text(
+            "DNS session note",
+            session.note.as_deref(),
+            MAX_DETAIL_BYTES,
+        )?;
         if session.completed_at_ms < session.started_at_ms {
             return Err(HistoryError::validation(
                 "DNS session completion precedes its start",
@@ -1221,8 +1212,7 @@ impl DnsRepository<'_> {
         }
 
         let mut connection = self.store.lock_connection()?;
-        let transaction =
-            connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
         transaction.execute(
             "INSERT INTO titan_history_dns_sessions \
              (profile_id, started_at_ms, completed_at_ms, status, scheduled_probes, \
@@ -1382,7 +1372,11 @@ pub struct GameRepository<'a> {
 impl GameRepository<'_> {
     pub fn insert_session(&self, session: &GameSessionInput) -> HistoryResult<i64> {
         validate_nonempty("game_key", &session.game_key, MAX_SHORT_TEXT_BYTES)?;
-        validate_nonempty("game display name", &session.display_name, MAX_SHORT_TEXT_BYTES)?;
+        validate_nonempty(
+            "game display name",
+            &session.display_name,
+            MAX_SHORT_TEXT_BYTES,
+        )?;
         validate_optional_text(
             "executable_name",
             session.executable_name.as_deref(),
@@ -1588,8 +1582,16 @@ impl PerformanceRepository<'_> {
             session.ended_at_ms,
             "performance session",
         )?;
-        validate_nonempty("performance provider", &session.provider, MAX_SHORT_TEXT_BYTES)?;
-        validate_optional_text("performance note", session.note.as_deref(), MAX_DETAIL_BYTES)?;
+        validate_nonempty(
+            "performance provider",
+            &session.provider,
+            MAX_SHORT_TEXT_BYTES,
+        )?;
+        validate_optional_text(
+            "performance note",
+            session.note.as_deref(),
+            MAX_DETAIL_BYTES,
+        )?;
         validate_finite_nonnegative("average FPS", session.average_fps)?;
         validate_finite_nonnegative("1% low FPS", session.one_percent_low_fps)?;
         validate_finite_nonnegative("frame-time P95", session.frame_time_p95_ms)?;
@@ -1775,11 +1777,7 @@ impl RecordingRepository<'_> {
     /// completed recording the caller must supply the actual output path,
     /// file size, duration, and end time.
     pub fn insert(&self, recording: &RecordingMetadataInput) -> HistoryResult<i64> {
-        validate_session_times(
-            recording.started_at_ms,
-            recording.ended_at_ms,
-            "recording",
-        )?;
+        validate_session_times(recording.started_at_ms, recording.ended_at_ms, "recording")?;
         validate_optional_text(
             "recording output path",
             recording.output_path.as_deref(),
@@ -1790,7 +1788,11 @@ impl RecordingRepository<'_> {
             recording.video_codec.as_deref(),
             MAX_SHORT_TEXT_BYTES,
         )?;
-        validate_optional_text("recording error", recording.error.as_deref(), MAX_DETAIL_BYTES)?;
+        validate_optional_text(
+            "recording error",
+            recording.error.as_deref(),
+            MAX_DETAIL_BYTES,
+        )?;
         validate_finite_nonnegative("recording FPS", recording.nominal_fps)?;
         if recording.nominal_fps == Some(0.0) {
             return Err(HistoryError::validation(
@@ -1970,8 +1972,7 @@ impl ApplicationEventRepository<'_> {
         }
 
         let mut connection = self.store.lock_connection()?;
-        let transaction =
-            connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
         let mut ids = Vec::with_capacity(events.len());
         {
             let mut statement = transaction.prepare_cached(
@@ -2074,13 +2075,7 @@ fn csv_query_values(request: &CsvExportRequest) -> Vec<Value> {
     let mut values = Vec::with_capacity(request.sensor_ids.len() + 2);
     values.push(Value::Integer(request.range.start_inclusive_ms));
     values.push(Value::Integer(request.range.end_exclusive_ms));
-    values.extend(
-        request
-            .sensor_ids
-            .iter()
-            .cloned()
-            .map(Value::Text),
-    );
+    values.extend(request.sensor_ids.iter().cloned().map(Value::Text));
     values
 }
 
@@ -2109,10 +2104,7 @@ pub struct HistoryWorker {
 }
 
 impl HistoryWorker {
-    pub fn start(
-        path: impl Into<PathBuf>,
-        queue_capacity: usize,
-    ) -> HistoryResult<Self> {
+    pub fn start(path: impl Into<PathBuf>, queue_capacity: usize) -> HistoryResult<Self> {
         Self::start_with_options(path, queue_capacity, HistoryOptions::default())
     }
 
@@ -2134,17 +2126,16 @@ impl HistoryWorker {
         let worker_thread = thread::Builder::new()
             .name("titan-history-db".to_owned())
             .spawn(move || {
-                let (store, startup_error) =
-                    match HistoryStore::open_with_options(path, options) {
-                        Ok(store) => {
-                            let _ = startup_tx.send(Ok(()));
-                            (Some(store), None)
-                        }
-                        Err(error) => {
-                            let _ = startup_tx.send(Err(error.clone()));
-                            (None, Some(error))
-                        }
-                    };
+                let (store, startup_error) = match HistoryStore::open_with_options(path, options) {
+                    Ok(store) => {
+                        let _ = startup_tx.send(Ok(()));
+                        (Some(store), None)
+                    }
+                    Err(error) => {
+                        let _ = startup_tx.send(Err(error.clone()));
+                        (None, Some(error))
+                    }
+                };
 
                 while let Ok(job) = commands_rx.recv() {
                     if let Some(store) = store.as_ref() {
@@ -2441,7 +2432,10 @@ mod tests {
         let db = TestDb::new();
         let store = HistoryStore::open(db.path()).expect("database opens");
         assert!(db.path().is_file());
-        assert_eq!(store.schema_version().expect("schema version"), CURRENT_SCHEMA_VERSION);
+        assert_eq!(
+            store.schema_version().expect("schema version"),
+            CURRENT_SCHEMA_VERSION
+        );
         assert!(store.integrity_check().expect("integrity check").ok);
     }
 
@@ -2496,7 +2490,10 @@ mod tests {
             let store = HistoryStore::open(db.path()).expect("database opens");
             store
                 .hardware()
-                .insert_batch(&[sample(10, "cpu.utilization", 25.0), sample(20, "cpu.utilization", 40.0)])
+                .insert_batch(&[
+                    sample(10, "cpu.utilization", 25.0),
+                    sample(20, "cpu.utilization", 40.0),
+                ])
                 .expect("batch inserts");
             let page = store
                 .hardware()
@@ -2803,7 +2800,9 @@ mod tests {
         let second = worker
             .try_execute(|_| Ok(2_u32))
             .expect("second job occupies bounded queue");
-        let full = worker.try_execute(|_| Ok(3_u32)).expect_err("queue is full");
+        let full = worker
+            .try_execute(|_| Ok(3_u32))
+            .expect_err("queue is full");
         assert_eq!(full.kind, HistoryErrorKind::QueueFull);
 
         release_tx.send(()).expect("worker is waiting");

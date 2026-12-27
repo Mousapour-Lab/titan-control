@@ -4,9 +4,7 @@
 //! dependency. Shortlists remain owned by dns_store.rs. Historical measurements
 //! must not be presented as live values; a quick retest still measures again.
 
-use crate::dns_benchmark::{
-    BenchmarkRun, DNS_CATALOG_REVISION, EndpointReport, FilterClass,
-};
+use crate::dns_benchmark::{BenchmarkRun, DNS_CATALOG_REVISION, EndpointReport, FilterClass};
 use anyhow::{Context, Result, bail};
 use rusqlite::{Connection, OptionalExtension, Transaction, params};
 use serde::{Deserialize, Serialize};
@@ -263,15 +261,8 @@ pub fn load_session(connection: &Connection, id: i64) -> Result<Option<StoredSes
         .optional()
         .context("could not load benchmark session header")?;
 
-    let Some((
-        payload_version,
-        profile_id,
-        started,
-        finished,
-        completed,
-        cancelled,
-        errors_toml,
-    )) = header
+    let Some((payload_version, profile_id, started, finished, completed, cancelled, errors_toml)) =
+        header
     else {
         return Ok(None);
     };
@@ -288,8 +279,8 @@ pub fn load_session(connection: &Connection, id: i64) -> Result<Option<StoredSes
         )
         .context("could not load benchmark session sample count")?;
 
-    let worker_errors: StoredWorkerErrors = toml::from_str(&errors_toml)
-        .context("could not deserialize benchmark worker errors")?;
+    let worker_errors: StoredWorkerErrors =
+        toml::from_str(&errors_toml).context("could not deserialize benchmark worker errors")?;
 
     let mut statement = connection
         .prepare(
@@ -330,10 +321,7 @@ pub fn load_session(connection: &Connection, id: i64) -> Result<Option<StoredSes
 }
 
 /// Load the newest history sessions, newest first.
-pub fn load_recent_sessions(
-    connection: &Connection,
-    limit: usize,
-) -> Result<Vec<StoredSession>> {
+pub fn load_recent_sessions(connection: &Connection, limit: usize) -> Result<Vec<StoredSession>> {
     let limit = usize_to_i64(limit.min(5_000), "history limit")?;
     let mut statement = connection
         .prepare(
@@ -452,7 +440,10 @@ pub fn export_results_csv<W: Write>(connection: &Connection, mut output: W) -> R
     ];
     write_csv_record(
         &mut output,
-        &headers.iter().map(|value| (*value).to_owned()).collect::<Vec<_>>(),
+        &headers
+            .iter()
+            .map(|value| (*value).to_owned())
+            .collect::<Vec<_>>(),
     )?;
 
     let mut statement = connection
@@ -641,8 +632,8 @@ pub fn now_unix_secs() -> u64 {
 mod tests {
     use super::*;
     use crate::dns_benchmark::{
-        BenchmarkStats, DnsTransportMode, EvidenceStatus, FilterClass, ProbeOutcome, ProbeSample,
-        PrivacyStatus, QueryType, TransportUsed,
+        BenchmarkStats, DnsTransportMode, EvidenceStatus, FilterClass, PrivacyStatus, ProbeOutcome,
+        ProbeSample, QueryType, TransportUsed,
     };
 
     fn memory_connection() -> Connection {

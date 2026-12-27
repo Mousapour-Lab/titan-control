@@ -230,18 +230,16 @@ fn main() -> Result<()> {
     // Failures are logged and history stays disabled — never fatal to the UI.
     let history_worker: Option<Rc<RefCell<history::HistoryWorker>>> =
         match dns_store::database_path() {
-            Ok(history_db_path) => {
-                match history::HistoryWorker::start(history_db_path, 64) {
-                    Ok(worker) => {
-                        info!("history worker started (shared database, namespaced tables)");
-                        Some(Rc::new(RefCell::new(worker)))
-                    }
-                    Err(error) => {
-                        warn!(%error, "history worker could not start; history recording disabled");
-                        None
-                    }
+            Ok(history_db_path) => match history::HistoryWorker::start(history_db_path, 64) {
+                Ok(worker) => {
+                    info!("history worker started (shared database, namespaced tables)");
+                    Some(Rc::new(RefCell::new(worker)))
                 }
-            }
+                Err(error) => {
+                    warn!(%error, "history worker could not start; history recording disabled");
+                    None
+                }
+            },
             Err(error) => {
                 warn!(%error, "dns_store database path unavailable; history recording disabled");
                 None
@@ -406,12 +404,14 @@ fn main() -> Result<()> {
                 if let Some(snapshot) = last_snapshot.as_ref() {
                     match hardware_sample_input(snapshot.as_ref()) {
                         Some(input) => {
-                            let submitted = worker_cell.borrow().try_execute(move |store| {
-                                store.hardware().insert_batch(&[input])
-                            });
+                            let submitted = worker_cell
+                                .borrow()
+                                .try_execute(move |store| store.hardware().insert_batch(&[input]));
                             match submitted {
                                 Ok(_request) => {}
-                                Err(error) if error.kind == history::HistoryErrorKind::QueueFull => {
+                                Err(error)
+                                    if error.kind == history::HistoryErrorKind::QueueFull =>
+                                {
                                     tracing::debug!("history queue full; sample dropped");
                                 }
                                 Err(error) => {
@@ -420,7 +420,9 @@ fn main() -> Result<()> {
                             }
                         }
                         None => {
-                            tracing::debug!("telemetry snapshot has no usable timestamp; history sample skipped");
+                            tracing::debug!(
+                                "telemetry snapshot has no usable timestamp; history sample skipped"
+                            );
                         }
                     }
                 }
@@ -871,23 +873,21 @@ fn run_dns_worker(
                     saved_classes
                 ));
                 // Stage 3: also persist the full resolver report as a history
-            // session (same database file; shortlist ownership stays with
-            // dns_store). Runs on this worker thread, never the GUI thread.
-            match history_store::open_current() {
-                Ok(mut connection) => {
-                    match history_store::insert_run(&mut connection, &run) {
+                // session (same database file; shortlist ownership stays with
+                // dns_store). Runs on this worker thread, never the GUI thread.
+                match history_store::open_current() {
+                    Ok(mut connection) => match history_store::insert_run(&mut connection, &run) {
                         Ok(session_id) => {
                             info!(session_id, "DNS benchmark session stored in history");
                         }
                         Err(error) => {
                             warn!(%error, "DNS benchmark session could not be stored in history");
                         }
+                    },
+                    Err(error) => {
+                        warn!(%error, "history database could not be opened for DNS session storage");
                     }
                 }
-                Err(error) => {
-                    warn!(%error, "history database could not be opened for DNS session storage");
-                }
-            }
             }
             Err(error) => {
                 warn!(%error, "DNS shortlist could not be saved");
@@ -1273,9 +1273,7 @@ fn format_percent(reading: Option<&SensorReading>) -> (String, String) {
 /// Returns `None` only when the snapshot timestamp cannot be represented
 /// as Unix milliseconds; per-sensor validation happens in the history DB
 /// worker, which rejects (never rewrites) invalid rows.
-fn hardware_sample_input(
-    snapshot: &TelemetrySnapshot,
-) -> Option<history::HardwareSampleInput> {
+fn hardware_sample_input(snapshot: &TelemetrySnapshot) -> Option<history::HardwareSampleInput> {
     let captured_at_ms = i64::try_from(
         snapshot
             .sampled_at
