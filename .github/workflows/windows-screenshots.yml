@@ -269,21 +269,26 @@ jobs:
               client_point_physical = [ordered]@{ x = $x; y = $y }
               click_sent = $sent
               confirmed = $false
-              confirmation_source = 'app-stderr.log: navigation changed with matching page title'
+              confirmation_source = 'app structured log (stderr redirect or %APPDATA% titan.log): navigation changed with matching page title'
               log_line = $null
             }
             if ($sent) {
-              for ($i = 0; $i -lt 20; $i++) {
+              # Confirmation sources: the redirected stderr file (may be
+              # locked by the child handle that PowerShell created) and the
+              # app's own tee log under %APPDATA% (opened by the app itself).
+              # Either source proving the navigation counts; both are the
+              # app's structured log, not a screenshot guess.
+              $appLogCandidates = @(
+                $LogPath,
+                (Join-Path $env:APPDATA 'TITAN Control/logs/titan.log')
+              )
+              for ($i = 0; $i -lt 24; $i++) {
                 Start-Sleep -Milliseconds 500
-                if (Test-Path $LogPath) {
-                  # Start-Process -RedirectStandardError keeps the file open in
-                  # the child, so a plain Get-Content read fails with a sharing
-                  # violation (SilentlyContinue hides it) and navigation is
-                  # never confirmed even though the app logged it. Open with
-                  # FileShare.ReadWrite so the live log can be read.
+                foreach ($candidate in $appLogCandidates) {
+                  if (-not (Test-Path $candidate)) { continue }
                   $logText = ''
                   try {
-                    $stream = [System.IO.File]::Open($LogPath, [System.IO.FileMode]::Open, [System.IO.FileAccess]::Read, [System.IO.FileShare]::ReadWrite)
+                    $stream = [System.IO.File]::Open($candidate, [System.IO.FileMode]::Open, [System.IO.FileAccess]::Read, [System.IO.FileShare]::ReadWrite)
                     try {
                       $reader = [System.IO.StreamReader]::new($stream)
                       try { $logText = $reader.ReadToEnd() } finally { $reader.Dispose() }
@@ -294,9 +299,10 @@ jobs:
                   } | Select-Object -Last 1)
                   if ($line) { $result.confirmed = $true; $result.log_line = $line; break }
                 }
-                # One retry click halfway through the wait: the first click can
-                # land while the freshly resized window is still settling.
-                if ($i -eq 9) {
+                if ($result.confirmed) { break }
+                # Retry clicks while waiting: the first click can land while
+                # the freshly resized window is still settling.
+                if ($i -eq 9 -or $i -eq 17) {
                   try { [void][TitanWin]::SetForegroundWindow($script:window); Start-Sleep -Milliseconds 400 } catch {}
                   $null = [TitanWin]::ClickClientPoint($script:window, $x, $y)
                 }
