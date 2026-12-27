@@ -1100,7 +1100,7 @@ component NetworkPage inherits Rectangle {
                     Text { width: 140px; text: "Status"; color: ThemeTokens.text-faint; font-size: 11px; font-weight: 600; }
                 }
 
-                Rectangle { height: 1px; background: ThemeTokens.border; }
+                Rectangle { preferred-height: 1px; background: ThemeTokens.border; }
 
                 HorizontalLayout {
                     spacing: ThemeTokens.sp-sm;
@@ -1549,8 +1549,6 @@ export component MainWindow inherits Window {
     title: "TITAN Control";
     width: 1240px;
     height: 780px;
-    min-width: 1020px;
-    min-height: 640px;
     background: ThemeTokens.background;
 
     in-out property <int> theme-id: 0;
@@ -1667,11 +1665,11 @@ export component MainWindow inherits Window {
                         }
                     }
 
-                    Rectangle { height: 20px; }
+                    Rectangle { preferred-height: 20px; }
 
                     SectionLabel { text: "WORKSPACE"; }
 
-                    Rectangle { height: ThemeTokens.sp-xs; }
+                    Rectangle { preferred-height: ThemeTokens.sp-xs; }
 
                     VerticalLayout {
                         spacing: 6px;
@@ -1691,8 +1689,8 @@ export component MainWindow inherits Window {
 
                     Rectangle { vertical-stretch: 1; }
 
-                    Rectangle { height: 1px; background: ThemeTokens.border; }
-                    Rectangle { height: ThemeTokens.sp-sm; }
+                    Rectangle { preferred-height: 1px; background: ThemeTokens.border; }
+                    Rectangle { preferred-height: ThemeTokens.sp-sm; }
 
                     Text {
                         text: "v0.1.0 · Read-only preview";

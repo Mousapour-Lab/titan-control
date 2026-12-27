@@ -103,7 +103,7 @@ on every Windows font setup.
 
 ## Responsive behaviour
 
-The window has a minimum size (1020×640). Layouts are nested
+Layouts are nested
 `HorizontalLayout`/`VerticalLayout` trees with stretch factors, so cards
 reflow with the window; text blocks wrap or clip explicitly instead of
 overlapping. Very long sensor inventories clip within their panel
