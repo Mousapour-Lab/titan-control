@@ -252,14 +252,14 @@ jobs:
 
           function Invoke-PageNavigation([string]$Page, [int]$PageId, [int]$LogicalX, [int]$LogicalY, [string]$LogPath) {
             $scale = $script:dpiScale
+            $yBase = [int][math]::Round($LogicalY * $scale)
             $x = [int][math]::Round($LogicalX * $scale)
-            $y = [int][math]::Round($LogicalY * $scale)
             $result = [ordered]@{
               page = $Page
               page_id = $PageId
               client_point_logical = [ordered]@{ x = $LogicalX; y = $LogicalY }
               dpi_scale_factor = $scale
-              client_point_physical = [ordered]@{ x = $x; y = $y }
+              client_point_physical = [ordered]@{ x = $x; y = $yBase }
               click_sent = $false
               confirmed = $false
               confirmation_source = 'app structured log (stderr redirect or %APPDATA% titan.log): navigation changed with matching page title'
@@ -279,6 +279,7 @@ jobs:
             $result['literal_hits'] = 0
             $result['foreground_acquired'] = $false
             $result['click_rounds'] = 0
+            $result['click_y_used'] = -1
             try {
               $wrect = [TitanWin]::Rect($script:window)
               $result['window_rect'] = "l=$($wrect.Left) t=$($wrect.Top) r=$($wrect.Right) b=$($wrect.Bottom)"
@@ -286,54 +287,65 @@ jobs:
               $result['client_rect'] = "w=$($crect.Right - $crect.Left) h=$($crect.Bottom - $crect.Top)"
             } catch { $result['client_rect'] = 'ERR'; $result['window_rect'] = 'ERR' }
 
-            # Up to three click/confirm rounds. Observed on the runner: clicks
-            # delivered while another window holds the foreground (or right
-            # after the external resize) are lost and produce no navigation
-            # log line at all, so each round first acquires and verifies the
-            # foreground window, clicks, then polls the app log.
-            for ($round = 1; $round -le 3 -and -not $result.confirmed; $round++) {
-              $result['click_rounds'] = $round
-              $deadline = (Get-Date).AddSeconds(6)
-              while ((Get-Date) -lt $deadline) {
-                if ([TitanWin]::IsIconic($script:window)) { [void][TitanWin]::ShowWindow($script:window, 9) }
-                [void][TitanWin]::SetForegroundWindow($script:window)
-                Start-Sleep -Milliseconds 350
-                if ([TitanWin]::GetForegroundWindow() -eq $script:window) { $result['foreground_acquired'] = $true; break }
-              }
-              Start-Sleep -Milliseconds 800
-              $sent = [TitanWin]::ClickClientPoint($script:window, $x, $y)
-              if ($sent) { $result.click_sent = $true }
-              for ($i = 0; $i -lt 26 -and -not $result.confirmed; $i++) {
+            # Click-and-confirm scan. On this runner, synthetic clicks at the
+            # nominal sidebar coordinates usually produce no navigation log
+            # line at all (lost to focus/DWM settle races, or delivered
+            # without the pointer motion Slint's backend expects), while the
+            # same clicks occasionally register many seconds later. Scanning
+            # a small set of heights around the nominal entry centre with a
+            # SendInput click (real move + dwell + down/up) and confirming
+            # from the app log after each attempt makes the probe robust:
+            # confirmation is by logged page title, so clicks landing on a
+            # neighbouring entry are harmless and simply not counted.
+            $offsets = @(0, -12, 12, -24, 24, -36, 36, -48, 48)
+            for ($pass = 1; $pass -le 2 -and -not $result.confirmed; $pass++) {
+              $result['click_rounds'] = $pass
+              foreach ($off in $offsets) {
+                if ($result.confirmed) { break }
+                $y = $yBase + $off
+                if ($y -lt 40 -or $y -gt 400) { continue }
+                $deadline = (Get-Date).AddSeconds(4)
+                while ((Get-Date) -lt $deadline) {
+                  if ([TitanWin]::IsIconic($script:window)) { [void][TitanWin]::ShowWindow($script:window, 9) }
+                  [void][TitanWin]::SetForegroundWindow($script:window)
+                  Start-Sleep -Milliseconds 250
+                  if ([TitanWin]::GetForegroundWindow() -eq $script:window) { $result['foreground_acquired'] = $true; break }
+                }
                 Start-Sleep -Milliseconds 500
-                foreach ($candidate in $appLogCandidates) {
-                  if (-not (Test-Path $candidate)) { continue }
-                  $logText = ''
-                  $result['read_attempts'] = [int]$result['read_attempts'] + 1
-                  try {
-                    $stream = [System.IO.File]::Open($candidate, [System.IO.FileMode]::Open, [System.IO.FileAccess]::Read, [System.IO.FileShare]::ReadWrite)
+                $sent = [TitanWin]::ClickClientPoint($script:window, $x, $y)
+                if ($sent) { $result.click_sent = $true }
+                for ($i = 0; $i -lt 6 -and -not $result.confirmed; $i++) {
+                  Start-Sleep -Milliseconds 250
+                  foreach ($candidate in $appLogCandidates) {
+                    if (-not (Test-Path $candidate)) { continue }
+                    $logText = ''
+                    $result['read_attempts'] = [int]$result['read_attempts'] + 1
                     try {
-                      $reader = [System.IO.StreamReader]::new($stream)
-                      try { $logText = $reader.ReadToEnd() } finally { $reader.Dispose() }
-                    } finally { $stream.Dispose() }
-                    $result['read_successes'] = [int]$result['read_successes'] + 1
-                  } catch {
-                    $result['last_read_error'] = $_.Exception.Message
-                    try { $logText = Get-Content -Path $candidate -Raw -ErrorAction Stop } catch { $result['last_read_error'] = $_.Exception.Message }
+                      $stream = [System.IO.File]::Open($candidate, [System.IO.FileMode]::Open, [System.IO.FileAccess]::Read, [System.IO.FileShare]::ReadWrite)
+                      try {
+                        $reader = [System.IO.StreamReader]::new($stream)
+                        try { $logText = $reader.ReadToEnd() } finally { $reader.Dispose() }
+                      } finally { $stream.Dispose() }
+                      $result['read_successes'] = [int]$result['read_successes'] + 1
+                    } catch {
+                      $result['last_read_error'] = $_.Exception.Message
+                      try { $logText = Get-Content -Path $candidate -Raw -ErrorAction Stop } catch { $result['last_read_error'] = $_.Exception.Message }
+                    }
+                    $result['last_read_length'] = $logText.Length
+                    if ($logText.Length -gt 0) {
+                      $sample = ($logText -split "`n")[0]
+                      if ($sample.Length -gt 160) { $sample = $sample.Substring(0, 160) }
+                      $result['last_read_sample'] = ($sample -replace '%', 'pct')
+                    }
+                    $pageHits = @($logText -split "`n" | Where-Object { $_ -match ('"page"\s*:\s*"' + [regex]::Escape($Page) + '"') }).Count
+                    if ($pageHits -gt [int]$result['page_pattern_hits']) { $result['page_pattern_hits'] = $pageHits }
+                    $literalHits = @($logText -split "`n" | Where-Object { $_.Contains('"page":"' + $Page + '"') -and $_.Contains('"navigation changed"') }).Count
+                    if ($literalHits -gt [int]$result['literal_hits']) { $result['literal_hits'] = $literalHits }
+                    $line = ($logText -split "`n" | Where-Object {
+                      ((($_ -match ('"page"\s*:\s*"' + [regex]::Escape($Page) + '"')) -and ($_ -match '"message"\s*:\s*"navigation changed"')) -or ($_.Contains('"page":"' + $Page + '"') -and $_.Contains('"navigation changed"')))
+                    } | Select-Object -Last 1)
+                    if ($line) { $result.confirmed = $true; $result.log_line = $line; $result['click_y_used'] = $y; break }
                   }
-                  $result['last_read_length'] = $logText.Length
-                  if ($logText.Length -gt 0) {
-                    $sample = ($logText -split "`n")[0]
-                    if ($sample.Length -gt 160) { $sample = $sample.Substring(0, 160) }
-                    $result['last_read_sample'] = ($sample -replace '%', 'pct')
-                  }
-                  $pageHits = @($logText -split "`n" | Where-Object { $_ -match ('"page"\s*:\s*"' + [regex]::Escape($Page) + '"') }).Count
-                  if ($pageHits -gt [int]$result['page_pattern_hits']) { $result['page_pattern_hits'] = $pageHits }
-                  $literalHits = @($logText -split "`n" | Where-Object { $_.Contains('"page":"' + $Page + '"') -and $_.Contains('"navigation changed"') }).Count
-                  if ($literalHits -gt [int]$result['literal_hits']) { $result['literal_hits'] = $literalHits }
-                  $line = ($logText -split "`n" | Where-Object {
-                    ((($_ -match ('"page"\s*:\s*"' + [regex]::Escape($Page) + '"')) -and ($_ -match '"message"\s*:\s*"navigation changed"')) -or ($_.Contains('"page":"' + $Page + '"') -and $_.Contains('"navigation changed"')))
-                  } | Select-Object -Last 1)
-                  if ($line) { $result.confirmed = $true; $result.log_line = $line; break }
                 }
               }
             }
@@ -394,6 +406,12 @@ jobs:
               public int dmPanningWidth, dmPanningHeight;
             }
             [StructLayout(LayoutKind.Sequential)] public struct POINT { public int X, Y; }
+            [StructLayout(LayoutKind.Sequential)]
+            public struct MOUSEINPUT { public int dx; public int dy; public uint mouseData; public uint dwFlags; public uint time; public IntPtr dwExtraInfo; }
+            [StructLayout(LayoutKind.Sequential)]
+            public struct INPUT { public int type; public MOUSEINPUT mi; }
+            [DllImport("user32.dll", SetLastError = true)]
+            public static extern uint SendInput(uint nInputs, INPUT[] pInputs, int cbSize);
             [DllImport("user32.dll")] public static extern bool SetProcessDPIAware();
             [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr h, out RECT r);
             public static RECT Rect(IntPtr h) { RECT r; GetWindowRect(h, out r); return r; }
@@ -430,9 +448,18 @@ jobs:
             public static bool ClickClientPoint(IntPtr h, int x, int y) {
               POINT p = new POINT(); p.X = x; p.Y = y;
               if (!ClientToScreen(h, ref p) || !SetCursorPos(p.X, p.Y)) return false;
-              mouse_event(0x0002, 0, 0, 0, UIntPtr.Zero);
-              System.Threading.Thread.Sleep(150);
-              mouse_event(0x0004, 0, 0, 0, UIntPtr.Zero);
+              System.Threading.Thread.Sleep(180);
+              INPUT[] inputs = new INPUT[2];
+              inputs[0].type = 0;
+              inputs[0].mi.dwFlags = 0x0002;
+              inputs[1].type = 0;
+              inputs[1].mi.dwFlags = 0x0004;
+              uint sent = SendInput(2, inputs, Marshal.SizeOf(typeof(INPUT)));
+              if (sent != 2) {
+                mouse_event(0x0002, 0, 0, 0, UIntPtr.Zero);
+                System.Threading.Thread.Sleep(150);
+                mouse_event(0x0004, 0, 0, 0, UIntPtr.Zero);
+              }
               return true;
             }
           }
@@ -577,7 +604,7 @@ jobs:
                   if ($overview.status -eq 'passed') { Finish-Step 'overview_capture' 'passed' $overview.detail }
                   else { Finish-Step 'overview_capture' 'failed' $overview.detail }
                 } else {
-                  Finish-Step 'overview_navigation' 'failed' "Click sent=$($overviewNav.click_sent); Overview log confirmation=$($overviewNav.confirmed); reads=$($overviewNav.read_successes)/$($overviewNav.read_attempts); len=$($overviewNav.last_read_length); page_hits=$($overviewNav.page_pattern_hits); literal_hits=$($overviewNav.literal_hits); fg=$($overviewNav.foreground_acquired); rounds=$($overviewNav.click_rounds); client=$($overviewNav.client_rect); win=$($overviewNav.window_rect); sample=$($overviewNav.last_read_sample); last_error=$($overviewNav.last_read_error); candidates=$($overviewNav.log_candidates)."
+                  Finish-Step 'overview_navigation' 'failed' "Click sent=$($overviewNav.click_sent); Overview log confirmation=$($overviewNav.confirmed); reads=$($overviewNav.read_successes)/$($overviewNav.read_attempts); len=$($overviewNav.last_read_length); page_hits=$($overviewNav.page_pattern_hits); literal_hits=$($overviewNav.literal_hits); fg=$($overviewNav.foreground_acquired); rounds=$($overviewNav.click_rounds); y_used=$($overviewNav.click_y_used); client=$($overviewNav.client_rect); win=$($overviewNav.window_rect); sample=$($overviewNav.last_read_sample); last_error=$($overviewNav.last_read_error); candidates=$($overviewNav.log_candidates)."
                   $m.screenshots.overview = [ordered]@{ page = 'Overview'; page_id = 0; page_title = 'Overview'; path = 'probe-output/overview.png'; attempted_at_utc = (Get-Date).ToUniversalTime().ToString('o'); status = 'skipped'; detail = 'Overview navigation was not confirmed; no screenshot was claimed.' }
                   Finish-Step 'overview_capture' 'skipped' 'Overview navigation was not confirmed.'
                 }
@@ -594,7 +621,7 @@ jobs:
                   if ($hardware.status -eq 'passed') { Finish-Step 'hardware_capture' 'passed' $hardware.detail }
                   else { Finish-Step 'hardware_capture' 'failed' $hardware.detail }
                 } else {
-                  Finish-Step 'hardware_navigation' 'failed' "Click sent=$($hardwareNav.click_sent); Hardware log confirmation=$($hardwareNav.confirmed); reads=$($hardwareNav.read_successes)/$($hardwareNav.read_attempts); len=$($hardwareNav.last_read_length); page_hits=$($hardwareNav.page_pattern_hits); literal_hits=$($hardwareNav.literal_hits); fg=$($hardwareNav.foreground_acquired); rounds=$($hardwareNav.click_rounds); client=$($hardwareNav.client_rect); win=$($hardwareNav.window_rect); sample=$($hardwareNav.last_read_sample); last_error=$($hardwareNav.last_read_error); candidates=$($hardwareNav.log_candidates)."
+                  Finish-Step 'hardware_navigation' 'failed' "Click sent=$($hardwareNav.click_sent); Hardware log confirmation=$($hardwareNav.confirmed); reads=$($hardwareNav.read_successes)/$($hardwareNav.read_attempts); len=$($hardwareNav.last_read_length); page_hits=$($hardwareNav.page_pattern_hits); literal_hits=$($hardwareNav.literal_hits); fg=$($hardwareNav.foreground_acquired); rounds=$($hardwareNav.click_rounds); y_used=$($hardwareNav.click_y_used); client=$($hardwareNav.client_rect); win=$($hardwareNav.window_rect); sample=$($hardwareNav.last_read_sample); last_error=$($hardwareNav.last_read_error); candidates=$($hardwareNav.log_candidates)."
                   $m.screenshots.hardware = [ordered]@{ page = 'Hardware'; page_id = 1; page_title = 'Hardware'; path = 'probe-output/hardware.png'; attempted_at_utc = (Get-Date).ToUniversalTime().ToString('o'); status = 'skipped'; detail = 'Hardware navigation was not confirmed; no screenshot was claimed.' }
                   Finish-Step 'hardware_capture' 'skipped' 'Hardware navigation was not confirmed.'
                 }
