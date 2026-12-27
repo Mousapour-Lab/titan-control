@@ -30,7 +30,7 @@ No public Release, no code signing, no physical Windows 11 laptop validation.
 
 ## Third-party components and licenses
 - Slint 1.19.1 (royalty-free license 2.0): AboutSlint is shown in the Help → About dialog. See `THIRD_PARTY_NOTICES.md` and `docs/LICENSE_COMPLIANCE_PLAN.md`.
-- Inno Setup 6.7.1 (pinned via Chocolatey, which checks the package hash): used only as the build tool. The installer output does not bundle the Inno Setup compiler. Its license permits commercial use and redistribution with notice retention.
+- Inno Setup 6.7.1: used only as the build tool; the installer does not bundle the compiler. The windows-2022 runner image already ships this version. The workflow verifies the exact version from the Chocolatey local package list and installs it through Chocolatey only if it is missing. Its license permits commercial use and redistribution with notice retention.
 - Rust crates: see the dependency lock file `Cargo.lock`.
 
 ## Tests performed by the workflow (automated, on a GitHub-hosted Windows Server 2022 runner)
@@ -51,3 +51,5 @@ No public Release, no code signing, no physical Windows 11 laptop validation.
 - SmartScreen reputation. The installer is not code-signed; expect an "unknown publisher" warning.
 - Upgrade from a genuinely different previous binary. The upgrade test uses the same binary with a higher installer version.
 - Visual inspection of the GUI. Screenshots are not captured in this workflow.
+- The uploaded artifacts could not be downloaded from the authoring sandbox. The SHA-256 values are taken from workflow annotations of the same run and must be checked against the downloaded file.
+- Build and test logs are attached as the `titan-control-installer-logs` artifact; the per-test report is also published as run annotations.
