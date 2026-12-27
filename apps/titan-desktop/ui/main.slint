@@ -1128,10 +1128,6 @@ component NetworkPage inherits Rectangle {
     callback quick-retest-dns;
     callback cancel-dns-benchmark;
     callback set-dns-include-candidates(bool);
-    callback start-recording;
-    callback pause-resume-recording;
-    callback stop-recording;
-    callback probe-encoders;
 
     ScrollView {
         x: 0px;
@@ -1834,6 +1830,10 @@ export component MainWindow inherits Window {
     callback quick-retest-dns;
     callback cancel-dns-benchmark;
     callback set-dns-include-candidates(bool);
+    callback start-recording;
+    callback pause-resume-recording;
+    callback stop-recording;
+    callback probe-encoders;
 
     Rectangle {
         width: parent.width;
