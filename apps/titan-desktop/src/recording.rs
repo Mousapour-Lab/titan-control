@@ -369,7 +369,10 @@ impl EncoderStatus {
                 if note.is_empty() {
                     format!("Ready · {} ({nvenc})", selected_codec.display_name())
                 } else {
-                    format!("Ready · {} ({nvenc}) · {note}", selected_codec.display_name())
+                    format!(
+                        "Ready · {} ({nvenc}) · {note}",
+                        selected_codec.display_name()
+                    )
                 }
             }
             Self::MissingFfmpeg(reason) => format!("Missing FFmpeg · {reason}"),
@@ -597,7 +600,10 @@ impl fmt::Display for RecordingError {
             Self::InvalidStateTransition { current, requested } => {
                 write!(f, "cannot {requested} while recording state is {current}")
             }
-            Self::StartFailed { reason, stderr_tail } => {
+            Self::StartFailed {
+                reason,
+                stderr_tail,
+            } => {
                 write!(f, "failed to start recording: {reason}")?;
                 if let Some(last) = stderr_tail.last() {
                     write!(f, " ({last})")?;
@@ -614,7 +620,9 @@ impl fmt::Display for RecordingError {
                 }
                 Ok(())
             }
-            Self::StopFailed { reason, .. } => write!(f, "failed to stop recording cleanly: {reason}"),
+            Self::StopFailed { reason, .. } => {
+                write!(f, "failed to stop recording cleanly: {reason}")
+            }
             Self::FinalizationFailed { reason, .. } => {
                 write!(f, "failed to finalize recording container: {reason}")
             }
@@ -760,23 +768,25 @@ impl ProcessSpawner for OsProcessSpawner {
         let stderr = child.stderr.take();
         let ring = Arc::new(Mutex::new(VecDeque::with_capacity(STDERR_RING_CAPACITY)));
         let reader_ring = Arc::clone(&ring);
-        let stderr_thread = stderr.map(|pipe| {
-            thread::Builder::new()
-                .name("titan-ffmpeg-stderr".to_owned())
-                .spawn(move || {
-                    let reader = BufReader::new(pipe);
-                    for line in reader.lines().map_while(Result::ok) {
-                        debug!(target: "ffmpeg", "{line}");
-                        if let Ok(mut guard) = reader_ring.lock() {
-                            if guard.len() >= STDERR_RING_CAPACITY {
-                                guard.pop_front();
+        let stderr_thread = stderr
+            .map(|pipe| {
+                thread::Builder::new()
+                    .name("titan-ffmpeg-stderr".to_owned())
+                    .spawn(move || {
+                        let reader = BufReader::new(pipe);
+                        for line in reader.lines().map_while(Result::ok) {
+                            debug!(target: "ffmpeg", "{line}");
+                            if let Ok(mut guard) = reader_ring.lock() {
+                                if guard.len() >= STDERR_RING_CAPACITY {
+                                    guard.pop_front();
+                                }
+                                guard.push_back(line);
                             }
-                            guard.push_back(line);
                         }
-                    }
-                })
-                .ok()
-        }).flatten();
+                    })
+                    .ok()
+            })
+            .flatten();
 
         Ok(Box::new(OsProcessHandle {
             child,
@@ -835,7 +845,11 @@ impl ProcessSpawner for OsProcessSpawner {
                 let _ = stderr_handle.join();
                 return Err(io::Error::new(
                     io::ErrorKind::TimedOut,
-                    format!("process '{}' timed out after {:?}", program.display(), timeout),
+                    format!(
+                        "process '{}' timed out after {:?}",
+                        program.display(),
+                        timeout
+                    ),
                 ));
             }
             thread::sleep(Duration::from_millis(10));
@@ -862,7 +876,11 @@ pub fn discover_binaries(
     let ffmpeg = resolve_executable(
         ffmpeg_override,
         "TITAN_FFMPEG_PATH",
-        if cfg!(windows) { "ffmpeg.exe" } else { "ffmpeg" },
+        if cfg!(windows) {
+            "ffmpeg.exe"
+        } else {
+            "ffmpeg"
+        },
     )
     .ok_or_else(|| {
         RecordingError::MissingFfmpeg(
@@ -876,8 +894,8 @@ pub fn discover_binaries(
     } else {
         "ffprobe"
     };
-    let ffprobe = resolve_executable(ffprobe_override, "TITAN_FFPROBE_PATH", probe_name)
-        .or_else(|| {
+    let ffprobe =
+        resolve_executable(ffprobe_override, "TITAN_FFPROBE_PATH", probe_name).or_else(|| {
             // Often ffprobe sits right next to a user-provided ffmpeg.exe.
             ffmpeg
                 .parent()
@@ -888,11 +906,7 @@ pub fn discover_binaries(
     Ok(FfmpegBinaries { ffmpeg, ffprobe })
 }
 
-fn resolve_executable(
-    explicit: Option<&Path>,
-    env_var: &str,
-    exe_name: &str,
-) -> Option<PathBuf> {
+fn resolve_executable(explicit: Option<&Path>, env_var: &str, exe_name: &str) -> Option<PathBuf> {
     if let Some(path) = explicit {
         return path.is_file().then(|| path.to_path_buf());
     }
@@ -963,7 +977,9 @@ pub fn probe_capabilities(
             &["-hide_banner".to_owned(), "-version".to_owned()],
             PROBE_TIMEOUT,
         )
-        .map_err(|err| RecordingError::MissingFfmpeg(format!("failed to run ffmpeg -version: {err}")))?;
+        .map_err(|err| {
+            RecordingError::MissingFfmpeg(format!("failed to run ffmpeg -version: {err}"))
+        })?;
 
     if !version_out.exit.success {
         return Err(RecordingError::MissingFfmpeg(format!(
@@ -1302,7 +1318,9 @@ pub fn validate_recorded_file(
     let probe_out = spawner
         .run_captured(ffprobe, &probe_args, PROBE_TIMEOUT)
         .map_err(|err| {
-            RecordingError::OutputIntegrityFailed(format!("ffprobe failed to inspect output: {err}"))
+            RecordingError::OutputIntegrityFailed(format!(
+                "ffprobe failed to inspect output: {err}"
+            ))
         })?;
     if !probe_out.exit.success {
         return Err(RecordingError::OutputIntegrityFailed(format!(
@@ -1488,9 +1506,7 @@ impl RecordingController {
 
     pub fn start(&mut self, config: RecordingConfig) -> Result<(), RecordingError> {
         match self.phase {
-            ControllerPhase::Idle
-            | ControllerPhase::Completed(_)
-            | ControllerPhase::Failed(_) => {}
+            ControllerPhase::Idle | ControllerPhase::Completed(_) | ControllerPhase::Failed(_) => {}
             ref other => {
                 return Err(RecordingError::InvalidStateTransition {
                     current: other.name(),
@@ -1509,12 +1525,15 @@ impl RecordingController {
             return Err(err);
         }
 
-        if self.probe(
-            config.ffmpeg_path_override.as_deref(),
-            config.ffprobe_path_override.as_deref(),
-            config.codec,
-            config.allow_encoder_fallback,
-        ).is_err() {
+        if self
+            .probe(
+                config.ffmpeg_path_override.as_deref(),
+                config.ffprobe_path_override.as_deref(),
+                config.codec,
+                config.allow_encoder_fallback,
+            )
+            .is_err()
+        {
             let err = match &self.encoder_status {
                 EncoderStatus::MissingFfmpeg(msg) => RecordingError::MissingFfmpeg(msg.clone()),
                 EncoderStatus::ProbeFailed(msg) => RecordingError::MissingFfmpeg(msg.clone()),
@@ -1721,20 +1740,21 @@ impl RecordingController {
         if let ControllerPhase::Recording(mut session) =
             std::mem::replace(&mut self.phase, ControllerPhase::Idle)
         {
-            let exited = session
-                .active_segment
-                .as_mut()
-                .and_then(|seg| match seg.handle.try_wait() {
-                    Ok(Some(exit)) => Some((exit, seg.handle.stderr_lines())),
-                    Ok(None) => None,
-                    Err(err) => Some((
-                        ProcessExit {
-                            success: false,
-                            code: None,
-                        },
-                        vec![format!("try_wait failed: {err}")],
-                    )),
-                });
+            let exited =
+                session
+                    .active_segment
+                    .as_mut()
+                    .and_then(|seg| match seg.handle.try_wait() {
+                        Ok(Some(exit)) => Some((exit, seg.handle.stderr_lines())),
+                        Ok(None) => None,
+                        Err(err) => Some((
+                            ProcessExit {
+                                success: false,
+                                code: None,
+                            },
+                            vec![format!("try_wait failed: {err}")],
+                        )),
+                    });
 
             if let Some((exit, stderr_tail)) = exited {
                 self.last_logs = stderr_tail.clone();
@@ -1947,8 +1967,7 @@ impl RecordingController {
             });
         }
 
-        if session.completed_segments.len() == 1
-            && session.config.container == ContainerFormat::Mkv
+        if session.completed_segments.len() == 1 && session.config.container == ContainerFormat::Mkv
         {
             let seg = &session.completed_segments[0];
             if fs::rename(seg, &session.final_output_path).is_err() {
@@ -2104,8 +2123,16 @@ mod tests {
     }
 
     fn dummy_binaries(dir: &Path) -> (PathBuf, PathBuf) {
-        let ffmpeg = dir.join(if cfg!(windows) { "ffmpeg.exe" } else { "ffmpeg" });
-        let ffprobe = dir.join(if cfg!(windows) { "ffprobe.exe" } else { "ffprobe" });
+        let ffmpeg = dir.join(if cfg!(windows) {
+            "ffmpeg.exe"
+        } else {
+            "ffmpeg"
+        });
+        let ffprobe = dir.join(if cfg!(windows) {
+            "ffprobe.exe"
+        } else {
+            "ffprobe"
+        });
         fs::write(&ffmpeg, b"stub").expect("write stub ffmpeg");
         fs::write(&ffprobe, b"stub").expect("write stub ffprobe");
         (ffmpeg, ffprobe)
@@ -2415,7 +2442,9 @@ mod tests {
         let mut ctrl = RecordingController::with_spawner(spawner);
 
         let cfg = base_config(&file_not_dir, ffmpeg, ffprobe);
-        let err = ctrl.start(cfg).expect_err("file path must fail as output dir");
+        let err = ctrl
+            .start(cfg)
+            .expect_err("file path must fail as output dir");
         assert!(matches!(err, RecordingError::InvalidOutputDirectory(_)));
         assert!(matches!(ctrl.progress().state, RecordingState::Failed(_)));
 
@@ -2458,7 +2487,9 @@ mod tests {
         cfg.codec = VideoCodec::H264Nvenc;
         cfg.allow_encoder_fallback = false;
 
-        let err = ctrl.start(cfg).expect_err("strict NVENC without GPU must fail");
+        let err = ctrl
+            .start(cfg)
+            .expect_err("strict NVENC without GPU must fail");
         assert!(matches!(err, RecordingError::UnsupportedEncoder(_)));
 
         // With Auto, runtime probe falls back to libx264 cleanly.
@@ -2491,7 +2522,11 @@ mod tests {
         let err = ctrl.start(cfg).expect_err("immediate exit must fail start");
         match err {
             RecordingError::StartFailed { stderr_tail, .. } => {
-                assert!(stderr_tail.iter().any(|l| l.contains("Cannot open desktop")));
+                assert!(
+                    stderr_tail
+                        .iter()
+                        .any(|l| l.contains("Cannot open desktop"))
+                );
             }
             other => panic!("expected StartFailed, got {other:?}"),
         }
@@ -2534,16 +2569,23 @@ mod tests {
         let dir = unique_test_dir("pause-resume");
         let (ffmpeg, ffprobe) = dummy_binaries(&dir);
         let spawner = Arc::new(MockSpawner::new(MockBehavior::default()));
-        let mut ctrl = RecordingController::with_spawner(Arc::clone(&spawner) as Arc<dyn ProcessSpawner>);
+        let mut ctrl =
+            RecordingController::with_spawner(Arc::clone(&spawner) as Arc<dyn ProcessSpawner>);
 
         let cfg = base_config(&dir, ffmpeg, ffprobe);
         ctrl.start(cfg).expect("start");
         thread::sleep(Duration::from_millis(20));
         ctrl.pause().expect("pause");
-        assert!(matches!(ctrl.progress().state, RecordingState::Paused { .. }));
+        assert!(matches!(
+            ctrl.progress().state,
+            RecordingState::Paused { .. }
+        ));
 
         ctrl.resume().expect("resume");
-        assert!(matches!(ctrl.progress().state, RecordingState::Recording { .. }));
+        assert!(matches!(
+            ctrl.progress().state,
+            RecordingState::Recording { .. }
+        ));
         let artifact = ctrl.stop().expect("stop after resume");
         assert_eq!(artifact.segment_count, 2);
         assert!(spawner.concat_invoked.load(Ordering::SeqCst));
@@ -2562,14 +2604,19 @@ mod tests {
         let mut ctrl = RecordingController::with_spawner(spawner);
 
         let cfg = base_config(&dir, ffmpeg, ffprobe);
-        ctrl.start(cfg).expect("initial start succeeds before poll crash");
+        ctrl.start(cfg)
+            .expect("initial start succeeds before poll crash");
         let progress = ctrl.poll();
         match progress.state {
             RecordingState::Failed(RecordingError::UnexpectedExit {
                 exit_code: Some(255),
                 stderr_tail,
             }) => {
-                assert!(stderr_tail.iter().any(|l| l.contains("DXGI_ERROR_ACCESS_LOST")));
+                assert!(
+                    stderr_tail
+                        .iter()
+                        .any(|l| l.contains("DXGI_ERROR_ACCESS_LOST"))
+                );
             }
             other => panic!("expected Failed(UnexpectedExit), got {other:?}"),
         }
@@ -2585,7 +2632,8 @@ mod tests {
             ignore_quit_signal: true,
             ..Default::default()
         }));
-        let mut ctrl = RecordingController::with_spawner(Arc::clone(&spawner) as Arc<dyn ProcessSpawner>);
+        let mut ctrl =
+            RecordingController::with_spawner(Arc::clone(&spawner) as Arc<dyn ProcessSpawner>);
 
         let mut cfg = base_config(&dir, ffmpeg, ffprobe);
         cfg.stop_timeout = Duration::from_millis(50);
@@ -2594,7 +2642,10 @@ mod tests {
 
         let quits = spawner.quit_flags.lock().unwrap();
         let kills = spawner.kill_flags.lock().unwrap();
-        assert!(quits[0].load(Ordering::SeqCst), "must request graceful quit first");
+        assert!(
+            quits[0].load(Ordering::SeqCst),
+            "must request graceful quit first"
+        );
         assert!(
             kills[0].load(Ordering::SeqCst),
             "must kill unresponsive process on Drop so no orphan remains"
@@ -2660,7 +2711,8 @@ mod desktop_capture_tests {
     #[test]
     #[ignore = "requires Windows desktop session and installed ffmpeg/ffprobe in PATH"]
     fn real_desktop_capture_pause_resume_stop_and_playback_validation() {
-        let out_dir = std::env::temp_dir().join(format!("titan-real-desktop-{}", std::process::id()));
+        let out_dir =
+            std::env::temp_dir().join(format!("titan-real-desktop-{}", std::process::id()));
         let mut ctrl = RecordingController::new();
         let mut cfg = RecordingConfig::with_output_dir(&out_dir);
         cfg.resolution = Resolution::R1280x720;
@@ -2669,14 +2721,17 @@ mod desktop_capture_tests {
         cfg.codec = VideoCodec::Auto;
         cfg.container = ContainerFormat::Mp4;
 
-        ctrl.start(cfg).expect("real Windows desktop capture should start");
+        ctrl.start(cfg)
+            .expect("real Windows desktop capture should start");
         thread::sleep(Duration::from_secs(1));
         ctrl.pause().expect("pause should finalize segment 0");
         thread::sleep(Duration::from_millis(300));
         ctrl.resume().expect("resume should start segment 1");
         thread::sleep(Duration::from_secs(1));
 
-        let artifact = ctrl.stop().expect("stop should produce validated playable MP4");
+        let artifact = ctrl
+            .stop()
+            .expect("stop should produce validated playable MP4");
         assert!(artifact.output_path.is_file());
         assert!(artifact.file_size_bytes > 1024);
         assert_eq!(artifact.segment_count, 2);
@@ -2738,7 +2793,11 @@ mod desktop_capture_tests {
                 Duration::from_secs(15),
             )
             .expect("generate real mp4");
-        assert!(generator_spawner.exit.success, "ffmpeg failed: {}", generator_spawner.stderr);
+        assert!(
+            generator_spawner.exit.success,
+            "ffmpeg failed: {}",
+            generator_spawner.stderr
+        );
 
         let (size, validation) =
             validate_recorded_file(&binaries, &spawner, &mp4).expect("output must validate");

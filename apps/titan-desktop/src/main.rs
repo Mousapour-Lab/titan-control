@@ -9,9 +9,9 @@ mod history;
 mod history_store;
 mod network_monitor;
 mod performance;
-mod recording;
 mod provider;
 mod providers;
+mod recording;
 mod scheduler;
 mod state;
 mod telemetry;
@@ -349,9 +349,7 @@ fn main() -> Result<()> {
     let recording_commands = Rc::new(RefCell::new(Some(recording_tx)));
     let recording_output_dir = recording_output_dir();
     ui.set_rec_output_dir(recording_output_dir.display().to_string().into());
-    ui.set_rec_resolution_label(
-        recording::Resolution::default().display_label().into(),
-    );
+    ui.set_rec_resolution_label(recording::Resolution::default().display_label().into());
     ui.set_rec_fps_label(format!("{} FPS", recording::FrameRate::default().as_u32()).into());
     ui.set_rec_format_label("MP4 · Auto".into());
     let recording_thread_handle = {
@@ -1830,7 +1828,9 @@ fn record_recording_history(
     let Some(worker) = worker else {
         return;
     };
-    let guard = worker.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    let guard = worker
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
     match guard.try_execute(move |store| store.recordings().insert(&input)) {
         Ok(request) => match request.wait(Duration::from_secs(10)) {
             Ok(Ok(id)) => info!(id, "recording stored in history"),
@@ -1929,14 +1929,12 @@ fn run_recording_worker(
                                     started_at_ms: start,
                                     ended_at_ms: Some(unix_now_ms()),
                                     status: history::RecordingStatus::Completed,
-                                    output_path: Some(
-                                        artifact.output_path.display().to_string(),
-                                    ),
+                                    output_path: Some(artifact.output_path.display().to_string()),
                                     file_size_bytes: Some(artifact.file_size_bytes),
-                                    duration_ms: Some(u64::try_from(
-                                        artifact.active_duration.as_millis(),
-                                    )
-                                    .unwrap_or(u64::MAX)),
+                                    duration_ms: Some(
+                                        u64::try_from(artifact.active_duration.as_millis())
+                                            .unwrap_or(u64::MAX),
+                                    ),
                                     width: (width > 0).then_some(width),
                                     height: (height > 0).then_some(height),
                                     nominal_fps: (fps > 0.0).then_some(fps),
