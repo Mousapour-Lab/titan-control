@@ -289,7 +289,7 @@ mod tests {
         let mem = snapshot
             .reading("memory.physical_used")
             .expect("memory reading");
-        assert_eq!(mem.value, Some((8 * 1024 * 1024 * 1024) as f64));
+        assert_eq!(mem.value, Some((8_u64 * 1024 * 1024 * 1024) as f64));
         assert_eq!(mem.status, ReadingStatus::Valid);
 
         // NVML absent -> honest Unavailable GPU, never a crash or fake live date.
