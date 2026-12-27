@@ -6,6 +6,7 @@ mod dns_store;
 mod hardware_monitor;
 mod history;
 mod history_store;
+mod gaming;
 mod network_monitor;
 mod provider;
 mod providers;
@@ -101,6 +102,9 @@ fn main() -> Result<()> {
         }
     }
     let current_sampling_mode = Rc::new(std::cell::Cell::new(initial_sampling_mode));
+    // Adaptive sampling (Stage 4): remembers the mode to restore after a
+    // game session ends. Any manual mode change clears it (user wins).
+    let gaming_auto_restore: Rc<RefCell<Option<SamplingMode>>> = Rc::new(RefCell::new(None));
 
     let dns_state = Rc::new(RefCell::new(DnsUiState {
         running: false,
@@ -206,7 +210,9 @@ fn main() -> Result<()> {
     let sampling_config_path = config_path_shared.clone();
     let sampling_worker = Arc::clone(&worker);
     let sampling_mode_cell = Rc::clone(&current_sampling_mode);
+    let gaming_auto_restore_cb = Rc::clone(&gaming_auto_restore);
     ui.on_set_sampling_mode(move |mode_id| {
+        *gaming_auto_restore_cb.borrow_mut() = None;
         let mode = sampling_mode_from_id(mode_id);
         sampling_mode_cell.set(mode);
         {
@@ -228,12 +234,12 @@ fn main() -> Result<()> {
     // History engine (Stage 3): shares the dns_store database file; its
     // tables are namespaced (titan_history_*) so shortlist data is untouched.
     // Failures are logged and history stays disabled — never fatal to the UI.
-    let history_worker: Option<Rc<RefCell<history::HistoryWorker>>> =
+    let history_worker: Option<Arc<Mutex<history::HistoryWorker>>> =
         match dns_store::database_path() {
             Ok(history_db_path) => match history::HistoryWorker::start(history_db_path, 64) {
                 Ok(worker) => {
                     info!("history worker started (shared database, namespaced tables)");
-                    Some(Rc::new(RefCell::new(worker)))
+                    Some(Arc::new(Mutex::new(worker)))
                 }
                 Err(error) => {
                     warn!(%error, "history worker could not start; history recording disabled");
@@ -245,6 +251,84 @@ fn main() -> Result<()> {
                 None
             }
         };
+
+    // Gaming detection (Stage 4): read-only process-table polling on its
+    // own thread (2 s cadence). Session events flow into the Stage 3
+    // history database through HistoryGameSessionSink; the Performance
+    // sink stays a documented no-op until Stage 5 wires the real adapter.
+    let gaming_mailbox: Arc<Mutex<Option<Arc<gaming::integration::GamingStatusSnapshot>>>> =
+        Arc::new(Mutex::new(None));
+    {
+        let mailbox = Arc::clone(&gaming_mailbox);
+        let history_for_sink = history_worker.clone();
+        let spawned = std::thread::Builder::new()
+            .name("titan-gaming".to_owned())
+            .spawn(move || {
+                let provider: Box<dyn gaming::process::ProcessDiscoveryProvider> = {
+                    #[cfg(windows)]
+                    {
+                        Box::new(gaming::process::WindowsProcessProvider::new())
+                    }
+                    #[cfg(not(windows))]
+                    {
+                        Box::new(NullGamingProvider)
+                    }
+                };
+                let history_sink: Box<dyn gaming::integration::HistorySessionSink> =
+                    match history_for_sink {
+                        Some(worker) => Box::new(HistoryGameSessionSink::new(worker)),
+                        None => Box::new(gaming::integration::NoopHistorySink),
+                    };
+                let mut engine = gaming::GamingEngine::new(
+                    provider,
+                    Box::new(gaming::library::StdPathChecker),
+                    gaming::library::GameLibrary::new(),
+                    Box::new(gaming::integration::NoopPerformanceSink),
+                    history_sink,
+                );
+                match (
+                    gaming::store::GamingStore::default_library_path(),
+                    gaming::store::GamingStore::default_checkpoint_path(),
+                ) {
+                    (Ok(library_path), Ok(checkpoint_path)) => {
+                        engine = engine.with_persistence_paths(library_path, checkpoint_path);
+                    }
+                    (library, checkpoint) => {
+                        warn!(
+                            library_error = library.is_err(),
+                            checkpoint_error = checkpoint.is_err(),
+                            "gaming persistence paths unavailable; detection runs in-memory only"
+                        );
+                    }
+                }
+                match engine.initialize_and_recover() {
+                    Ok(snapshot) => {
+                        if let Ok(mut slot) = mailbox.lock() {
+                            *slot = Some(Arc::new(snapshot));
+                        }
+                    }
+                    Err(error) => {
+                        warn!(%error, "gaming engine startup poll failed; detection will retry");
+                    }
+                }
+                loop {
+                    match engine.poll() {
+                        Ok(snapshot) => {
+                            if let Ok(mut slot) = mailbox.lock() {
+                                *slot = Some(Arc::new(snapshot));
+                            }
+                        }
+                        Err(error) => {
+                            warn!(%error, "gaming poll failed; retrying next cycle");
+                        }
+                    }
+                    std::thread::sleep(Duration::from_secs(2));
+                }
+            });
+        if let Err(error) = spawned {
+            warn!(%error, "gaming detection thread could not be started; game detection stays unavailable");
+        }
+    }
 
     // DNS benchmark controls (Milestone 3). The benchmark runs on a
     // dedicated worker thread with its own lazily-created tokio runtime;
@@ -315,6 +399,9 @@ fn main() -> Result<()> {
     let dns_timer_state = Rc::clone(&dns_state);
     let network_timer_mailbox = Arc::clone(&network_mailbox);
     let history_timer_worker = history_worker.clone();
+    let gaming_timer_mailbox = Arc::clone(&gaming_mailbox);
+    let gaming_timer_worker = Arc::clone(&worker);
+    let gaming_timer_restore = Rc::clone(&gaming_auto_restore);
     let mut history_ready_logged = false;
     let mode_timer_state = Rc::clone(&current_sampling_mode);
     let timer = Timer::default();
@@ -322,6 +409,8 @@ fn main() -> Result<()> {
     let mut last_update = Instant::now();
     let mut stale_notice_shown = false;
     let mut last_network_sample: Option<SystemTime> = None;
+    let mut last_gaming_poll: Option<u64> = None;
+    let mut gaming_applied_mode: Option<SamplingMode> = None;
     timer.start(TimerMode::Repeated, Duration::from_secs(1), move || {
         let snapshot = match latest_snapshot.lock() {
             Ok(slot) => slot.as_ref().cloned(),
@@ -387,7 +476,9 @@ fn main() -> Result<()> {
         // never stall the UI timer or discard the live snapshot.
         if let Some(worker_cell) = history_timer_worker.as_ref() {
             let ready = {
-                let mut worker = worker_cell.borrow_mut();
+                let mut worker = worker_cell
+                    .lock()
+                    .unwrap_or_else(|poisoned| poisoned.into_inner());
                 match worker.poll_ready() {
                     Ok(ready) => ready,
                     Err(error) => {
@@ -424,6 +515,57 @@ fn main() -> Result<()> {
                                 "telemetry snapshot has no usable timestamp; history sample skipped"
                             );
                         }
+                    }
+                }
+            }
+        }
+
+        // Gaming (Stage 4): repaint status on each new poll and adapt the
+        // sampling rate while a tracked game runs. A manual mode change
+        // (Settings callback) clears the pending restore, so the user's
+        // choice always wins over automatic switching.
+        {
+            let fresh = match gaming_timer_mailbox.lock() {
+                Ok(slot) => slot.as_ref().cloned(),
+                Err(_) => None,
+            };
+            if let Some(snapshot) = fresh
+                && last_gaming_poll != Some(snapshot.polled_at_unix_secs)
+            {
+                last_gaming_poll = Some(snapshot.polled_at_unix_secs);
+                if let Some(ui) = ui_weak.upgrade() {
+                    ui.set_gaming_status_text(format_gaming_status(snapshot.as_ref()).into());
+                }
+                if snapshot.primary_session.is_some() {
+                    if gaming_applied_mode.is_none() {
+                        let current = mode_timer_state.get();
+                        let target = snapshot.recommended_sampling_mode;
+                        if current != target {
+                            *gaming_timer_restore.borrow_mut() = Some(current);
+                            gaming_applied_mode = Some(target);
+                            mode_timer_state.set(target);
+                            if let Err(error) = gaming_timer_worker.set_mode(target) {
+                                warn!(%error, "adaptive gaming sampling mode change rejected by telemetry worker");
+                            }
+                            if let Some(ui) = ui_weak.upgrade() {
+                                ui.set_sampling_mode(sampling_mode_id_of(target));
+                            }
+                            info!(?target, "adaptive sampling: game session active");
+                        }
+                    }
+                } else if let Some(applied) = gaming_applied_mode.take() {
+                    let previous = gaming_timer_restore.borrow_mut().take();
+                    if mode_timer_state.get() == applied
+                        && let Some(previous_mode) = previous
+                    {
+                        mode_timer_state.set(previous_mode);
+                        if let Err(error) = gaming_timer_worker.set_mode(previous_mode) {
+                            warn!(%error, "restoring sampling mode after game session failed");
+                        }
+                        if let Some(ui) = ui_weak.upgrade() {
+                            ui.set_sampling_mode(sampling_mode_id_of(previous_mode));
+                        }
+                        info!(?previous_mode, "adaptive sampling: game session ended, mode restored");
                     }
                 }
             }
@@ -1266,6 +1408,177 @@ fn format_percent(reading: Option<&SensorReading>) -> (String, String) {
         }
         Some(reading) => ("—".to_owned(), status_label(&reading.status)),
         None => ("—".to_owned(), "Unavailable".to_owned()),
+    }
+}
+
+/// Non-Windows stand-in: detection reports an empty process table instead
+/// of guessing. (The shipped target platform is Windows.)
+#[cfg(not(target_os = "windows"))]
+struct NullGamingProvider;
+
+#[cfg(not(target_os = "windows"))]
+impl gaming::process::ProcessDiscoveryProvider for NullGamingProvider {
+    fn snapshot(&mut self) -> anyhow::Result<Vec<gaming::process::DiscoveredProcess>> {
+        Ok(Vec::new())
+    }
+
+    fn probe_liveness(
+        &mut self,
+        _key: &gaming::process::ProcessKey,
+    ) -> gaming::process::ProcessLiveness {
+        gaming::process::ProcessLiveness::ExitedOrReused
+    }
+}
+
+/// Forwards gaming session events into the Stage 3 history database.
+/// Runs on the gaming thread; each event is submitted to the history
+/// worker and awaited briefly (session events are rare, unlike samples).
+struct HistoryGameSessionSink {
+    worker: Arc<Mutex<history::HistoryWorker>>,
+    session_ids: Mutex<std::collections::HashMap<String, i64>>,
+}
+
+impl HistoryGameSessionSink {
+    fn new(worker: Arc<Mutex<history::HistoryWorker>>) -> Self {
+        Self {
+            worker,
+            session_ids: Mutex::new(std::collections::HashMap::new()),
+        }
+    }
+
+    fn run_on_history<T, F>(&self, operation: F) -> std::result::Result<T, history::HistoryError>
+    where
+        T: Send + 'static,
+        F: FnOnce(&history::HistoryStore) -> history::HistoryResult<T> + Send + 'static,
+    {
+        let worker = self
+            .worker
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let request = worker.try_execute(operation)?;
+        request.wait(Duration::from_secs(10))?
+    }
+
+    fn record_started(
+        &self,
+        record: &gaming::integration::GameSessionRecord,
+    ) -> anyhow::Result<()> {
+        let input = history::GameSessionInput {
+            game_key: record.game_id.clone(),
+            display_name: record.display_name.clone(),
+            executable_name: record.primary_process.executable_name.clone(),
+            detection_method: "process-table".to_owned(),
+            started_at_ms: unix_secs_to_ms(record.started_at_unix_secs),
+            ended_at_ms: None,
+        };
+        let id = self.run_on_history(move |store| store.games().insert_session(&input))?;
+        if let Ok(mut ids) = self.session_ids.lock() {
+            ids.insert(record.session_id.clone(), id);
+        }
+        Ok(())
+    }
+
+    fn record_ended(
+        &self,
+        record: &gaming::integration::GameSessionRecord,
+    ) -> anyhow::Result<()> {
+        let ended_at_ms = unix_secs_to_ms(
+            record
+                .ended_at_unix_secs
+                .unwrap_or(record.started_at_unix_secs + record.duration_secs),
+        );
+        let known_id = self
+            .session_ids
+            .lock()
+            .ok()
+            .and_then(|mut ids| ids.remove(&record.session_id));
+        match known_id {
+            Some(id) => {
+                self.run_on_history(move |store| {
+                    store.games().finish_session(id, ended_at_ms).map(|_| ())
+                })?;
+            }
+            None => {
+                // Session never recorded (e.g. recovered after restart
+                // without a Started event): store it already-ended.
+                let input = history::GameSessionInput {
+                    game_key: record.game_id.clone(),
+                    display_name: record.display_name.clone(),
+                    executable_name: record.primary_process.executable_name.clone(),
+                    detection_method: "process-table-recovered".to_owned(),
+                    started_at_ms: unix_secs_to_ms(record.started_at_unix_secs),
+                    ended_at_ms: Some(ended_at_ms),
+                };
+                self.run_on_history(move |store| {
+                    store.games().insert_session(&input).map(|_| ())
+                })?;
+            }
+        }
+        Ok(())
+    }
+}
+
+impl gaming::integration::HistorySessionSink for HistoryGameSessionSink {
+    fn record_session_event(
+        &self,
+        event: &gaming::integration::GameSessionEvent,
+    ) -> anyhow::Result<()> {
+        use gaming::integration::GameSessionEvent;
+        let result = match event {
+            GameSessionEvent::SessionStarted(record) => self.record_started(record),
+            GameSessionEvent::SessionEnded(record)
+            | GameSessionEvent::SessionRecoveredEnded(record) => self.record_ended(record),
+        };
+        if let Err(error) = &result {
+            warn!(%error, "game session event could not be stored in history");
+        }
+        result
+    }
+}
+
+fn unix_secs_to_ms(secs: u64) -> i64 {
+    i64::try_from(secs.saturating_mul(1000)).unwrap_or(i64::MAX)
+}
+
+fn format_gaming_status(snapshot: &gaming::integration::GamingStatusSnapshot) -> String {
+    if let Some(primary) = &snapshot.primary_session {
+        format!(
+            "Playing now: {} · session {} · {} process(es) tracked. Telemetry uses the {} sampling rate; detection is read-only and never modifies a running process.",
+            primary.display_name,
+            format_session_duration(primary.duration_secs),
+            primary.process_count,
+            sampling_mode_label(snapshot.recommended_sampling_mode)
+        )
+    } else if !snapshot.active_launcher_game_ids.is_empty() {
+        format!(
+            "Launcher running for {} tracked game(s); the gameplay process has not been detected yet.",
+            snapshot.active_launcher_game_ids.len()
+        )
+    } else if snapshot.library_count == 0 {
+        "No games in the library yet. Add titles to gaming_library.toml in the TITAN app-data folder; detection polls the process table read-only every 2 s.".to_owned()
+    } else {
+        format!(
+            "{} game(s) in the library; no tracked game is running.",
+            snapshot.library_count
+        )
+    }
+}
+
+fn format_session_duration(secs: u64) -> String {
+    let hours = secs / 3600;
+    let minutes = (secs % 3600) / 60;
+    if hours > 0 {
+        format!("{hours} h {minutes:02} min")
+    } else {
+        format!("{minutes} min")
+    }
+}
+
+fn sampling_mode_label(mode: SamplingMode) -> &'static str {
+    match mode {
+        SamplingMode::Idle => "Idle (10 s)",
+        SamplingMode::Normal => "Normal (3 s)",
+        SamplingMode::Gaming => "Gaming (1 s)",
     }
 }
 

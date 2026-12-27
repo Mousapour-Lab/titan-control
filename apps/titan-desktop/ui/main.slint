@@ -931,6 +931,8 @@ component HardwarePage inherits Rectangle {
 }
 
 component GamingPage inherits Rectangle {
+    in property <string> gaming-status-text;
+
     ScrollView {
         x: 0px;
         y: 0px;
@@ -945,35 +947,35 @@ component GamingPage inherits Rectangle {
 
         FeatureHero {
             title: "Gaming";
-            description: "Detect running games, build a library and track sessions — planned for a later milestone. TITAN does not stop, suspend or modify unrelated processes.";
-            badge-text: "PLANNED";
-            badge-kind: 0;
+            description: "Read-only detection watches the process table for titles in your library (gaming_library.toml in the app-data folder) and switches telemetry to 1 s sampling while one runs. TITAN never stops, suspends or modifies any process.";
+            badge-text: "DETECTION ACTIVE";
+            badge-kind: 1;
         }
 
         EmptyState {
             glyph: "GM";
-            title: "No game has been detected";
-            message: "Game detection is not implemented in this build, so the library is intentionally empty. No process list is inspected today.";
-            badge-text: "DETECTION NOT IMPLEMENTED";
+            title: "Library & session status";
+            message: root.gaming-status-text;
+            badge-text: "READ-ONLY DETECTION";
         }
 
         CapabilityRow {
             name: "Game detection";
-            detail: "Verified window/process detection method still to be integrated and validated";
-            badge-text: "Planned";
-            badge-kind: 0;
+            detail: "Read-only process-table polling every 2 s with PID-reuse guards (start-time validated)";
+            badge-text: "Active";
+            badge-kind: 1;
         }
         CapabilityRow {
             name: "Game library & profiles";
-            detail: "Per-game profiles require detection and a local store first";
-            badge-text: "Not implemented";
-            badge-kind: 2;
+            detail: "Titles live in gaming_library.toml in the app-data folder, with per-game sampling profiles";
+            badge-text: "Library file";
+            badge-kind: 1;
         }
         CapabilityRow {
             name: "Playtime & sessions";
-            detail: "Requires detection plus persistent history (SQLite roadmap)";
-            badge-text: "Not implemented";
-            badge-kind: 2;
+            detail: "Sessions and restart recovery persist via checkpoints and the shared history database";
+            badge-text: "Active";
+            badge-kind: 1;
         }
 
         Rectangle { vertical-stretch: 1; }
@@ -1757,6 +1759,7 @@ export component MainWindow inherits Window {
     in-out property <bool> dns-include-candidates: false;
     in-out property <[DnsResultRow]> dns-rows;
     in-out property <string> network-adapters-text: "Network adapters: sampling not started yet.";
+    in-out property <string> gaming-status-text: "Game detection starting…";
 
     callback navigate(int);
     callback apply-theme(int);
@@ -2076,6 +2079,7 @@ export component MainWindow inherits Window {
                         width: parent.width;
                         height: parent.height;
                         visible: root.active-page == 2;
+                        gaming-status-text: root.gaming-status-text;
                     }
 
                     PerformancePage {
