@@ -11,7 +11,7 @@
 //   * Rust owns data and persistence; this file only renders and emits
 //     callbacks (navigate, apply-theme, set-startup, set-start-minimized).
 
-import { ScrollView } from "std-widgets.slint";
+import { ScrollView, Slider } from "std-widgets.slint";
 
 export global ThemeTokens {
     // 0 = Vice City (default) · 1 = Cyberpunk · 2 = Tactical
@@ -1292,6 +1292,24 @@ component NetworkPage inherits Rectangle {
 }
 
 component OverlayPage inherits Rectangle {
+    in property <bool> overlay-enabled;
+    in property <bool> overlay-visible;
+    in property <int> overlay-opacity-percent;
+    in property <string> overlay-status-text;
+    in property <string> overlay-monitors-text;
+    in property <bool> overlay-metric-cpu;
+    in property <bool> overlay-metric-gpu;
+    in property <bool> overlay-metric-ram;
+    in property <bool> overlay-metric-vram;
+    in property <bool> overlay-metric-cpu-temp;
+    in property <bool> overlay-metric-gpu-temp;
+    in property <bool> overlay-metric-fps;
+    callback set-overlay-enabled(bool);
+    callback set-overlay-visible(bool);
+    callback set-overlay-opacity(int);
+    callback set-overlay-metric(int, bool);
+    callback probe-overlay-monitors;
+
     ScrollView {
         x: 0px;
         y: 0px;
@@ -1304,72 +1322,88 @@ component OverlayPage inherits Rectangle {
             width: parent.width - 48px;
             spacing: ThemeTokens.sp-sm;
 
-        FeatureHero {
-            title: "Overlay";
-            description: "A lightweight, separate topmost overlay window is planned for FPS/CPU/GPU/RAM/temperature. It will never inject into games or touch anti-cheat mechanisms.";
-            badge-text: "NOT ACTIVE";
-            badge-kind: 2;
-        }
+            FeatureHero {
+                title: "Overlay";
+                description: "A separate click-through topmost window fed by TITAN's own telemetry mailbox. It never injects into games and never estimates FPS — without a verified frame provider, FPS stays Unsupported.";
+                badge-text: root.overlay-enabled ? (root.overlay-visible ? "ACTIVE" : "HIDDEN") : "DISABLED";
+                badge-kind: root.overlay-enabled ? (root.overlay-visible ? 1 : 2) : 2;
+            }
 
-        Surface {
-            preferred-height: 190px;
+            SettingRow {
+                label: "Enable overlay";
+                detail: "Shows the desktop overlay window on the selected monitor.";
+                checked: root.overlay-enabled;
+                toggled(v) => { root.set-overlay-enabled(v); }
+            }
+            SettingRow {
+                label: "Visible";
+                detail: "Hide or show the window without disabling the overlay.";
+                checked: root.overlay-visible;
+                toggled(v) => { root.set-overlay-visible(v); }
+            }
 
-            VerticalLayout {
-                x: ThemeTokens.sp-lg;
-                y: ThemeTokens.sp-md;
-                width: parent.width - 40px;
-                spacing: ThemeTokens.sp-sm;
+            SectionLabel { text: "METRICS"; }
+            SettingRow { label: "CPU utilization"; detail: "Live · from the telemetry mailbox"; checked: root.overlay-metric-cpu; toggled(v) => { root.set-overlay-metric(0, v); } }
+            SettingRow { label: "GPU utilization"; detail: "Live · from the telemetry mailbox"; checked: root.overlay-metric-gpu; toggled(v) => { root.set-overlay-metric(1, v); } }
+            SettingRow { label: "RAM usage"; detail: "Used / total physical memory"; checked: root.overlay-metric-ram; toggled(v) => { root.set-overlay-metric(2, v); } }
+            SettingRow { label: "VRAM usage"; detail: "Used / total GPU memory when reported"; checked: root.overlay-metric-vram; toggled(v) => { root.set-overlay-metric(3, v); } }
+            SettingRow { label: "CPU temperature"; detail: "Unsupported on the current sensor set stays Unsupported"; checked: root.overlay-metric-cpu-temp; toggled(v) => { root.set-overlay-metric(4, v); } }
+            SettingRow { label: "GPU temperature"; detail: "Live · from the telemetry mailbox"; checked: root.overlay-metric-gpu-temp; toggled(v) => { root.set-overlay-metric(5, v); } }
+            SettingRow { label: "FPS"; detail: "Unsupported — no verified frame provider is connected"; checked: root.overlay-metric-fps; toggled(v) => { root.set-overlay-metric(6, v); } }
 
-                HorizontalLayout {
-                    spacing: ThemeTokens.sp-sm;
-
-                    SectionLabel { text: "OVERLAY PREVIEW"; }
-                    Rectangle { horizontal-stretch: 1; }
-                    StatusBadge { width: 160px; text: "INACTIVE"; kind: 2; }
-                }
-
-                Rectangle {
-                    vertical-stretch: 1;
-                    border-width: 1px;
-                    border-color: ThemeTokens.border;
-                    border-radius: ThemeTokens.radius-sm;
-                    background: ThemeTokens.background-elevated;
-
-                    VerticalLayout {
-                        x: ThemeTokens.sp-lg;
-                        y: ThemeTokens.sp-sm;
-                        width: parent.width - 32px;
-                        spacing: ThemeTokens.sp-xxs;
-
-                        Text { text: "FPS  —"; color: ThemeTokens.text-muted; font-size: 13px; }
-                        Text { text: "CPU  —        GPU  —"; color: ThemeTokens.text-muted; font-size: 13px; }
-                        Text { text: "RAM  —        TEMP  —"; color: ThemeTokens.text-muted; font-size: 13px; }
-                        Text {
-                            text: "Preview only — the overlay window does not exist yet and shows no live values.";
-                            color: ThemeTokens.text-faint;
-                            font-size: 11px;
-                            wrap: word-wrap;
-                        }
+            Surface {
+                preferred-height: 86px;
+                VerticalLayout {
+                    x: ThemeTokens.sp-md;
+                    y: ThemeTokens.sp-sm;
+                    width: parent.width - 32px;
+                    spacing: ThemeTokens.sp-xxs;
+                    HorizontalLayout {
+                        SectionLabel { text: "OPACITY"; }
+                        Rectangle { horizontal-stretch: 1; }
+                        Text { text: root.overlay-opacity-percent + "%"; color: ThemeTokens.text-secondary; font-size: 12px; }
+                    }
+                    Slider {
+                        minimum: 0;
+                        maximum: 100;
+                        value: root.overlay-opacity-percent;
+                        changed => { root.set-overlay-opacity(int(self.value)); }
                     }
                 }
             }
-        }
 
-        CapabilityRow {
-            name: "Show FPS / CPU / GPU / RAM / temperature";
-            detail: "Toggle wiring arrives with the overlay window; no injection is used";
-            badge-text: "Planned";
-            badge-kind: 0;
-        }
-        CapabilityRow {
-            name: "In-game injection";
-            detail: "Explicitly out of scope — separate window only, no anti-cheat evasion";
-            badge-text: "Prohibited";
-            badge-kind: 3;
-        }
+            Surface {
+                preferred-height: 118px;
+                VerticalLayout {
+                    x: ThemeTokens.sp-md;
+                    y: ThemeTokens.sp-sm;
+                    width: parent.width - 32px;
+                    spacing: ThemeTokens.sp-xxs;
+                    HorizontalLayout {
+                        SectionLabel { text: "MONITORS"; }
+                        Rectangle { horizontal-stretch: 1; }
+                        ActionButton {
+                            label: "Refresh monitors";
+                            active: true;
+                            clicked => { root.probe-overlay-monitors(); }
+                        }
+                    }
+                    Text {
+                        text: root.overlay-monitors-text;
+                        color: ThemeTokens.text-muted;
+                        font-size: 11px;
+                        wrap: word-wrap;
+                    }
+                    Text {
+                        text: root.overlay-status-text;
+                        color: ThemeTokens.text-faint;
+                        font-size: 11px;
+                    }
+                }
+            }
 
-        Rectangle { vertical-stretch: 1; }
-    }
+            Rectangle { vertical-stretch: 1; }
+        }
     }
 }
 
@@ -1820,6 +1854,18 @@ export component MainWindow inherits Window {
     in-out property <bool> rec-is-recording: false;
     in-out property <bool> rec-is-paused: false;
     in-out property <bool> rec-can-start: true;
+    in-out property <bool> overlay-enabled: false;
+    in-out property <bool> overlay-visible: true;
+    in-out property <int> overlay-opacity-percent: 86;
+    in-out property <string> overlay-status-text: "Probing overlay preferences…";
+    in-out property <string> overlay-monitors-text: "Press Refresh to enumerate monitors.";
+    in-out property <bool> overlay-metric-cpu: true;
+    in-out property <bool> overlay-metric-gpu: true;
+    in-out property <bool> overlay-metric-ram: true;
+    in-out property <bool> overlay-metric-vram: false;
+    in-out property <bool> overlay-metric-cpu-temp: false;
+    in-out property <bool> overlay-metric-gpu-temp: true;
+    in-out property <bool> overlay-metric-fps: false;
 
     callback navigate(int);
     callback apply-theme(int);
@@ -1834,6 +1880,11 @@ export component MainWindow inherits Window {
     callback pause-resume-recording;
     callback stop-recording;
     callback probe-encoders;
+    callback set-overlay-enabled(bool);
+    callback set-overlay-visible(bool);
+    callback set-overlay-opacity(int);
+    callback set-overlay-metric(int, bool);
+    callback probe-overlay-monitors;
 
     Rectangle {
         width: parent.width;
@@ -2201,6 +2252,23 @@ export component MainWindow inherits Window {
                         width: parent.width;
                         height: parent.height;
                         visible: root.active-page == 6;
+                        overlay-enabled: root.overlay-enabled;
+                        overlay-visible: root.overlay-visible;
+                        overlay-opacity-percent: root.overlay-opacity-percent;
+                        overlay-status-text: root.overlay-status-text;
+                        overlay-monitors-text: root.overlay-monitors-text;
+                        overlay-metric-cpu: root.overlay-metric-cpu;
+                        overlay-metric-gpu: root.overlay-metric-gpu;
+                        overlay-metric-ram: root.overlay-metric-ram;
+                        overlay-metric-vram: root.overlay-metric-vram;
+                        overlay-metric-cpu-temp: root.overlay-metric-cpu-temp;
+                        overlay-metric-gpu-temp: root.overlay-metric-gpu-temp;
+                        overlay-metric-fps: root.overlay-metric-fps;
+                        set-overlay-enabled(v) => { root.set-overlay-enabled(v); }
+                        set-overlay-visible(v) => { root.set-overlay-visible(v); }
+                        set-overlay-opacity(v) => { root.set-overlay-opacity(v); }
+                        set-overlay-metric(i, v) => { root.set-overlay-metric(i, v); }
+                        probe-overlay-monitors => { root.probe-overlay-monitors(); }
                     }
 
                     RecordingPage {

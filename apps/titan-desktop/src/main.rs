@@ -12,6 +12,7 @@ mod performance;
 mod provider;
 mod providers;
 mod recording;
+mod overlay;
 mod scheduler;
 mod state;
 mod telemetry;
@@ -78,6 +79,27 @@ fn main() -> Result<()> {
     let (latest_snapshot, worker) = SamplingWorker::start(initial_sampling_mode)
         .context("failed to start bounded telemetry worker")?;
     let worker = Arc::new(worker);
+
+    // Overlay (Stage 7): a separate click-through topmost window fed from
+    // the same telemetry mailbox (no new hardware provider). FPS stays
+    // Unsupported: no verified frame provider is connected. Preferences
+    // live in overlay.toml next to settings.toml.
+    let mut overlay_path = config_path.clone();
+    overlay_path.set_file_name("overlay.toml");
+    let mut overlay_runtime: Option<overlay::OverlayRuntime> =
+        match overlay::OverlayRuntime::start_with_path(
+            overlay_path,
+            Arc::clone(&latest_snapshot),
+            None,
+        ) {
+            Ok(runtime) => Some(runtime),
+            Err(error) => {
+                warn!(%error, "overlay runtime could not be started; overlay stays unavailable");
+                None
+            }
+        };
+    let overlay_controller: Option<overlay::OverlayController> =
+        overlay_runtime.as_ref().map(overlay::OverlayRuntime::controller);
 
     // Network monitor (Stage 2): read-only IP Helper sampling on its own
     // thread; the GUI timer only drains the mailbox. Sampling every 3 s
@@ -394,6 +416,101 @@ fn main() -> Result<()> {
             send_recording_command(&commands, RecordingCommand::Probe);
         });
     }
+
+    // Overlay controls (Stage 7): preferences round-trip through the
+    // controller (persisted to overlay.toml). The native window thread
+    // applies changes; the GUI only writes preferences.
+    if let Some(controller) = &overlay_controller {
+        match controller.preferences() {
+            Ok(preferences) => apply_overlay_preferences(&ui, &preferences),
+            Err(error) => {
+                warn!(%error, "overlay preferences could not be read for initial UI state");
+                ui.set_overlay_status_text("Overlay preferences unavailable.".into());
+            }
+        }
+    }
+    {
+        let controller = overlay_controller.clone();
+        let ui_weak = ui.as_weak();
+        ui.on_set_overlay_enabled(move |enabled| {
+            if let Some(ui) = ui_weak.upgrade() {
+                run_overlay_update(&ui, controller.as_ref(), |c| c.set_enabled(enabled));
+            }
+        });
+    }
+    {
+        let controller = overlay_controller.clone();
+        let ui_weak = ui.as_weak();
+        ui.on_set_overlay_visible(move |visible| {
+            if let Some(ui) = ui_weak.upgrade() {
+                run_overlay_update(&ui, controller.as_ref(), |c| c.set_visible(visible));
+            }
+        });
+    }
+    {
+        let controller = overlay_controller.clone();
+        let ui_weak = ui.as_weak();
+        ui.on_set_overlay_opacity(move |percent| {
+            if let Some(ui) = ui_weak.upgrade() {
+                let opacity = u8::try_from((i64::from(percent.clamp(0, 100)) * 255 + 50) / 100)
+                    .unwrap_or(255);
+                run_overlay_update(&ui, controller.as_ref(), |c| c.set_opacity(opacity));
+            }
+        });
+    }
+    {
+        let controller = overlay_controller.clone();
+        let ui_weak = ui.as_weak();
+        ui.on_set_overlay_metric(move |index, selected| {
+            if let Some(ui) = ui_weak.upgrade() {
+                let metric = usize::try_from(index).ok().and_then(|i| overlay::MetricId::ALL.get(i).copied());
+                match metric {
+                    Some(metric) => run_overlay_update(&ui, controller.as_ref(), |c| {
+                        c.set_metric_selected(metric, selected)
+                    }),
+                    None => warn!(index, "overlay metric index out of range"),
+                }
+            }
+        });
+    }
+    {
+        let controller = overlay_controller.clone();
+        let ui_weak = ui.as_weak();
+        ui.on_probe_overlay_monitors(move || {
+            if let Some(ui) = ui_weak.upgrade() {
+                match controller.as_ref() {
+                    Some(controller) => match controller.available_monitors() {
+                        Ok(monitors) if !monitors.is_empty() => {
+                            let text = monitors
+                                .iter()
+                                .map(|m| {
+                                    format!(
+                                        "{}{} — {}x{} @{} DPI",
+                                        m.id,
+                                        if m.primary { " (primary)" } else { "" },
+                                        m.bounds.width,
+                                        m.bounds.height,
+                                        m.dpi_x
+                                    )
+                                })
+                                .collect::<Vec<_>>()
+                                .join("\n");
+                            ui.set_overlay_monitors_text(text.into());
+                        }
+                        Ok(_) => ui.set_overlay_monitors_text("No monitors reported.".into()),
+                        Err(error) => {
+                            warn!(%error, "overlay monitor enumeration failed");
+                            ui.set_overlay_monitors_text(format!("Unavailable: {error}").into());
+                        }
+                    },
+                    None => {
+                        ui.set_overlay_monitors_text("Overlay runtime unavailable.".into());
+                    }
+                }
+            }
+        });
+    }
+
 
     // DNS benchmark controls (Milestone 3). The benchmark runs on a
     // dedicated worker thread with its own lazily-created tokio runtime;
@@ -741,6 +858,10 @@ fn main() -> Result<()> {
     drop(recording_commands);
     if let Some(handle) = recording_thread_handle {
         let _ = handle.join();
+    }
+    // Stop the overlay window thread before the process exits.
+    if let Some(mut runtime) = overlay_runtime.take() {
+        runtime.shutdown();
     }
     info!("application event loop ended");
     result
@@ -1768,6 +1889,56 @@ fn sampling_mode_label(mode: SamplingMode) -> &'static str {
         SamplingMode::Idle => "Idle (10 s)",
         SamplingMode::Normal => "Normal (3 s)",
         SamplingMode::Gaming => "Gaming (1 s)",
+    }
+}
+
+fn overlay_opacity_percent(opacity: u8) -> i32 {
+    i32::from((u16::from(opacity) * 100 + 127) / 255)
+}
+
+fn apply_overlay_preferences(ui: &MainWindow, preferences: &overlay::OverlayPreferences) {
+    use overlay::MetricId;
+
+    ui.set_overlay_enabled(preferences.enabled);
+    ui.set_overlay_visible(preferences.visible);
+    ui.set_overlay_opacity_percent(overlay_opacity_percent(preferences.opacity));
+    let selected = |metric: MetricId| preferences.selected_metrics.contains(&metric);
+    ui.set_overlay_metric_cpu(selected(MetricId::CpuUtilization));
+    ui.set_overlay_metric_gpu(selected(MetricId::GpuUtilization));
+    ui.set_overlay_metric_ram(selected(MetricId::RamUsage));
+    ui.set_overlay_metric_vram(selected(MetricId::VramUsage));
+    ui.set_overlay_metric_cpu_temp(selected(MetricId::CpuTemperature));
+    ui.set_overlay_metric_gpu_temp(selected(MetricId::GpuTemperature));
+    ui.set_overlay_metric_fps(selected(MetricId::Fps));
+    let state = if preferences.enabled {
+        if preferences.visible {
+            "Overlay enabled and visible"
+        } else {
+            "Overlay enabled but hidden"
+        }
+    } else {
+        "Overlay disabled"
+    };
+    ui.set_overlay_status_text(state.into());
+}
+
+fn run_overlay_update<F>(ui: &MainWindow, controller: Option<&overlay::OverlayController>, update: F)
+where
+    F: FnOnce(&overlay::OverlayController) -> anyhow::Result<()>,
+{
+    let Some(controller) = controller else {
+        ui.set_overlay_status_text("Overlay runtime unavailable.".into());
+        return;
+    };
+    match update(controller) {
+        Ok(()) => match controller.preferences() {
+            Ok(preferences) => apply_overlay_preferences(ui, &preferences),
+            Err(error) => warn!(%error, "overlay preferences could not be re-read after update"),
+        },
+        Err(error) => {
+            warn!(%error, "overlay update failed");
+            ui.set_overlay_status_text(format!("Overlay update failed: {error}").into());
+        }
     }
 }
 
