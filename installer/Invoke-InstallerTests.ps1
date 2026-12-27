@@ -15,6 +15,7 @@ param(
 
 $ErrorActionPreference = 'Stop'
 New-Item -ItemType Directory -Force -Path $LogDir | Out-Null
+$LogDir = (Resolve-Path -LiteralPath $LogDir).Path  # absolute: the uninstaller may resolve relative /LOG paths differently
 $AppId = '{E72541E5-1C64-4455-AE82-8DA4EF533559}_is1'
 $AppName = 'TITAN Control'
 $installDir = Join-Path $env:LOCALAPPDATA 'Programs\TITAN Control'
