@@ -239,9 +239,9 @@ fn read_secure_boot_status() -> FirmwareStatus {
         Ok(None) => FirmwareStatus::Unavailable(
             "Secure Boot registry state value was not present".to_owned(),
         ),
-        Err(reason) => FirmwareStatus::Unavailable(format!(
-            "Secure Boot registry probe failed ({reason})"
-        )),
+        Err(reason) => {
+            FirmwareStatus::Unavailable(format!("Secure Boot registry probe failed ({reason})"))
+        }
     }
 }
 
