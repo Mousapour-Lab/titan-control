@@ -2350,13 +2350,6 @@ where
     }
 }
 
-fn csv_query_values(request: &CsvExportRequest) -> Vec<Value> {
-    let mut values = Vec::with_capacity(request.sensor_ids.len() + 2);
-    values.push(Value::Integer(request.range.start_inclusive_ms));
-    values.push(Value::Integer(request.range.end_exclusive_ms));
-    values.extend(request.sensor_ids.iter().cloned().map(Value::Text));
-    values
-}
 
 #[cfg(test)]
 mod tests {
