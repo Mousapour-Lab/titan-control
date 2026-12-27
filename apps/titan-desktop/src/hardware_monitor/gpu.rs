@@ -58,7 +58,11 @@ impl<B: NvmlBackend> GpuCollector<B> {
             )];
         }
 
-        let driver_version = self.backend.driver_version().ok().filter(|s| !s.trim().is_empty());
+        let driver_version = self
+            .backend
+            .driver_version()
+            .ok()
+            .filter(|s| !s.trim().is_empty());
 
         let count = match self.backend.device_count() {
             Ok(0) => {
@@ -118,8 +122,12 @@ impl<B: NvmlBackend> GpuCollector<B> {
                         sampled_at,
                     );
 
-                    let (vram_used_bytes, vram_total_bytes) =
-                        build_vram_readings(&id, raw.memory_used_bytes, raw.memory_total_bytes, sampled_at);
+                    let (vram_used_bytes, vram_total_bytes) = build_vram_readings(
+                        &id,
+                        raw.memory_used_bytes,
+                        raw.memory_total_bytes,
+                        sampled_at,
+                    );
 
                     let temperature_celsius = map_nvml_value(
                         &id,
@@ -330,11 +338,7 @@ fn unavailable_gpu_snapshot(
         core_clock_mhz: mk("clock", "GPU core clock", Unit::Megahertz),
         power_watts: mk("power", "GPU power", Unit::Watts),
         fan_speed_percent: mk("fan_percent", "GPU fan speed (%)", Unit::Percent),
-        fan_speed_rpm: mk(
-            "fan_rpm",
-            "GPU fan speed",
-            Unit::RevolutionsPerMinute,
-        ),
+        fan_speed_rpm: mk("fan_rpm", "GPU fan speed", Unit::RevolutionsPerMinute),
     }
 }
 
@@ -375,11 +379,7 @@ fn error_gpu_snapshot(
         core_clock_mhz: mk("clock", "GPU core clock", Unit::Megahertz),
         power_watts: mk("power", "GPU power", Unit::Watts),
         fan_speed_percent: mk("fan_percent", "GPU fan speed (%)", Unit::Percent),
-        fan_speed_rpm: mk(
-            "fan_rpm",
-            "GPU fan speed",
-            Unit::RevolutionsPerMinute,
-        ),
+        fan_speed_rpm: mk("fan_rpm", "GPU fan speed", Unit::RevolutionsPerMinute),
     }
 }
 

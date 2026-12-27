@@ -41,12 +41,11 @@ impl<B: BoardBiosBackend> BoardBiosCollector<B> {
             )
         };
 
-        let bios_status =
-            if raw.bios_version.is_some() || raw.bios_date.is_some() {
-                DeviceStatus::Available
-            } else {
-                DeviceStatus::Unavailable("BIOS version and date could not be read".to_owned())
-            };
+        let bios_status = if raw.bios_version.is_some() || raw.bios_date.is_some() {
+            DeviceStatus::Available
+        } else {
+            DeviceStatus::Unavailable("BIOS version and date could not be read".to_owned())
+        };
 
         BoardBiosSnapshot {
             board_device_id: BOARD_DEVICE_ID.to_owned(),
@@ -133,9 +132,9 @@ impl BoardBiosBackend for WindowsBoardBiosBackend {
         };
 
         if let Some(conn) = &self.wmi_conn {
-            if let Ok(rows) = conn.raw_query::<BaseBoardRow>(
-                "SELECT Manufacturer, Product FROM Win32_BaseBoard",
-            ) {
+            if let Ok(rows) =
+                conn.raw_query::<BaseBoardRow>("SELECT Manufacturer, Product FROM Win32_BaseBoard")
+            {
                 // Prefer the first row with a product so placeholder rows like
                 // "To be filled by O.E.M." don't eagerly mask hardware identity.
                 let chosen = rows
@@ -190,12 +189,10 @@ fn is_placeholder(value: &str) -> bool {
 }
 
 #[cfg(target_os = "windows")]
-fn wmi_computer_system_fallback(
-    conn: &wmi::WMIConnection,
-) -> (Option<String>, Option<String>) {
-    if let Ok(rows) = conn.raw_query::<ComputerSystemRow>(
-        "SELECT Manufacturer, Model FROM Win32_ComputerSystem",
-    ) {
+fn wmi_computer_system_fallback(conn: &wmi::WMIConnection) -> (Option<String>, Option<String>) {
+    if let Ok(rows) =
+        conn.raw_query::<ComputerSystemRow>("SELECT Manufacturer, Model FROM Win32_ComputerSystem")
+    {
         if let Some(row) = rows.first() {
             return (clean(row.manufacturer.clone()), clean(row.model.clone()));
         }
@@ -249,8 +246,7 @@ fn read_secure_boot_status() -> FirmwareStatus {
 #[cfg(target_os = "windows")]
 fn query_secure_boot_via_firmware_api() -> Result<FirmwareStatus, String> {
     use windows_sys::Win32::{
-        Foundation::GetLastError,
-        System::SystemInformation::GetFirmwareEnvironmentVariableW,
+        Foundation::GetLastError, System::SystemInformation::GetFirmwareEnvironmentVariableW,
     };
 
     // GUID variable name "{8BE4DF61-93CA-11D2-AA0D-00E098032B8C}" with null terminator.
@@ -258,7 +254,9 @@ fn query_secure_boot_via_firmware_api() -> Result<FirmwareStatus, String> {
         .encode_utf16()
         .chain(std::iter::once(0))
         .collect();
-    let guid: Vec<u16> = "8BE4DF61-93CA-11D2-AA0D-00E098032B8C".encode_utf16().collect();
+    let guid: Vec<u16> = "8BE4DF61-93CA-11D2-AA0D-00E098032B8C"
+        .encode_utf16()
+        .collect();
 
     let mut buffer = [0u8; 1];
     // SAFETY: pointers reference valid null-terminated name and non-null GUID,
@@ -300,9 +298,12 @@ fn query_secure_boot_via_registry() -> Result<Option<FirmwareStatus>, String> {
 
     let mut hkey = std::ptr::null_mut();
     // SAFETY: subkey is null-terminated and valid for the duration of the call.
-    let open_status = unsafe { RegOpenKeyExW(HKEY_LOCAL_MACHINE, subkey.as_ptr(), 0, KEY_READ, &mut hkey) };
+    let open_status =
+        unsafe { RegOpenKeyExW(HKEY_LOCAL_MACHINE, subkey.as_ptr(), 0, KEY_READ, &mut hkey) };
     if open_status != 0 {
-        return Err(format!("Registry Secure Boot probe failed to open key (status {open_status})"));
+        return Err(format!(
+            "Registry Secure Boot probe failed to open key (status {open_status})"
+        ));
     }
 
     let mut value_type: u32 = 0;
@@ -325,7 +326,9 @@ fn query_secure_boot_via_registry() -> Result<Option<FirmwareStatus>, String> {
     }
 
     if query_status != 0 {
-        return Err(format!("registry UEFISecureBootEnabled query failed (status {query_status})"));
+        return Err(format!(
+            "registry UEFISecureBootEnabled query failed (status {query_status})"
+        ));
     }
 
     Ok(Some(match data {
@@ -361,9 +364,7 @@ fn query_tpm_via_wmi() -> Result<bool, String> {
     let rows = conn
         .raw_query::<TpmRow>("SELECT IsActivated FROM Win32_Tpm")
         .map_err(|e| {
-            format!(
-                "Win32_Tpm query failed (class is in the MicrosoftTpm WMI namespace): {e}"
-            )
+            format!("Win32_Tpm query failed (class is in the MicrosoftTpm WMI namespace): {e}")
         })?;
     match rows.first() {
         Some(row) => Ok(row.is_activated.unwrap_or(false)),
@@ -417,7 +418,9 @@ mod tests {
                 bios_version: None,
                 bios_date: None,
                 firmware_mode: FirmwareMode::Unknown("registry probing unavailable".to_owned()),
-                secure_boot: FirmwareStatus::Unavailable("API and registry probes failed".to_owned()),
+                secure_boot: FirmwareStatus::Unavailable(
+                    "API and registry probes failed".to_owned(),
+                ),
                 tpm: FirmwareStatus::Unavailable("TPM query failed".to_owned()),
             },
         };

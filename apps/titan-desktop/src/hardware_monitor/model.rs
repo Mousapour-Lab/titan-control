@@ -2,8 +2,7 @@
 //! translation to [`crate::telemetry::TelemetrySnapshot`].
 
 use crate::telemetry::{
-    DeviceClass, DeviceInfo, DeviceStatus, SensorReading, TelemetrySnapshot,
-    Unit,
+    DeviceClass, DeviceInfo, DeviceStatus, SensorReading, TelemetrySnapshot, Unit,
 };
 use std::time::SystemTime;
 

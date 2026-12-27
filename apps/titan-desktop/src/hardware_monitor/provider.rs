@@ -102,9 +102,11 @@ where
 
         match result {
             Ok(report) => {
-                let snapshot = self
-                    .staleness
-                    .apply_to_snapshot(report.into_telemetry_snapshot(), sampled_at, "sample delayed");
+                let snapshot = self.staleness.apply_to_snapshot(
+                    report.into_telemetry_snapshot(),
+                    sampled_at,
+                    "sample delayed",
+                );
                 self.cache.update(snapshot.clone());
                 snapshot
             }
@@ -277,13 +279,8 @@ mod tests {
 
     #[test]
     fn composed_provider_produces_baseline_compatible_snapshot_without_nvml() {
-        let mut provider = HardwareMonitorProvider::new(
-            StubCpu,
-            StubNvml,
-            StubMemory,
-            StubBoard,
-            StubStorage,
-        );
+        let mut provider =
+            HardwareMonitorProvider::new(StubCpu, StubNvml, StubMemory, StubBoard, StubStorage);
         let snapshot = provider.collect(SystemTime::UNIX_EPOCH);
 
         // Baseline sensor IDs the UI looks up directly.
@@ -305,7 +302,11 @@ mod tests {
         assert!(matches!(gpu.status, ReadingStatus::Unavailable(_)));
 
         // Baseline-preserved Unsupported readings.
-        for sensor_id in ["cpu.temperature", "memory.temperature", "motherboard.temperature"] {
+        for sensor_id in [
+            "cpu.temperature",
+            "memory.temperature",
+            "motherboard.temperature",
+        ] {
             let reading = snapshot
                 .reading(sensor_id)
                 .unwrap_or_else(|| panic!("missing {sensor_id}"));
@@ -317,14 +318,21 @@ mod tests {
         }
 
         // Board identity uses the baseline device ID.
-        assert!(snapshot.devices.iter().any(|d| d.id == "motherboard:system"));
+        assert!(
+            snapshot
+                .devices
+                .iter()
+                .any(|d| d.id == "motherboard:system")
+        );
         assert!(snapshot.devices.iter().any(|d| d.id == "bios:system"));
 
         // Volume appears as its own storage-class device.
-        assert!(snapshot
-            .devices
-            .iter()
-            .any(|d| d.id == "volume:C:" && d.status == DeviceStatus::Available));
+        assert!(
+            snapshot
+                .devices
+                .iter()
+                .any(|d| d.id == "volume:C:" && d.status == DeviceStatus::Available)
+        );
 
         let _ = NvmlValue::<u32>::Ok(0); // keep import exercised on all targets
     }

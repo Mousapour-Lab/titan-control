@@ -201,9 +201,7 @@ pub fn compute_cpu_utilization(
 }
 
 fn clean_opt(value: Option<String>) -> Option<String> {
-    value
-        .map(|s| s.trim().to_owned())
-        .filter(|s| !s.is_empty())
+    value.map(|s| s.trim().to_owned()).filter(|s| !s.is_empty())
 }
 
 #[cfg(target_os = "windows")]
@@ -296,10 +294,8 @@ impl CpuBackend for WindowsCpuBackend {
             .wmi_conn
             .as_ref()
             .and_then(|conn| {
-                conn.raw_query::<ProcessorClockRow>(
-                    "SELECT CurrentClockSpeed FROM Win32_Processor",
-                )
-                .ok()
+                conn.raw_query::<ProcessorClockRow>("SELECT CurrentClockSpeed FROM Win32_Processor")
+                    .ok()
             })
             .and_then(|rows| rows.into_iter().filter_map(|r| r.current_clock_speed).max());
 

@@ -95,9 +95,7 @@ impl<B: StorageBackend> StorageCollector<B> {
 }
 
 fn clean(value: Option<String>) -> Option<String> {
-    value
-        .map(|s| s.trim().to_owned())
-        .filter(|s| !s.is_empty())
+    value.map(|s| s.trim().to_owned()).filter(|s| !s.is_empty())
 }
 
 fn build_storage_device(
@@ -451,7 +449,10 @@ mod tests {
         });
 
         let (_, _, _, volumes) = collector.collect(SystemTime::UNIX_EPOCH);
-        assert!(matches!(volumes[0].used_bytes.status, ReadingStatus::Error(_)));
+        assert!(matches!(
+            volumes[0].used_bytes.status,
+            ReadingStatus::Error(_)
+        ));
         assert_eq!(volumes[0].used_bytes.value, None);
     }
 }

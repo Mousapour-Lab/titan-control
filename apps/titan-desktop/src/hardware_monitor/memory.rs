@@ -96,8 +96,8 @@ pub fn build_memory_snapshot(sample: RawMemorySample, sampled_at: SystemTime) ->
             )
         }
         Ok(phys) if phys.available_bytes > phys.total_bytes => {
-            let reason =
-                "invalid Windows memory counters: available physical memory exceeds total".to_owned();
+            let reason = "invalid Windows memory counters: available physical memory exceeds total"
+                .to_owned();
             status = DeviceStatus::Error(reason.clone());
             (
                 validate_reading(

@@ -2,8 +2,8 @@
 
 use crate::{
     hardware_monitor::model::{
-        BoardBiosSnapshot, CpuSnapshot, FirmwareMode, FirmwareStatus, GpuSnapshot,
-        HardwareReport, MemorySnapshot, StorageDeviceSnapshot, VolumeSnapshot,
+        BoardBiosSnapshot, CpuSnapshot, FirmwareMode, FirmwareStatus, GpuSnapshot, HardwareReport,
+        MemorySnapshot, StorageDeviceSnapshot, VolumeSnapshot,
     },
     telemetry::{DeviceStatus, ReadingStatus, SensorReading, Unit},
 };
@@ -345,14 +345,23 @@ fn report_conversion_preserves_baseline_sensor_ids_and_devices() {
     }
 
     // Baseline-preserved Unsupported readings added by the adapter.
-    for sensor_id in ["memory.temperature", "motherboard.temperature", "motherboard.fan_rpm"] {
+    for sensor_id in [
+        "memory.temperature",
+        "motherboard.temperature",
+        "motherboard.fan_rpm",
+    ] {
         let reading = snapshot
             .reading(sensor_id)
             .unwrap_or_else(|| panic!("missing {sensor_id}"));
         assert!(matches!(reading.status, ReadingStatus::Unsupported(_)));
     }
 
-    assert!(snapshot.devices.iter().any(|d| d.id == "motherboard:system"));
+    assert!(
+        snapshot
+            .devices
+            .iter()
+            .any(|d| d.id == "motherboard:system")
+    );
     assert!(snapshot.devices.iter().any(|d| d.id == "bios:system"));
     assert!(snapshot.devices.iter().any(|d| d.id == "volume:C:"));
 
