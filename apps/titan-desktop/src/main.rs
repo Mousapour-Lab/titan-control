@@ -862,14 +862,15 @@ fn run_dns_worker(
             3,
         );
         match dns_store::save_current_shortlists(&shortlists) {
-            Ok(saved_classes) => status.push_str(&format!(
+            Ok(saved_classes) => {
+                status.push_str(&format!(
                 "Done — {} of {} probes across {} resolvers. Shortlist saved for {} filter classes; a quick retest re-measures instead of trusting stored values.",
                 run.completed_samples,
                 run.total_samples,
                 run.reports.len(),
-                saved_classes
-            ));
-            // Stage 3: also persist the full resolver report as a history
+                    saved_classes
+                ));
+                // Stage 3: also persist the full resolver report as a history
             // session (same database file; shortlist ownership stays with
             // dns_store). Runs on this worker thread, never the GUI thread.
             match history_store::open_current() {
@@ -886,6 +887,7 @@ fn run_dns_worker(
                 Err(error) => {
                     warn!(%error, "history database could not be opened for DNS session storage");
                 }
+            }
             }
             Err(error) => {
                 warn!(%error, "DNS shortlist could not be saved");
