@@ -73,24 +73,34 @@ jobs:
         run: |
           $ErrorActionPreference = 'Continue'
           New-Item -ItemType Directory -Force -Path logs | Out-Null
-          function Emit-Tail([string]$Title, [string]$Path) {
-            $lines = @(Get-Content -Path $Path -ErrorAction SilentlyContinue | Select-Object -Last 40)
-            $text = (($lines -join "`n") -replace '%', '%25' -replace "`r", '%0D' -replace "`n", '%0A')
-            if ($text.Length -gt 3500) { $text = $text.Substring($text.Length - 3500) }
-            Write-Output "::notice title=$Title::$text"
+          function Note([string]$Text) {
+            $t = ($Text -replace '%', '%25' -replace "`r", '%0D' -replace "`n", '%0A')
+            if ($t.Length -gt 3000) { $t = $t.Substring($t.Length - 3000) }
+            Write-Output "::notice title=innosetup-install::$t"
           }
-          choco --version | Tee-Object -FilePath logs/choco-innosetup.log
-          choco info innosetup --exact --version=$env:INNO_SETUP_VERSION 2>&1 | Tee-Object -FilePath logs/choco-info.log -Append
-          choco install innosetup --version=$env:INNO_SETUP_VERSION --yes --no-progress --force 2>&1 | Tee-Object -FilePath logs/choco-innosetup.log -Append
-          $chocoExit = $LASTEXITCODE
-          if ($chocoExit -ne 0) { Emit-Tail 'choco-innosetup-tail' 'logs/choco-innosetup.log'; throw "choco exit $chocoExit" }
-          $iscc = 'C:\Program Files (x86)\Inno Setup 6\ISCC.exe'
-          if (-not (Test-Path $iscc)) { throw "ISCC not found at $iscc" }
-          $ver = (Get-Item $iscc).VersionInfo.ProductVersion
-          Write-Host "ISCC product version: $ver"
-          if (-not $ver.StartsWith($env:INNO_SETUP_VERSION)) { throw "unexpected Inno Setup version $ver" }
-          "ISCC_PATH=$iscc" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
-          "INNO_VERSION_FOUND=$ver" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          try {
+            $c = Get-Command choco -ErrorAction SilentlyContinue
+            Note ("choco command: " + ($c | ForEach-Object { $_.Source }))
+            $v = & choco --version 2>&1 | Out-String
+            Note ("choco --version exit=$LASTEXITCODE output=" + $v)
+            $i = & choco info innosetup --exact --version=$env:INNO_SETUP_VERSION 2>&1 | Out-String
+            Note ("choco info exit=$LASTEXITCODE output=" + $i)
+            $o = & choco install innosetup --version=$env:INNO_SETUP_VERSION --yes --no-progress 2>&1 | Out-String
+            $code = $LASTEXITCODE
+            $o | Set-Content -Path logs/choco-innosetup.log -Encoding utf8
+            Note ("choco install exit=$code tail=" + (($o -split "`n") | Select-Object -Last 25 | Out-String))
+            if ($code -ne 0) { throw "choco install failed with exit $code" }
+            $iscc = 'C:\Program Files (x86)\Inno Setup 6\ISCC.exe'
+            if (-not (Test-Path $iscc)) { throw "ISCC not found at $iscc" }
+            $ver = (Get-Item $iscc).VersionInfo.ProductVersion
+            Note "ISCC product version: $ver"
+            if (-not $ver.StartsWith($env:INNO_SETUP_VERSION)) { throw "unexpected Inno Setup version $ver" }
+            "ISCC_PATH=$iscc" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+            "INNO_VERSION_FOUND=$ver" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          } catch {
+            Note ("INNO INSTALL FAILED: " + $_.Exception.Message + " | " + ($_ | Out-String))
+            exit 1
+          }
 
       - name: Stage application files
         shell: pwsh
