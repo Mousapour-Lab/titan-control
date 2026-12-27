@@ -46,6 +46,14 @@ jobs:
       - name: Initialize MSVC environment
         uses: ilammy/msvc-dev-cmd@v1
 
+      - name: Record toolchain versions
+        shell: pwsh
+        run: |
+          $v = (rustc -Vv | Out-String).Trim() -replace "`r", '' -replace "`n", ' | '
+          Write-Output "::notice title=toolchain::$v"
+          $c = (cargo -V | Out-String).Trim()
+          Write-Output "::notice title=cargo::$c"
+
       - name: Build release executable
         shell: pwsh
         run: |
@@ -67,6 +75,7 @@ jobs:
           $forbidden = $dlls | Where-Object { $_ -match '^(vcruntime140(_1)?|msvcp140(_[0-9a-z]+)?|vcomp140|concrt140|nvml|nvcuda|cudart64_\d+)\.dll$' }
           if ($forbidden) { throw "forbidden runtime imports: $($forbidden -join ', ')" }
           $dlls | Out-File -FilePath logs/imported-dlls.txt -Encoding utf8
+          Write-Output "::notice title=executable-imports::$($dlls -join ', ') (forbidden runtime imports: none)"
 
       - name: Install pinned Inno Setup
         shell: pwsh
