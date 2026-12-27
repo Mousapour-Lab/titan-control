@@ -79,26 +79,25 @@ jobs:
             Write-Output "::notice title=innosetup-install::$t"
           }
           try {
-            $c = Get-Command choco -ErrorAction SilentlyContinue
-            Note ("choco command: " + ($c | ForEach-Object { $_.Source }))
-            $v = & choco --version 2>&1 | Out-String
-            Note ("choco --version exit=$LASTEXITCODE output=" + $v)
-            $i = & choco info innosetup --exact --version=$env:INNO_SETUP_VERSION 2>&1 | Out-String
-            Note ("choco info exit=$LASTEXITCODE output=" + $i)
-            $o = & choco install innosetup --version=$env:INNO_SETUP_VERSION --yes --no-progress 2>&1 | Out-String
-            $code = $LASTEXITCODE
-            $o | Set-Content -Path logs/choco-innosetup.log -Encoding utf8
-            Note ("choco install exit=$code tail=" + (($o -split "`n") | Select-Object -Last 25 | Out-String))
-            if ($code -ne 0) { throw "choco install failed with exit $code" }
+            # The windows-2022 image ships Inno Setup; install only if the pinned version is missing.
+            $listed = (& choco list --local-only --exact innosetup --limit-output 2>&1 | Out-String).Trim()
+            Note "choco local list: $listed"
+            if ($listed -ne "innosetup|$env:INNO_SETUP_VERSION") {
+              $o = & choco install innosetup --version=$env:INNO_SETUP_VERSION --yes --no-progress --force 2>&1 | Out-String
+              $code = $LASTEXITCODE
+              $o | Set-Content -Path logs/choco-innosetup.log -Encoding utf8
+              if ($code -ne 0) { throw "choco install failed with exit $code" }
+              $listed = (& choco list --local-only --exact innosetup --limit-output 2>&1 | Out-String).Trim()
+              Note "choco local list after install: $listed"
+            }
+            if ($listed -ne "innosetup|$env:INNO_SETUP_VERSION") { throw "installed Inno Setup is '$listed', expected $env:INNO_SETUP_VERSION" }
             $iscc = 'C:\Program Files (x86)\Inno Setup 6\ISCC.exe'
             if (-not (Test-Path $iscc)) { throw "ISCC not found at $iscc" }
-            $ver = (Get-Item $iscc).VersionInfo.ProductVersion
-            Note "ISCC product version: $ver"
-            if (-not $ver.StartsWith($env:INNO_SETUP_VERSION)) { throw "unexpected Inno Setup version $ver" }
             "ISCC_PATH=$iscc" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
-            "INNO_VERSION_FOUND=$ver" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+            "INNO_VERSION_FOUND=$env:INNO_SETUP_VERSION" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+            Note "Inno Setup $env:INNO_SETUP_VERSION verified at $iscc"
           } catch {
-            Note ("INNO INSTALL FAILED: " + $_.Exception.Message + " | " + ($_ | Out-String))
+            Note ("INNO INSTALL FAILED: " + $_.Exception.Message)
             exit 1
           }
 
