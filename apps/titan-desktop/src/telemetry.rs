@@ -163,10 +163,7 @@ impl SensorReading {
                 timestamp,
                 format!("provider reported an out-of-range percentage of {value:.1}%"),
             ),
-            Unit::Bytes
-            | Unit::Megahertz
-            | Unit::Watts
-            | Unit::RevolutionsPerMinute
+            Unit::Bytes | Unit::Megahertz | Unit::Watts | Unit::RevolutionsPerMinute
                 if value < 0.0 =>
             {
                 Self::error(
@@ -331,7 +328,9 @@ mod tests {
             SystemTime::UNIX_EPOCH,
         );
         assert_eq!(reading.value, None);
-        assert!(matches!(&reading.status, ReadingStatus::Unavailable(reason) if reason.contains("sentinel")));
+        assert!(
+            matches!(&reading.status, ReadingStatus::Unavailable(reason) if reason.contains("sentinel"))
+        );
     }
 
     #[test]

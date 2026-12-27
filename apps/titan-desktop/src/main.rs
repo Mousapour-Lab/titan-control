@@ -37,7 +37,9 @@ fn main() -> Result<()> {
     let initial_theme = config.theme_id();
     info!(language = %config.language, start_minimized = config.start_minimized, theme = initial_theme.as_str(), "configuration loaded");
     if config.launch_at_startup {
-        warn!("launch-at-startup preference is stored but applying OS startup registration is not implemented in this milestone");
+        warn!(
+            "launch-at-startup preference is stored but applying OS startup registration is not implemented in this milestone"
+        );
     }
     let config_path = AppConfig::default_path().context("could not determine config path")?;
 
@@ -280,17 +282,29 @@ fn install_panic_hook(log_path: std::path::PathBuf) {
 
 fn page_subtitle(page: Page) -> &'static str {
     match page {
-        Page::Overview => "Live system snapshot from the read-only provider — nothing here is simulated.",
+        Page::Overview => {
+            "Live system snapshot from the read-only provider — nothing here is simulated."
+        }
         Page::Hardware => "Discovered devices and provider-reported sensor readings.",
         Page::Gaming => "Game detection and library are planned; no process is touched today.",
-        Page::Performance => "Frame-time analysis is planned; unsupported metrics stay unsupported.",
-        Page::CoolingGpu => "Read-only GPU and cooling telemetry. Controls are prohibited in this stage.",
-        Page::Network => "Network usage and DNS benchmarking are planned. No DNS changes are ever made silently.",
+        Page::Performance => {
+            "Frame-time analysis is planned; unsupported metrics stay unsupported."
+        }
+        Page::CoolingGpu => {
+            "Read-only GPU and cooling telemetry. Controls are prohibited in this stage."
+        }
+        Page::Network => {
+            "Network usage and DNS benchmarking are planned. No DNS changes are ever made silently."
+        }
         Page::Overlay => "A lightweight in-game overlay is planned. No injection is used.",
         Page::Recording => "Real recording is planned. Nothing is being captured today.",
-        Page::System => "Preferences and approved system actions. Sensitive actions will require confirmation.",
+        Page::System => {
+            "Preferences and approved system actions. Sensitive actions will require confirmation."
+        }
         Page::History => "Persistent history is planned (SQLite roadmap). Nothing is stored yet.",
-        Page::Settings => "Theme, language and stored preferences. Theme applies instantly and persists.",
+        Page::Settings => {
+            "Theme, language and stored preferences. Theme applies instantly and persists."
+        }
     }
 }
 
@@ -306,7 +320,10 @@ fn initialize_logging() -> Result<()> {
                     std::fs::create_dir_all(parent)?;
                 }
                 rotate_log_if_needed(&path, LOG_ROTATION_BYTES);
-                std::fs::OpenOptions::new().create(true).append(true).open(&path)
+                std::fs::OpenOptions::new()
+                    .create(true)
+                    .append(true)
+                    .open(&path)
             })();
             match opened {
                 Ok(file) => {
@@ -314,7 +331,9 @@ fn initialize_logging() -> Result<()> {
                     Some(Arc::new(std::sync::Mutex::new(file)))
                 }
                 Err(error) => {
-                    eprintln!("TITAN Control: could not open log file ({error}); logging to stderr only");
+                    eprintln!(
+                        "TITAN Control: could not open log file ({error}); logging to stderr only"
+                    );
                     None
                 }
             }
@@ -391,8 +410,7 @@ fn apply_snapshot(ui: &MainWindow, snapshot: &TelemetrySnapshot, is_stale: bool)
     // temperature formatter applies the zero-sentinel guard: a provider
     // that still reports 0 °C as Valid is shown as Unavailable, never 0 °C.
     let temperature = snapshot.readings.iter().find(|reading| {
-        reading.device_id.starts_with("gpu:")
-            && reading.display_name == "GPU core temperature"
+        reading.device_id.starts_with("gpu:") && reading.display_name == "GPU core temperature"
     });
     let (temperature_value, temperature_status) = format_temperature(temperature);
     ui.set_gpu_temperature_value(temperature_value.into());
