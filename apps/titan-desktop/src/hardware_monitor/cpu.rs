@@ -29,7 +29,7 @@ pub struct CpuDynamicSample {
     pub current_clock_mhz: Option<u32>,
 }
 
-pub trait CpuBackend: Send {
+pub trait CpuBackend {
     fn static_info(&mut self) -> CpuStaticInfo;
     fn sample_dynamic(&mut self) -> CpuDynamicSample;
 }

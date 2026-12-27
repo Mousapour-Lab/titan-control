@@ -36,7 +36,7 @@ pub struct RawVolume {
     pub free_bytes: Option<u64>,
 }
 
-pub trait StorageBackend: Send {
+pub trait StorageBackend {
     fn physical_devices(&mut self) -> Result<Vec<RawStorageDevice>, String>;
     fn volumes(&mut self) -> Result<Vec<RawVolume>, String>;
 }

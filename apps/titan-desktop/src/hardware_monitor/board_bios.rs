@@ -18,7 +18,7 @@ pub struct RawBoardBiosSample {
     pub tpm: FirmwareStatus,
 }
 
-pub trait BoardBiosBackend: Send {
+pub trait BoardBiosBackend {
     fn sample(&mut self) -> RawBoardBiosSample;
 }
 
@@ -31,7 +31,7 @@ impl<B: BoardBiosBackend> BoardBiosCollector<B> {
         Self { backend }
     }
 
-    pub fn collect(&mut self, sampled_at: SystemTime) -> BoardBiosSnapshot {
+    pub fn collect(&mut self, _sampled_at: SystemTime) -> BoardBiosSnapshot {
         let raw = self.backend.sample();
         let board_status = if raw.board_manufacturer.is_some() || raw.board_model.is_some() {
             DeviceStatus::Available
@@ -202,11 +202,16 @@ fn wmi_computer_system_fallback(conn: &wmi::WMIConnection) -> (Option<String>, O
 
 #[cfg(target_os = "windows")]
 fn read_firmware_mode() -> FirmwareMode {
-    use windows_sys::Win32::System::SystemInformation::{
-        FIRMWARE_TYPE_BIOS, FIRMWARE_TYPE_UEFI, FIRMWARE_TYPE_UNKNOWN, GetFirmwareType,
-    };
+    use windows_sys::Win32::System::SystemInformation::{FIRMWARE_TYPE, GetFirmwareType};
 
-    let mut firmware_type = FIRMWARE_TYPE_UNKNOWN;
+    // Documented FIRMWARE_TYPE values (winbase.h): 0 = unknown,
+    // 1 = BIOS (legacy), 2 = UEFI. windows-sys 0.101 does not expose
+    // named constants for these, so compare against the documented values.
+    const FIRMWARE_TYPE_UNKNOWN_VALUE: FIRMWARE_TYPE = 0;
+    const FIRMWARE_TYPE_BIOS_VALUE: FIRMWARE_TYPE = 1;
+    const FIRMWARE_TYPE_UEFI_VALUE: FIRMWARE_TYPE = 2;
+
+    let mut firmware_type: FIRMWARE_TYPE = FIRMWARE_TYPE_UNKNOWN_VALUE;
     // SAFETY: `firmware_type` is a valid writable FIRMWARE_TYPE for the call.
     let ok = unsafe { GetFirmwareType(&mut firmware_type) };
     if ok == 0 {
@@ -215,8 +220,8 @@ fn read_firmware_mode() -> FirmwareMode {
         );
     }
     match firmware_type {
-        FIRMWARE_TYPE_UEFI => FirmwareMode::Uefi,
-        FIRMWARE_TYPE_BIOS => FirmwareMode::LegacyBios,
+        FIRMWARE_TYPE_UEFI_VALUE => FirmwareMode::Uefi,
+        FIRMWARE_TYPE_BIOS_VALUE => FirmwareMode::LegacyBios,
         _ => FirmwareMode::Unknown(format!(
             "GetFirmwareType returned undetermined firmware type {firmware_type}"
         )),
@@ -225,60 +230,19 @@ fn read_firmware_mode() -> FirmwareMode {
 
 #[cfg(target_os = "windows")]
 fn read_secure_boot_status() -> FirmwareStatus {
-    // Primary: Win32 API GetFirmwareEnvironmentVariableW with the SecureBoot variable.
-    // Registry is a documented fallback when the API is inaccessible.
-    match query_secure_boot_via_firmware_api() {
-        Ok(status) => status,
-        Err(api_error) => match query_secure_boot_via_registry() {
-            Ok(Some(status)) => status,
-            Ok(None) => FirmwareStatus::Unavailable(format!(
-                "Secure Boot primary API failed ({api_error}), and the fallback \
-                 registry value was not present"
-            )),
-            Err(reg_error) => FirmwareStatus::Unavailable(format!(
-                "Secure Boot primary API failed ({api_error}); fallback registry \
-                 probe also failed ({reg_error})"
-            )),
-        },
-    }
-}
-
-#[cfg(target_os = "windows")]
-fn query_secure_boot_via_firmware_api() -> Result<FirmwareStatus, String> {
-    use windows_sys::Win32::{
-        Foundation::GetLastError, System::SystemInformation::GetFirmwareEnvironmentVariableW,
-    };
-
-    // GUID variable name "{8BE4DF61-93CA-11D2-AA0D-00E098032B8C}" with null terminator.
-    let var_name: Vec<u16> = "{8BE4DF61-93CA-11D2-AA0D-00E098032B8C}"
-        .encode_utf16()
-        .chain(std::iter::once(0))
-        .collect();
-    let guid: Vec<u16> = "8BE4DF61-93CA-11D2-AA0D-00E098032B8C"
-        .encode_utf16()
-        .collect();
-
-    let mut buffer = [0u8; 1];
-    // SAFETY: pointers reference valid null-terminated name and non-null GUID,
-    // and buffer is writable for the duration of the call.
-    let bytes = unsafe {
-        GetFirmwareEnvironmentVariableW(var_name.as_ptr(), guid.as_ptr(), buffer.as_mut_ptr(), 1)
-    };
-    if bytes == 0 {
-        // SAFETY: GetLastError is called immediately after the failed Win32 API call.
-        let err = unsafe { GetLastError() };
-        return Err(format!(
-            "GetFirmwareEnvironmentVariableW failed with Win32 error {err}"
-        ));
-    }
-
-    Ok(match buffer[0] {
-        1 => FirmwareStatus::Enabled(None),
-        0 => FirmwareStatus::Disabled(None),
-        other => FirmwareStatus::Unavailable(format!(
-            "unexpected Secure Boot variable byte value {other}"
+    // Reads the documented Secure Boot state value written by Windows:
+    // HKLM\SYSTEM\CurrentControlSet\Control\SecureBoot\State
+    //     UEFISecureBootEnabled (REG_DWORD: 1 = enabled, 0 = disabled).
+    // Any failure is reported honestly as Unavailable.
+    match query_secure_boot_via_registry() {
+        Ok(Some(status)) => status,
+        Ok(None) => FirmwareStatus::Unavailable(
+            "Secure Boot registry state value was not present".to_owned(),
+        ),
+        Err(reason) => FirmwareStatus::Unavailable(format!(
+            "Secure Boot registry probe failed ({reason})"
         )),
-    })
+    }
 }
 
 #[cfg(target_os = "windows")]
@@ -315,7 +279,7 @@ fn query_secure_boot_via_registry() -> Result<Option<FirmwareStatus>, String> {
             hkey,
             value_name.as_ptr(),
             std::ptr::null(),
-            Some(&mut value_type),
+            &mut value_type,
             &mut data as *mut u32 as *mut u8,
             &mut data_bytes,
         )
