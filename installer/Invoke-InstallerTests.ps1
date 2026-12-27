@@ -48,9 +48,19 @@ function Test-Step([string]$Name, [scriptblock]$Body) {
   }
 }
 
+function Emit-Note([string]$Title, [string]$Text) {
+  $t = ($Text -replace '%', '%25' -replace "`r", '%0D' -replace "`n", '%0A')
+  if ($t.Length -gt 3500) { $t = $t.Substring($t.Length - 3500) }
+  Write-Output "::notice title=$Title::$t"
+}
+
 function Invoke-Setup([string]$Path, [string[]]$Extra, [string]$LogName) {
   $args = @('/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', '/SP-', "/LOG=$(Join-Path $LogDir $LogName)") + $Extra
   $p = Start-Process -FilePath $Path -ArgumentList $args -Wait -PassThru
+  if ($p.ExitCode -ne 0) {
+    $log = Join-Path $LogDir $LogName
+    if (Test-Path $log) { Emit-Note "log-tail-$LogName" ((Get-Content $log -Tail 40) -join "`n") }
+  }
   return $p.ExitCode
 }
 
@@ -223,6 +233,7 @@ $env_info = [pscustomobject]@{
 }
 
 $failed = @($results | Where-Object { $_.status -eq 'FAIL' }).Count
+Emit-Note 'installer-test-summary' (($results | ForEach-Object { "$($_.status) $($_.name): $($_.detail)" }) -join "`n")
 $summary = [pscustomobject]@{
   total = $results.Count
   passed = $results.Count - $failed
