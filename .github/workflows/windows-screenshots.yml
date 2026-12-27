@@ -254,6 +254,12 @@ jobs:
             $scale = $script:dpiScale
             $x = [int][math]::Round($LogicalX * $scale)
             $y = [int][math]::Round($LogicalY * $scale)
+            # Ensure the TITAN window is foreground and settled before clicking;
+            # a click into a background/just-resized window can be lost.
+            try {
+              [void][TitanWin]::SetForegroundWindow($script:window)
+              Start-Sleep -Milliseconds 700
+            } catch {}
             $sent = [TitanWin]::ClickClientPoint($script:window, $x, $y)
             $result = [ordered]@{
               page = $Page
@@ -274,6 +280,12 @@ jobs:
                     $_ -match ('"page"\s*:\s*"' + [regex]::Escape($Page) + '"') -and $_ -match '"message"\s*:\s*"navigation changed"'
                   } | Select-Object -Last 1
                   if ($line) { $result.confirmed = $true; $result.log_line = $line; break }
+                }
+                # One retry click halfway through the wait: the first click can
+                # land while the freshly resized window is still settling.
+                if ($i -eq 9) {
+                  try { [void][TitanWin]::SetForegroundWindow($script:window); Start-Sleep -Milliseconds 400 } catch {}
+                  $null = [TitanWin]::ClickClientPoint($script:window, $x, $y)
                 }
               }
             }
@@ -675,6 +687,29 @@ jobs:
             if ($status -ne 'passed') {
               Write-Output "::error title=probe-screenshot-$($shot.Name)::$detail"
             }
+          }
+
+      - name: Publish app log diagnostics
+        if: always()
+        shell: pwsh
+        run: |
+          $appLogPath = Join-Path $env:GITHUB_WORKSPACE 'probe-output/app-stderr.log'
+          if (Test-Path $appLogPath) {
+            $lines = @(Get-Content -Path $appLogPath -ErrorAction SilentlyContinue)
+            $count = $lines.Count
+            Write-Output "::notice title=probe-applog-size::app-stderr.log lines=$count"
+            $tail = $lines | Select-Object -Last 6
+            $index = 0
+            foreach ($line in $tail) {
+              $clean = ($line -replace '[%\r\n]', ' ').Trim()
+              if ($clean.Length -gt 420) { $clean = $clean.Substring(0, 420) }
+              if ($clean) { Write-Output "::error title=probe-applog-line$index::$clean" }
+              $index++
+            }
+            $navLines = @($lines | Where-Object { $_ -match 'navigation changed' })
+            Write-Output "::notice title=probe-applog-navigation::navigation-changed lines=$($navLines.Count)"
+          } else {
+            Write-Output "::error title=probe-applog-missing::probe-output/app-stderr.log does not exist"
           }
 
       - name: Upload probe evidence
