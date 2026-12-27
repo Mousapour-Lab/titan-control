@@ -632,6 +632,36 @@ jobs:
           # Explicit final status: diagnostics such as query user never determine this code.
           exit [int]$m.probe_exit_code
 
+      # Surface every non-passing probe step as a workflow annotation so the
+      # failure reason is visible via the API without downloading artifacts.
+      - name: Publish probe step summary
+        if: always()
+        shell: pwsh
+        run: |
+          $manifestPath = Join-Path $env:GITHUB_WORKSPACE 'probe-output/probe-manifest.json'
+          if (-not (Test-Path $manifestPath)) {
+            Write-Output "::error title=probe-manifest::probe-manifest.json is missing; the probe step failed before writing its manifest."
+            exit 0
+          }
+          $manifest = Get-Content -Path $manifestPath -Raw | ConvertFrom-Json
+          Add-Content -Path $env:GITHUB_STEP_SUMMARY -Value "## GUI probe (commit $env:GITHUB_SHA)"
+          foreach ($step in $manifest.steps.PSObject.Properties) {
+            $status = $step.Value.status
+            $detail = $step.Value.detail
+            Add-Content -Path $env:GITHUB_STEP_SUMMARY -Value "- **$($step.Name)**: $status — $detail"
+            if ($status -ne 'passed') {
+              Write-Output "::error title=probe-step-$($step.Name)::$detail"
+            }
+          }
+          foreach ($shot in $manifest.screenshots.PSObject.Properties) {
+            $status = $shot.Value.status
+            $detail = $shot.Value.detail
+            Add-Content -Path $env:GITHUB_STEP_SUMMARY -Value "- screenshot **$($shot.Name)**: $status — $detail"
+            if ($status -ne 'passed') {
+              Write-Output "::error title=probe-screenshot-$($shot.Name)::$detail"
+            }
+          }
+
       - name: Upload probe evidence
         if: always()
         uses: actions/upload-artifact@v4
