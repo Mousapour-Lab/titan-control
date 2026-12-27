@@ -10,7 +10,7 @@ pub trait HardwareProvider {
 pub fn create_platform_provider() -> Box<dyn HardwareProvider> {
     #[cfg(target_os = "windows")]
     {
-        Box::new(crate::providers::windows::WindowsProvider::new())
+        Box::new(crate::hardware_monitor::WindowsHardwareMonitorProvider::new())
     }
     #[cfg(not(target_os = "windows"))]
     {

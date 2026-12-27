@@ -3,6 +3,7 @@
 mod config;
 mod dns_benchmark;
 mod dns_store;
+mod hardware_monitor;
 mod provider;
 mod providers;
 mod scheduler;
