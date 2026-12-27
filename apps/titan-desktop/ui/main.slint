@@ -984,6 +984,8 @@ component GamingPage inherits Rectangle {
 }
 
 component PerformancePage inherits Rectangle {
+    in property <string> performance-status-text;
+
     ScrollView {
         x: 0px;
         y: 0px;
@@ -998,9 +1000,17 @@ component PerformancePage inherits Rectangle {
 
         FeatureHero {
             title: "Performance";
-            description: "FPS, frame-time and benchmark analysis — planned. Until a verified frame provider is integrated, every frame metric stays Unsupported instead of being estimated.";
-            badge-text: "PLANNED";
-            badge-kind: 0;
+            description: "Capture core integrated (frame metrics, percentiles, CPU/GPU correlation). No verified PresentMon adapter exists in this build, so every frame metric stays Unsupported instead of being estimated.";
+            badge-text: "PROVIDER UNSUPPORTED";
+            badge-kind: 2;
+        }
+
+        Text {
+            text: root.performance-status-text;
+            color: ThemeTokens.text-muted;
+            font-size: 11px;
+            wrap: word-wrap;
+            overflow: clip;
         }
 
         HorizontalLayout {
@@ -1760,6 +1770,7 @@ export component MainWindow inherits Window {
     in-out property <[DnsResultRow]> dns-rows;
     in-out property <string> network-adapters-text: "Network adapters: sampling not started yet.";
     in-out property <string> gaming-status-text: "Game detection starting…";
+    in-out property <string> performance-status-text: "Frame capture: Unsupported — no verified frame provider adapter is integrated yet.";
 
     callback navigate(int);
     callback apply-theme(int);
@@ -2088,6 +2099,7 @@ export component MainWindow inherits Window {
                         width: parent.width;
                         height: parent.height;
                         visible: root.active-page == 3;
+                        performance-status-text: root.performance-status-text;
                     }
 
                     CoolingGpuPage {

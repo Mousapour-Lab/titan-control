@@ -8,6 +8,7 @@ mod hardware_monitor;
 mod history;
 mod history_store;
 mod network_monitor;
+mod performance;
 mod provider;
 mod providers;
 mod scheduler;
@@ -256,11 +257,17 @@ fn main() -> Result<()> {
     // own thread (2 s cadence). Session events flow into the Stage 3
     // history database through HistoryGameSessionSink; the Performance
     // sink stays a documented no-op until Stage 5 wires the real adapter.
+    // Performance (Stage 5): latest capture report produced by the gaming
+    // performance sink; the UI timer only reads it. With the current
+    // UnverifiedPresentMonSource every report is honestly Unsupported.
+    let performance_report_state: Arc<Mutex<Option<performance::SessionReport>>> =
+        Arc::new(Mutex::new(None));
     let gaming_mailbox: Arc<Mutex<Option<Arc<gaming::integration::GamingStatusSnapshot>>>> =
         Arc::new(Mutex::new(None));
     {
         let mailbox = Arc::clone(&gaming_mailbox);
         let history_for_sink = history_worker.clone();
+        let performance_for_sink = Arc::clone(&performance_report_state);
         let spawned = std::thread::Builder::new()
             .name("titan-gaming".to_owned())
             .spawn(move || {
@@ -283,7 +290,7 @@ fn main() -> Result<()> {
                     provider,
                     Box::new(gaming::library::StdPathChecker),
                     gaming::library::GameLibrary::new(),
-                    Box::new(gaming::integration::NoopPerformanceSink),
+                    Box::new(PerformanceCaptureSink::new(performance_for_sink)),
                     history_sink,
                 );
                 match (
@@ -400,6 +407,7 @@ fn main() -> Result<()> {
     let network_timer_mailbox = Arc::clone(&network_mailbox);
     let history_timer_worker = history_worker.clone();
     let gaming_timer_mailbox = Arc::clone(&gaming_mailbox);
+    let performance_timer_state = Arc::clone(&performance_report_state);
     let gaming_timer_worker = Arc::clone(&worker);
     let gaming_timer_restore = Rc::clone(&gaming_auto_restore);
     let mut history_ready_logged = false;
@@ -570,6 +578,21 @@ fn main() -> Result<()> {
                         info!(?previous_mode, "adaptive sampling: game session ended, mode restored");
                     }
                 }
+            }
+        }
+
+        // Performance (Stage 5): surface the latest capture report. Until a
+        // verified frame provider exists this is always the Unsupported
+        // report summary — never estimated FPS/frametime numbers.
+        {
+            let latest = match performance_timer_state.lock() {
+                Ok(slot) => slot.as_ref().map(|report| report.summary_text()),
+                Err(_) => None,
+            };
+            if let Some(text) = latest
+                && let Some(ui) = ui_weak.upgrade()
+            {
+                ui.set_performance_status_text(text.into());
             }
         }
 
@@ -1429,6 +1452,88 @@ impl gaming::process::ProcessDiscoveryProvider for NullGamingProvider {
         _key: &gaming::process::ProcessKey,
     ) -> gaming::process::ProcessLiveness {
         gaming::process::ProcessLiveness::ExitedOrReused
+    }
+}
+
+/// Receives validated game targets from the gaming engine and attempts to
+/// start a performance capture session for each new one. The only capture
+/// source in this build is `UnverifiedPresentMonSource`, so every attempt
+/// ends in an honest Unsupported report (stored for the Performance page)
+/// instead of invented frame metrics. Runs on the gaming thread.
+struct PerformanceCaptureSink {
+    latest_report: Arc<Mutex<Option<performance::SessionReport>>>,
+    attempted_sessions: Mutex<std::collections::HashSet<String>>,
+    next_session_id: std::sync::atomic::AtomicU64,
+}
+
+impl PerformanceCaptureSink {
+    fn new(latest_report: Arc<Mutex<Option<performance::SessionReport>>>) -> Self {
+        Self {
+            latest_report,
+            attempted_sessions: Mutex::new(std::collections::HashSet::new()),
+            next_session_id: std::sync::atomic::AtomicU64::new(1),
+        }
+    }
+}
+
+impl gaming::integration::PerformanceIntegrationSink for PerformanceCaptureSink {
+    fn update_active_targets(&self, targets: &[gaming::integration::PerformanceTargetProcess]) {
+        for target in targets {
+            {
+                let Ok(mut attempted) = self.attempted_sessions.lock() else {
+                    continue;
+                };
+                if !attempted.insert(target.session_id.clone()) {
+                    continue;
+                }
+            }
+            let Some(started_secs) = target.process.start_time_unix_secs else {
+                tracing::debug!(
+                    game = %target.display_name,
+                    "performance capture skipped: process start time unknown"
+                );
+                continue;
+            };
+            let created_at = SystemTime::UNIX_EPOCH + Duration::from_secs(started_secs);
+            let identity = match performance::ProcessIdentity::new(target.process.pid, created_at) {
+                Ok(identity) => identity,
+                Err(error) => {
+                    warn!(%error, game = %target.display_name, "performance capture identity rejected");
+                    continue;
+                }
+            };
+            let session_id = self
+                .next_session_id
+                .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            let mut source = performance::UnverifiedPresentMonSource;
+            match performance::begin_capture(&mut source, session_id, identity) {
+                performance::CaptureStartResult::Unsupported(report) => {
+                    info!(
+                        game = %target.display_name,
+                        summary = %report.summary_text(),
+                        "performance capture is Unsupported (no verified PresentMon adapter)"
+                    );
+                    if let Ok(mut slot) = self.latest_report.lock() {
+                        *slot = Some(report);
+                    }
+                }
+                performance::CaptureStartResult::Failed(report) => {
+                    warn!(
+                        game = %target.display_name,
+                        summary = %report.summary_text(),
+                        "performance capture start failed"
+                    );
+                    if let Ok(mut slot) = self.latest_report.lock() {
+                        *slot = Some(report);
+                    }
+                }
+                performance::CaptureStartResult::Started(_session) => {
+                    // Unreachable with UnverifiedPresentMonSource; a future
+                    // verified source must drive next_event from a worker.
+                    warn!("performance capture unexpectedly started without a frame-event reader");
+                }
+            }
+        }
     }
 }
 
