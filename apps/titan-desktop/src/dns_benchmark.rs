@@ -14,15 +14,15 @@ use std::{
     collections::HashSet,
     net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr},
     sync::{
-        atomic::{AtomicBool, AtomicUsize, Ordering as AtomicOrdering},
         Arc,
+        atomic::{AtomicBool, AtomicUsize, Ordering as AtomicOrdering},
     },
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
     net::{TcpStream, UdpSocket},
-    sync::{mpsc, Semaphore},
+    sync::{Semaphore, mpsc},
     task::JoinSet,
     time::timeout,
 };
@@ -40,13 +40,11 @@ pub const GLOBAL_TEST_HOSTNAMES: &[&str] = &[
     "wikipedia.org",
 ];
 
-pub const DNS_PRIVACY_NOTICE: &str =
-    "Benchmark فقط hostnameهای ثابت آزمایشی را به Resolverهای انتخاب‌شده Query می‌کند. \
+pub const DNS_PRIVACY_NOTICE: &str = "Benchmark فقط hostnameهای ثابت آزمایشی را به Resolverهای انتخاب‌شده Query می‌کند. \
      DNS کلاسیک UDP/TCP رمزنگاری یا احراز هویت نمی‌شود و شبکه ممکن است آن را Intercept کند. \
      این آزمایش Ping سرور بازی را اندازه نمی‌گیرد و DNS ویندوز را تغییر نمی‌دهد.";
 
-pub const R6_EU_PROFILE_NOTE: &str =
-    "این پروفایل فقط DNS Lookup نام‌هایی را اندازه می‌گیرد که از منبع رسمی Ubisoft تأیید شده‌اند. \
+pub const R6_EU_PROFILE_NOTE: &str = "این پروفایل فقط DNS Lookup نام‌هایی را اندازه می‌گیرد که از منبع رسمی Ubisoft تأیید شده‌اند. \
      این نتیجه Ping سرور Match، انتخاب منطقهٔ بازی یا تضمین کاهش Ping نیست.";
 
 pub const PROVIDERS_NEEDING_ENDPOINT_REVIEW: &[&str] = &[
@@ -175,10 +173,22 @@ pub static DNS_CATALOG: &[ResolverProfile] = &[
         Some("https://developers.cloudflare.com/1.1.1.1/ip-addresses/"),
         "Seed endpoint; review current official documentation before marking verified.",
         &[
-            ServerSeed { id: "v4-primary", ip: "1.1.1.1" },
-            ServerSeed { id: "v4-secondary", ip: "1.0.0.1" },
-            ServerSeed { id: "v6-primary", ip: "2606:4700:4700::1111" },
-            ServerSeed { id: "v6-secondary", ip: "2606:4700:4700::1001" },
+            ServerSeed {
+                id: "v4-primary",
+                ip: "1.1.1.1"
+            },
+            ServerSeed {
+                id: "v4-secondary",
+                ip: "1.0.0.1"
+            },
+            ServerSeed {
+                id: "v6-primary",
+                ip: "2606:4700:4700::1111"
+            },
+            ServerSeed {
+                id: "v6-secondary",
+                ip: "2606:4700:4700::1001"
+            },
         ]
     ),
     profile!(
@@ -192,10 +202,22 @@ pub static DNS_CATALOG: &[ResolverProfile] = &[
         Some("https://developers.cloudflare.com/1.1.1.1/ip-addresses/"),
         "Security-profile seed; filtering behavior requires current official-source review.",
         &[
-            ServerSeed { id: "v4-primary", ip: "1.1.1.2" },
-            ServerSeed { id: "v4-secondary", ip: "1.0.0.2" },
-            ServerSeed { id: "v6-primary", ip: "2606:4700:4700::1112" },
-            ServerSeed { id: "v6-secondary", ip: "2606:4700:4700::1002" },
+            ServerSeed {
+                id: "v4-primary",
+                ip: "1.1.1.2"
+            },
+            ServerSeed {
+                id: "v4-secondary",
+                ip: "1.0.0.2"
+            },
+            ServerSeed {
+                id: "v6-primary",
+                ip: "2606:4700:4700::1112"
+            },
+            ServerSeed {
+                id: "v6-secondary",
+                ip: "2606:4700:4700::1002"
+            },
         ]
     ),
     profile!(
@@ -209,10 +231,22 @@ pub static DNS_CATALOG: &[ResolverProfile] = &[
         Some("https://developers.cloudflare.com/1.1.1.1/ip-addresses/"),
         "Family-profile seed; filtering behavior requires current official-source review.",
         &[
-            ServerSeed { id: "v4-primary", ip: "1.1.1.3" },
-            ServerSeed { id: "v4-secondary", ip: "1.0.0.3" },
-            ServerSeed { id: "v6-primary", ip: "2606:4700:4700::1113" },
-            ServerSeed { id: "v6-secondary", ip: "2606:4700:4700::1003" },
+            ServerSeed {
+                id: "v4-primary",
+                ip: "1.1.1.3"
+            },
+            ServerSeed {
+                id: "v4-secondary",
+                ip: "1.0.0.3"
+            },
+            ServerSeed {
+                id: "v6-primary",
+                ip: "2606:4700:4700::1113"
+            },
+            ServerSeed {
+                id: "v6-secondary",
+                ip: "2606:4700:4700::1003"
+            },
         ]
     ),
     profile!(
@@ -226,10 +260,22 @@ pub static DNS_CATALOG: &[ResolverProfile] = &[
         Some("https://developers.google.com/speed/public-dns/docs/using"),
         "Seed endpoint; review current official documentation before marking verified.",
         &[
-            ServerSeed { id: "v4-primary", ip: "8.8.8.8" },
-            ServerSeed { id: "v4-secondary", ip: "8.8.4.4" },
-            ServerSeed { id: "v6-primary", ip: "2001:4860:4860::8888" },
-            ServerSeed { id: "v6-secondary", ip: "2001:4860:4860::8844" },
+            ServerSeed {
+                id: "v4-primary",
+                ip: "8.8.8.8"
+            },
+            ServerSeed {
+                id: "v4-secondary",
+                ip: "8.8.4.4"
+            },
+            ServerSeed {
+                id: "v6-primary",
+                ip: "2001:4860:4860::8888"
+            },
+            ServerSeed {
+                id: "v6-secondary",
+                ip: "2001:4860:4860::8844"
+            },
         ]
     ),
     profile!(
@@ -243,10 +289,22 @@ pub static DNS_CATALOG: &[ResolverProfile] = &[
         Some("https://quad9.net/service/service-addresses-and-features/"),
         "Seed endpoint; review current official documentation before marking verified.",
         &[
-            ServerSeed { id: "v4-primary", ip: "9.9.9.9" },
-            ServerSeed { id: "v4-secondary", ip: "149.112.112.112" },
-            ServerSeed { id: "v6-primary", ip: "2620:fe::fe" },
-            ServerSeed { id: "v6-secondary", ip: "2620:fe::9" },
+            ServerSeed {
+                id: "v4-primary",
+                ip: "9.9.9.9"
+            },
+            ServerSeed {
+                id: "v4-secondary",
+                ip: "149.112.112.112"
+            },
+            ServerSeed {
+                id: "v6-primary",
+                ip: "2620:fe::fe"
+            },
+            ServerSeed {
+                id: "v6-secondary",
+                ip: "2620:fe::9"
+            },
         ]
     ),
     profile!(
@@ -260,8 +318,14 @@ pub static DNS_CATALOG: &[ResolverProfile] = &[
         Some("https://support.opendns.com/hc/en-us/articles/227986767-OpenDNS-IPv4-Addresses"),
         "Seed endpoint; account/configuration may affect behavior; review official docs.",
         &[
-            ServerSeed { id: "v4-primary", ip: "208.67.222.222" },
-            ServerSeed { id: "v4-secondary", ip: "208.67.220.220" },
+            ServerSeed {
+                id: "v4-primary",
+                ip: "208.67.222.222"
+            },
+            ServerSeed {
+                id: "v4-secondary",
+                ip: "208.67.220.220"
+            },
         ]
     ),
     profile!(
@@ -275,8 +339,14 @@ pub static DNS_CATALOG: &[ResolverProfile] = &[
         Some("https://support.opendns.com/hc/en-us/articles/227986767-OpenDNS-IPv4-Addresses"),
         "FamilyShield seed; review current official documentation before marking verified.",
         &[
-            ServerSeed { id: "v4-primary", ip: "208.67.222.123" },
-            ServerSeed { id: "v4-secondary", ip: "208.67.220.123" },
+            ServerSeed {
+                id: "v4-primary",
+                ip: "208.67.222.123"
+            },
+            ServerSeed {
+                id: "v4-secondary",
+                ip: "208.67.220.123"
+            },
         ]
     ),
     profile!(
@@ -290,10 +360,22 @@ pub static DNS_CATALOG: &[ResolverProfile] = &[
         Some("https://adguard-dns.io/kb/general/dns-providers/"),
         "Seed endpoint; filtering and transport claims require current official-source review.",
         &[
-            ServerSeed { id: "v4-primary", ip: "94.140.14.14" },
-            ServerSeed { id: "v4-secondary", ip: "94.140.15.15" },
-            ServerSeed { id: "v6-primary", ip: "2a10:50c0::ad1:ff" },
-            ServerSeed { id: "v6-secondary", ip: "2a10:50c0::ad2:ff" },
+            ServerSeed {
+                id: "v4-primary",
+                ip: "94.140.14.14"
+            },
+            ServerSeed {
+                id: "v4-secondary",
+                ip: "94.140.15.15"
+            },
+            ServerSeed {
+                id: "v6-primary",
+                ip: "2a10:50c0::ad1:ff"
+            },
+            ServerSeed {
+                id: "v6-secondary",
+                ip: "2a10:50c0::ad2:ff"
+            },
         ]
     ),
     profile!(
@@ -307,10 +389,22 @@ pub static DNS_CATALOG: &[ResolverProfile] = &[
         Some("https://adguard-dns.io/kb/general/dns-providers/"),
         "Family-profile seed; filtering behavior requires current official-source review.",
         &[
-            ServerSeed { id: "v4-primary", ip: "94.140.14.15" },
-            ServerSeed { id: "v4-secondary", ip: "94.140.15.16" },
-            ServerSeed { id: "v6-primary", ip: "2a10:50c0::bad1:ff" },
-            ServerSeed { id: "v6-secondary", ip: "2a10:50c0::bad2:ff" },
+            ServerSeed {
+                id: "v4-primary",
+                ip: "94.140.14.15"
+            },
+            ServerSeed {
+                id: "v4-secondary",
+                ip: "94.140.15.16"
+            },
+            ServerSeed {
+                id: "v6-primary",
+                ip: "2a10:50c0::bad1:ff"
+            },
+            ServerSeed {
+                id: "v6-secondary",
+                ip: "2a10:50c0::bad2:ff"
+            },
         ]
     ),
     profile!(
@@ -324,8 +418,14 @@ pub static DNS_CATALOG: &[ResolverProfile] = &[
         Some("https://cleanbrowsing.org/filters/"),
         "Seed endpoint; review current official documentation before marking verified.",
         &[
-            ServerSeed { id: "v4-primary", ip: "185.228.168.9" },
-            ServerSeed { id: "v4-secondary", ip: "185.228.169.9" },
+            ServerSeed {
+                id: "v4-primary",
+                ip: "185.228.168.9"
+            },
+            ServerSeed {
+                id: "v4-secondary",
+                ip: "185.228.169.9"
+            },
         ]
     ),
     profile!(
@@ -339,11 +439,16 @@ pub static DNS_CATALOG: &[ResolverProfile] = &[
         Some("https://cleanbrowsing.org/filters/"),
         "Seed endpoint; review current official documentation before marking verified.",
         &[
-            ServerSeed { id: "v4-primary", ip: "185.228.168.168" },
-            ServerSeed { id: "v4-secondary", ip: "185.228.169.168" },
+            ServerSeed {
+                id: "v4-primary",
+                ip: "185.228.168.168"
+            },
+            ServerSeed {
+                id: "v4-secondary",
+                ip: "185.228.169.168"
+            },
         ]
     ),
-
     // Candidateهای زیر پیش‌فرض اسکن نمی‌شوند.
     // آدرس‌ها باید با منابع رسمی و وضعیت فعلی سرویس دوباره بررسی شوند.
     profile!(
@@ -357,8 +462,14 @@ pub static DNS_CATALOG: &[ResolverProfile] = &[
         Some("https://dns.yandex.com/"),
         "Unverified regional seed; opt-in and official-source review required.",
         &[
-            ServerSeed { id: "primary", ip: "77.88.8.8" },
-            ServerSeed { id: "secondary", ip: "77.88.8.1" },
+            ServerSeed {
+                id: "primary",
+                ip: "77.88.8.8"
+            },
+            ServerSeed {
+                id: "secondary",
+                ip: "77.88.8.1"
+            },
         ]
     ),
     profile!(
@@ -372,8 +483,14 @@ pub static DNS_CATALOG: &[ResolverProfile] = &[
         Some("https://dns.yandex.com/"),
         "Unverified regional seed; opt-in and official-source review required.",
         &[
-            ServerSeed { id: "primary", ip: "77.88.8.2" },
-            ServerSeed { id: "secondary", ip: "77.88.8.1" },
+            ServerSeed {
+                id: "primary",
+                ip: "77.88.8.2"
+            },
+            ServerSeed {
+                id: "secondary",
+                ip: "77.88.8.1"
+            },
         ]
     ),
     profile!(
@@ -387,8 +504,14 @@ pub static DNS_CATALOG: &[ResolverProfile] = &[
         Some("https://dns.yandex.com/"),
         "Unverified regional seed; opt-in and official-source review required.",
         &[
-            ServerSeed { id: "primary", ip: "77.88.8.3" },
-            ServerSeed { id: "secondary", ip: "77.88.8.1" },
+            ServerSeed {
+                id: "primary",
+                ip: "77.88.8.3"
+            },
+            ServerSeed {
+                id: "secondary",
+                ip: "77.88.8.1"
+            },
         ]
     ),
     profile!(
@@ -402,8 +525,14 @@ pub static DNS_CATALOG: &[ResolverProfile] = &[
         Some("https://www.cira.ca/en/canadian-shield/"),
         "Unverified regional seed; verify exact current profile addresses officially.",
         &[
-            ServerSeed { id: "primary", ip: "149.112.121.10" },
-            ServerSeed { id: "secondary", ip: "149.112.122.10" },
+            ServerSeed {
+                id: "primary",
+                ip: "149.112.121.10"
+            },
+            ServerSeed {
+                id: "secondary",
+                ip: "149.112.122.10"
+            },
         ]
     ),
     profile!(
@@ -417,8 +546,14 @@ pub static DNS_CATALOG: &[ResolverProfile] = &[
         Some("https://dns.watch/"),
         "Unverified seed; verify that the public recursive service is still active.",
         &[
-            ServerSeed { id: "primary", ip: "84.200.69.80" },
-            ServerSeed { id: "secondary", ip: "84.200.70.40" },
+            ServerSeed {
+                id: "primary",
+                ip: "84.200.69.80"
+            },
+            ServerSeed {
+                id: "secondary",
+                ip: "84.200.70.40"
+            },
         ]
     ),
     profile!(
@@ -432,8 +567,14 @@ pub static DNS_CATALOG: &[ResolverProfile] = &[
         None,
         "Third-party-reported seed; official source and current status must be found.",
         &[
-            ServerSeed { id: "primary", ip: "185.222.222.222" },
-            ServerSeed { id: "secondary", ip: "45.11.45.11" },
+            ServerSeed {
+                id: "primary",
+                ip: "185.222.222.222"
+            },
+            ServerSeed {
+                id: "secondary",
+                ip: "45.11.45.11"
+            },
         ]
     ),
     profile!(
@@ -447,8 +588,14 @@ pub static DNS_CATALOG: &[ResolverProfile] = &[
         None,
         "Unverified seed; official source and current status must be found.",
         &[
-            ServerSeed { id: "primary", ip: "91.239.100.100" },
-            ServerSeed { id: "secondary", ip: "89.233.43.71" },
+            ServerSeed {
+                id: "primary",
+                ip: "91.239.100.100"
+            },
+            ServerSeed {
+                id: "secondary",
+                ip: "89.233.43.71"
+            },
         ]
     ),
     profile!(
@@ -462,8 +609,14 @@ pub static DNS_CATALOG: &[ResolverProfile] = &[
         Some("https://alidns.com/"),
         "Unverified regional seed; verify current public-recursive status officially.",
         &[
-            ServerSeed { id: "primary", ip: "223.5.5.5" },
-            ServerSeed { id: "secondary", ip: "223.6.6.6" },
+            ServerSeed {
+                id: "primary",
+                ip: "223.5.5.5"
+            },
+            ServerSeed {
+                id: "secondary",
+                ip: "223.6.6.6"
+            },
         ]
     ),
     profile!(
@@ -476,7 +629,10 @@ pub static DNS_CATALOG: &[ResolverProfile] = &[
         false,
         Some("https://www.dnspod.com/"),
         "Unverified regional seed; verify current public-recursive status officially.",
-        &[ServerSeed { id: "primary", ip: "119.29.29.29" }]
+        &[ServerSeed {
+            id: "primary",
+            ip: "119.29.29.29"
+        }]
     ),
     profile!(
         "114dns-candidate",
@@ -489,8 +645,14 @@ pub static DNS_CATALOG: &[ResolverProfile] = &[
         Some("https://www.114dns.com/"),
         "Unverified regional seed; verify current public-recursive status officially.",
         &[
-            ServerSeed { id: "primary", ip: "114.114.114.114" },
-            ServerSeed { id: "secondary", ip: "114.114.115.115" },
+            ServerSeed {
+                id: "primary",
+                ip: "114.114.114.114"
+            },
+            ServerSeed {
+                id: "secondary",
+                ip: "114.114.115.115"
+            },
         ]
     ),
     profile!(
@@ -503,7 +665,10 @@ pub static DNS_CATALOG: &[ResolverProfile] = &[
         false,
         Some("https://dudns.baidu.com/"),
         "Unverified regional seed; verify current public-recursive status officially.",
-        &[ServerSeed { id: "primary", ip: "180.76.76.76" }]
+        &[ServerSeed {
+            id: "primary",
+            ip: "180.76.76.76"
+        }]
     ),
     profile!(
         "quad101-candidate",
@@ -516,11 +681,16 @@ pub static DNS_CATALOG: &[ResolverProfile] = &[
         None,
         "Unverified regional seed; find and review current official endpoint documentation.",
         &[
-            ServerSeed { id: "primary", ip: "101.101.101.101" },
-            ServerSeed { id: "secondary", ip: "101.102.103.104" },
+            ServerSeed {
+                id: "primary",
+                ip: "101.101.101.101"
+            },
+            ServerSeed {
+                id: "secondary",
+                ip: "101.102.103.104"
+            },
         ]
     ),
-
     // Iranian candidates: deliberately opt-in only; none are marked verified.
     profile!(
         "shecan-candidate",
@@ -533,8 +703,14 @@ pub static DNS_CATALOG: &[ResolverProfile] = &[
         None,
         "Reported candidate only; confirm endpoint and service scope from an official source.",
         &[
-            ServerSeed { id: "reported-1", ip: "178.22.122.100" },
-            ServerSeed { id: "reported-2", ip: "185.51.200.2" },
+            ServerSeed {
+                id: "reported-1",
+                ip: "178.22.122.100"
+            },
+            ServerSeed {
+                id: "reported-2",
+                ip: "185.51.200.2"
+            },
         ]
     ),
     profile!(
@@ -548,8 +724,14 @@ pub static DNS_CATALOG: &[ResolverProfile] = &[
         None,
         "Reported candidate only; confirm endpoint and service scope from an official source.",
         &[
-            ServerSeed { id: "reported-1", ip: "78.157.42.100" },
-            ServerSeed { id: "reported-2", ip: "78.157.42.101" },
+            ServerSeed {
+                id: "reported-1",
+                ip: "78.157.42.100"
+            },
+            ServerSeed {
+                id: "reported-2",
+                ip: "78.157.42.101"
+            },
         ]
     ),
     profile!(
@@ -563,8 +745,14 @@ pub static DNS_CATALOG: &[ResolverProfile] = &[
         None,
         "Reported candidate only; confirm endpoint and service scope from an official source.",
         &[
-            ServerSeed { id: "reported-1", ip: "185.55.226.26" },
-            ServerSeed { id: "reported-2", ip: "185.55.225.25" },
+            ServerSeed {
+                id: "reported-1",
+                ip: "185.55.226.26"
+            },
+            ServerSeed {
+                id: "reported-2",
+                ip: "185.55.225.25"
+            },
         ]
     ),
 ];
@@ -624,12 +812,8 @@ pub fn select_catalog_endpoints(
             ResolverScope::GlobalPublicSeed => {
                 selection.include_global_seed_list && profile.default_full_scan
             }
-            ResolverScope::AdditionalPublicCandidate => {
-                selection.include_additional_candidates
-            }
-            ResolverScope::NetworkLocalCandidate => {
-                selection.include_network_local_candidates
-            }
+            ResolverScope::AdditionalPublicCandidate => selection.include_additional_candidates,
+            ResolverScope::NetworkLocalCandidate => selection.include_network_local_candidates,
         };
 
         if !include_profile {
@@ -643,8 +827,7 @@ pub fn select_catalog_endpoints(
                 .map_err(|e| format!("Bad Catalog IP {}: {e}", server.ip))?;
 
             match profile.scope {
-                ResolverScope::GlobalPublicSeed
-                | ResolverScope::AdditionalPublicCandidate => {
+                ResolverScope::GlobalPublicSeed | ResolverScope::AdditionalPublicCandidate => {
                     if !is_public_routable_ip(ip) {
                         return Err(format!(
                             "Catalog refused non-public endpoint {} for {}",
@@ -710,8 +893,7 @@ pub fn custom_endpoint(
         ResolverScope::NetworkLocalCandidate
     } else {
         return Err(
-            "This is not a public-routable IP. Explicit local-resolver opt-in is required."
-                .into(),
+            "This is not a public-routable IP. Explicit local-resolver opt-in is required.".into(),
         );
     };
 
@@ -728,8 +910,9 @@ pub fn custom_endpoint(
         privacy_status: PrivacyStatus::Unknown,
         evidence_status: EvidenceStatus::UserProvided,
         source_reference_for_review: None,
-        note: "User-provided endpoint; provider identity and policy are not independently verified."
-            .into(),
+        note:
+            "User-provided endpoint; provider identity and policy are not independently verified."
+                .into(),
     })
 }
 
@@ -774,9 +957,7 @@ fn is_public_routable_ip(ip: IpAddr) -> bool {
 
 fn is_valid_unicast_candidate(ip: IpAddr) -> bool {
     match ip {
-        IpAddr::V4(v4) => {
-            !v4.is_unspecified() && !v4.is_multicast() && !v4.is_broadcast()
-        }
+        IpAddr::V4(v4) => !v4.is_unspecified() && !v4.is_multicast() && !v4.is_broadcast(),
         IpAddr::V6(v6) => !v6.is_unspecified() && !v6.is_multicast(),
     }
 }
@@ -858,13 +1039,9 @@ pub fn global_profile() -> BenchmarkProfile {
 
 /// هیچ R6 hostname پیش‌فرضی ساخته نمی‌شود.
 /// caller باید فقط hostnameهایی را بدهد که واقعاً در سند رسمی Ubisoft پیدا و بازبینی شده‌اند.
-pub fn r6_europe_profile(
-    hosts: &[VerifiedR6Host],
-) -> Result<BenchmarkProfile, String> {
+pub fn r6_europe_profile(hosts: &[VerifiedR6Host]) -> Result<BenchmarkProfile, String> {
     if hosts.is_empty() {
-        return Err(
-            "No officially reviewed Ubisoft/R6 DNS-probe hostname is configured.".into(),
-        );
+        return Err("No officially reviewed Ubisoft/R6 DNS-probe hostname is configured.".into());
     }
 
     let mut targets = Vec::with_capacity(hosts.len());
@@ -1216,7 +1393,7 @@ pub async fn run_benchmark(
                     return Err(
                         "R6 profile contains a target without reviewed official Ubisoft evidence."
                             .into(),
-                    )
+                    );
                 }
             }
         }
@@ -1253,8 +1430,7 @@ pub async fn run_benchmark(
                     ));
                 }
             }
-            ResolverScope::GlobalPublicSeed
-            | ResolverScope::AdditionalPublicCandidate => {
+            ResolverScope::GlobalPublicSeed | ResolverScope::AdditionalPublicCandidate => {
                 if !is_public_routable_ip(ip) {
                     return Err(format!(
                         "Non-public endpoint refused for {}",
@@ -1438,7 +1614,14 @@ async fn probe_one(
 
     let exchange = timeout(
         timeout_duration,
-        exchange_dns(endpoint, &query, id, &target.hostname, query_type, transport_mode),
+        exchange_dns(
+            endpoint,
+            &query,
+            id,
+            &target.hostname,
+            query_type,
+            transport_mode,
+        ),
     )
     .await;
 
@@ -1515,9 +1698,7 @@ async fn exchange_dns(
     query_type: QueryType,
     mode: DnsTransportMode,
 ) -> Result<(ParsedDnsResponse, TransportUsed), ProbeFailure> {
-    let address = endpoint
-        .socket_addr()
-        .map_err(ProbeFailure::Invalid)?;
+    let address = endpoint.socket_addr().map_err(ProbeFailure::Invalid)?;
 
     match mode {
         DnsTransportMode::TcpOnly => {
@@ -1535,10 +1716,7 @@ async fn exchange_dns(
                 .await
                 .map_err(classify_io_error)?;
 
-            socket
-                .connect(address)
-                .await
-                .map_err(classify_io_error)?;
+            socket.connect(address).await.map_err(classify_io_error)?;
 
             socket.send(query).await.map_err(classify_io_error)?;
 
@@ -1546,13 +1724,8 @@ async fn exchange_dns(
             let mut buffer = vec![0u8; 65_535];
             let received = socket.recv(&mut buffer).await.map_err(classify_io_error)?;
 
-            let udp_response = parse_dns_response(
-                &buffer[..received],
-                id,
-                hostname,
-                query_type,
-            )
-            .map_err(ProbeFailure::Invalid)?;
+            let udp_response = parse_dns_response(&buffer[..received], id, hostname, query_type)
+                .map_err(ProbeFailure::Invalid)?;
 
             if udp_response.truncated {
                 let tcp_response =
@@ -1614,8 +1787,8 @@ async fn exchange_over_tcp(
         .await
         .map_err(classify_io_error)?;
 
-    let parsed = parse_dns_response(&response, id, hostname, query_type)
-        .map_err(ProbeFailure::Invalid)?;
+    let parsed =
+        parse_dns_response(&response, id, hostname, query_type).map_err(ProbeFailure::Invalid)?;
 
     if parsed.truncated {
         return Err(ProbeFailure::Invalid(
@@ -1630,20 +1803,14 @@ fn classify_io_error(error: std::io::Error) -> ProbeFailure {
     use std::io::ErrorKind;
 
     match error.kind() {
-        ErrorKind::AddrNotAvailable
-        | ErrorKind::NetworkUnreachable
-        | ErrorKind::NotConnected => {
+        ErrorKind::AddrNotAvailable | ErrorKind::NetworkUnreachable | ErrorKind::NotConnected => {
             ProbeFailure::NetworkUnavailable(error.to_string())
         }
         _ => ProbeFailure::Transport(error.to_string()),
     }
 }
 
-fn build_dns_query(
-    id: u16,
-    hostname: &str,
-    query_type: QueryType,
-) -> Result<Vec<u8>, String> {
+fn build_dns_query(id: u16, hostname: &str, query_type: QueryType) -> Result<Vec<u8>, String> {
     let hostname = normalize_hostname(hostname)?;
     let mut packet = vec![0u8; 12];
 
@@ -1763,10 +1930,10 @@ fn parse_dns_response(
         if rr.class == 1 && rr.record_type == expected_type.code() {
             match expected_type {
                 QueryType::A if rr.data_length != 4 => {
-                    return Err("A record has an invalid RDATA length".into())
+                    return Err("A record has an invalid RDATA length".into());
                 }
                 QueryType::Aaaa if rr.data_length != 16 => {
-                    return Err("AAAA record has an invalid RDATA length".into())
+                    return Err("AAAA record has an invalid RDATA length".into());
                 }
                 _ => {}
             }
@@ -1858,8 +2025,7 @@ fn decode_dns_name(packet: &[u8], start: usize) -> Result<(String, usize), Strin
                 return Err("DNS compression pointer is incomplete".into());
             }
 
-            let pointer =
-                (((length & 0x3f) as usize) << 8) | packet[cursor + 1] as usize;
+            let pointer = (((length & 0x3f) as usize) << 8) | packet[cursor + 1] as usize;
 
             if pointer >= packet.len() {
                 return Err("DNS compression pointer is out of bounds".into());
@@ -1929,11 +2095,7 @@ fn read_u16(packet: &[u8], offset: usize) -> Result<u16, String> {
     Ok(u16::from_be_bytes([bytes[0], bytes[1]]))
 }
 
-fn outcome_from_rcode(
-    rcode: u8,
-    answer_count: u16,
-    matching_answer_count: u16,
-) -> ProbeOutcome {
+fn outcome_from_rcode(rcode: u8, answer_count: u16, matching_answer_count: u16) -> ProbeOutcome {
     match rcode {
         0 => ProbeOutcome::NoError {
             answer_count,
@@ -1946,10 +2108,7 @@ fn outcome_from_rcode(
     }
 }
 
-fn calculate_stats(
-    samples: &[ProbeSample],
-    config: BenchmarkConfig,
-) -> BenchmarkStats {
+fn calculate_stats(samples: &[ProbeSample], config: BenchmarkConfig) -> BenchmarkStats {
     let scheduled = samples.len();
 
     let network_unavailable = samples
@@ -2025,9 +2184,7 @@ fn calculate_stats(
     });
 
     let stability_pct = match (median_response_ms, response_mad_ms) {
-        (Some(median_value), Some(mad_value)) => {
-            Some(stability_from_mad(median_value, mad_value))
-        }
+        (Some(median_value), Some(mad_value)) => Some(stability_from_mad(median_value, mad_value)),
         _ => None,
     };
 
@@ -2043,10 +2200,8 @@ fn calculate_stats(
         .map(|value| value <= config.max_timeout_rate_pct)
         .unwrap_or(false);
 
-    let eligible_for_shortlist = attempted >= config.min_attempts_for_shortlist
-        && response_ok
-        && noerror_ok
-        && timeout_ok;
+    let eligible_for_shortlist =
+        attempted >= config.min_attempts_for_shortlist && response_ok && noerror_ok && timeout_ok;
 
     BenchmarkStats {
         scheduled,
@@ -2120,7 +2275,11 @@ fn percentile_nearest_rank(values_sorted: &[f64], percentile: f64) -> Option<f64
 
 fn stability_from_mad(median_value: f64, mad_value: f64) -> f64 {
     if median_value <= f64::EPSILON {
-        return if mad_value <= f64::EPSILON { 100.0 } else { 0.0 };
+        return if mad_value <= f64::EPSILON {
+            100.0
+        } else {
+            0.0
+        };
     }
 
     (1.0 - (mad_value / median_value).clamp(0.0, 1.0)) * 100.0
@@ -2293,18 +2452,14 @@ pub fn select_quick_retest(
     let mut endpoints = Vec::new();
 
     for endpoint in catalog_endpoints {
-        if endpoint.filter_class == filter_class
-            && desired_ids.contains(&endpoint.endpoint_id)
-        {
+        if endpoint.filter_class == filter_class && desired_ids.contains(&endpoint.endpoint_id) {
             found_ids.insert(endpoint.endpoint_id.clone());
             endpoints.push(endpoint.clone());
         }
     }
 
-    let mut missing_endpoint_ids: Vec<String> = desired_ids
-        .difference(&found_ids)
-        .cloned()
-        .collect();
+    let mut missing_endpoint_ids: Vec<String> =
+        desired_ids.difference(&found_ids).cloned().collect();
 
     missing_endpoint_ids.sort();
 
@@ -2397,8 +2552,7 @@ mod tests {
         response.extend_from_slice(&4u16.to_be_bytes()); // RDLENGTH
         response.extend_from_slice(&[93, 184, 216, 34]); // 93.184.216.34
 
-        let parsed =
-            parse_dns_response(&response, id, &target.hostname, QueryType::A).unwrap();
+        let parsed = parse_dns_response(&response, id, &target.hostname, QueryType::A).unwrap();
 
         assert!(!parsed.truncated);
         assert_eq!(parsed.rcode, 0);
