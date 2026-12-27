@@ -781,6 +781,8 @@ mod windows_impl {
 
 #[cfg(test)]
 mod tests {
+    use std::time::Duration;
+
     use super::*;
     use std::collections::VecDeque;
 
