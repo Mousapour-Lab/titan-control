@@ -17,9 +17,9 @@ use slint::{ComponentHandle, Timer, TimerMode};
 use state::{AppEvent, AppState, Page};
 use std::cell::RefCell;
 use std::rc::Rc;
+use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering as AtomicOrdering};
 use std::sync::mpsc::{Receiver, Sender};
-use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime};
 use telemetry::{DeviceClass, DeviceStatus, ReadingStatus, SensorReading, TelemetrySnapshot, Unit};
 use theme::ThemeId;
@@ -209,9 +209,7 @@ fn main() -> Result<()> {
                 ui.set_dns_running(true);
                 ui.set_dns_progress(0.0);
                 ui.set_dns_progress_text("Starting…".into());
-                ui.set_dns_status_text(
-                    "Running full scan against the global seed catalog…".into(),
-                );
+                ui.set_dns_status_text("Running full scan against the global seed catalog…".into());
             }
         }
     });
@@ -254,7 +252,10 @@ fn main() -> Result<()> {
                 warn!(%error, "DNS candidate opt-in could not be persisted");
             }
         }
-        info!(include_candidates = enabled, "regional/Iranian DNS candidate opt-in changed");
+        info!(
+            include_candidates = enabled,
+            "regional/Iranian DNS candidate opt-in changed"
+        );
         if let Some(ui) = ui_weak.upgrade() {
             ui.set_dns_include_candidates(enabled);
         }
@@ -292,7 +293,8 @@ fn main() -> Result<()> {
             }
         }
 
-        if !received_new_snapshot && last_update.elapsed() >= mode_timer_state.get().interval() * 3 {
+        if !received_new_snapshot && last_update.elapsed() >= mode_timer_state.get().interval() * 3
+        {
             if let Some(ui) = ui_weak.upgrade() {
                 if let Some(snapshot) = last_snapshot.as_ref() {
                     if !stale_notice_shown {
@@ -554,7 +556,6 @@ fn module_notice(page: Page) -> &'static str {
     }
 }
 
-
 // ---------------------------------------------------------------------------
 // DNS benchmark wiring (Network Center, Milestone 3)
 // ---------------------------------------------------------------------------
@@ -570,8 +571,14 @@ struct DnsUiState {
 }
 
 enum DnsWorkerEvent {
-    Progress { completed: usize, total: usize },
-    Completed { rows: Vec<DnsResultRow>, status: String },
+    Progress {
+        completed: usize,
+        total: usize,
+    },
+    Completed {
+        rows: Vec<DnsResultRow>,
+        status: String,
+    },
 }
 
 fn sampling_mode_from_id(id: i32) -> SamplingMode {
@@ -753,7 +760,10 @@ fn run_dns_worker(
     }
     if !run.worker_errors.is_empty() {
         warn!(errors = ?run.worker_errors, "DNS benchmark worker errors");
-        status.push_str(&format!(" ({} worker errors logged)", run.worker_errors.len()));
+        status.push_str(&format!(
+            " ({} worker errors logged)",
+            run.worker_errors.len()
+        ));
     }
     info!(%status, "DNS benchmark finished");
     let _ = tx.send(DnsWorkerEvent::Completed { rows, status });

@@ -247,8 +247,11 @@ mod tests {
             &[shortlist(FilterClass::Standard, 100, &["old-1", "old-2"])],
         )
         .expect("first save");
-        save_shortlists(&mut conn, &[shortlist(FilterClass::Standard, 300, &["new-1"])])
-            .expect("second save");
+        save_shortlists(
+            &mut conn,
+            &[shortlist(FilterClass::Standard, 300, &["new-1"])],
+        )
+        .expect("second save");
 
         let loaded = load_shortlists(&conn).expect("load");
         assert_eq!(loaded.len(), 1);
