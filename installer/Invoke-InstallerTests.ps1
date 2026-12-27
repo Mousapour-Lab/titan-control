@@ -31,6 +31,10 @@ $script:lastApp = $null
 function Add-Result([string]$Name, [bool]$Pass, [string]$Detail) {
   $status = if ($Pass) { 'PASS' } else { 'FAIL' }
   Write-Host ("[{0}] {1} - {2}" -f $status, $Name, $Detail)
+  # Annotations make per-test results readable from the workflow run without downloading artifacts.
+  $esc = (("[{0}] {1}" -f $status, $Detail) -replace '%', '%25' -replace "`r", '%0D' -replace "`n", '%0A')
+  $level = if ($Pass) { 'notice' } else { 'error' }
+  Write-Output "::$level title=$Name::$esc"
   $results.Add([pscustomobject]@{ name = $Name; status = $status; detail = $Detail })
 }
 
