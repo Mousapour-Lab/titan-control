@@ -453,8 +453,7 @@ fn main() -> Result<()> {
         let ui_weak = ui.as_weak();
         ui.on_set_overlay_opacity(move |percent| {
             if let Some(ui) = ui_weak.upgrade() {
-                let opacity = u8::try_from((i64::from(percent.clamp(0, 100)) * 255 + 50) / 100)
-                    .unwrap_or(255);
+                let opacity = (percent.clamp(0.0, 100.0) * 255.0 / 100.0 + 0.5) as u8;
                 run_overlay_update(&ui, controller.as_ref(), |c| c.set_opacity(opacity));
             }
         });

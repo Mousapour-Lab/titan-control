@@ -1306,7 +1306,7 @@ component OverlayPage inherits Rectangle {
     in property <bool> overlay-metric-fps;
     callback set-overlay-enabled(bool);
     callback set-overlay-visible(bool);
-    callback set-overlay-opacity(int);
+    callback set-overlay-opacity(float);
     callback set-overlay-metric(int, bool);
     callback probe-overlay-monitors;
 
@@ -1367,7 +1367,7 @@ component OverlayPage inherits Rectangle {
                         minimum: 0;
                         maximum: 100;
                         value: root.overlay-opacity-percent;
-                        changed => { root.set-overlay-opacity(<int>self.value); }
+                        changed => { root.set-overlay-opacity(self.value); }
                     }
                 }
             }
@@ -1882,7 +1882,7 @@ export component MainWindow inherits Window {
     callback probe-encoders;
     callback set-overlay-enabled(bool);
     callback set-overlay-visible(bool);
-    callback set-overlay-opacity(int);
+    callback set-overlay-opacity(float);
     callback set-overlay-metric(int, bool);
     callback probe-overlay-monitors;
 
