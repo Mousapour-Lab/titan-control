@@ -1,3 +1,4 @@
+use crate::theme::ThemeId;
 use anyhow::{Context, Result, bail};
 use serde::{Deserialize, Serialize};
 use std::{
@@ -11,6 +12,10 @@ pub struct AppConfig {
     pub language: String,
     pub start_minimized: bool,
     pub launch_at_startup: bool,
+    /// Persisted theme identity (`vice-city` | `cyberpunk` | `tactical`).
+    /// Missing key (legacy files) and unknown values fall back to the safe
+    /// default in [`AppConfig::load_from`] instead of failing to start.
+    pub theme: String,
 }
 
 impl Default for AppConfig {
@@ -19,6 +24,7 @@ impl Default for AppConfig {
             language: "en".to_owned(),
             start_minimized: false,
             launch_at_startup: false,
+            theme: ThemeId::default().as_str().to_owned(),
         }
     }
 }
@@ -26,6 +32,17 @@ impl Default for AppConfig {
 impl AppConfig {
     pub fn load() -> Result<Self> {
         Self::load_from(&Self::default_path()?)
+    }
+
+    /// The effective theme, with fallback applied for unknown values.
+    pub fn theme_id(&self) -> ThemeId {
+        ThemeId::parse(&self.theme)
+    }
+
+    /// Sets the theme from its typed identity (the persisted value is the
+    /// canonical `as_str()` form, so aliases never reach the file).
+    pub fn set_theme(&mut self, theme: ThemeId) {
+        self.theme = theme.as_str().to_owned();
     }
 
     pub fn load_from(path: &Path) -> Result<Self> {
@@ -37,8 +54,11 @@ impl AppConfig {
 
         let contents = fs::read_to_string(path)
             .with_context(|| format!("could not read config at {}", path.display()))?;
-        let config: Self = toml::from_str(&contents)
+        let mut config: Self = toml::from_str(&contents)
             .with_context(|| format!("could not parse config at {}", path.display()))?;
+        // Normalize the theme: legacy files without the key and unknown
+        // values both resolve to a known theme (safe default fallback).
+        config.set_theme(config.theme_id());
         config.validate()?;
         Ok(config)
     }
@@ -60,7 +80,11 @@ impl AppConfig {
         Ok(())
     }
 
-    fn default_path() -> Result<PathBuf> {
+    /// Per-user application directory:
+    /// `%APPDATA%\TITAN Control\` on Windows,
+    /// `$XDG_CONFIG_HOME/TITAN Control/` or `$HOME/.config/TITAN Control/` elsewhere.
+    /// Settings and logs both live under this directory.
+    pub fn default_directory() -> Result<PathBuf> {
         #[cfg(target_os = "windows")]
         let base = env::var_os("APPDATA").map(PathBuf::from);
 
@@ -69,8 +93,12 @@ impl AppConfig {
             .map(PathBuf::from)
             .or_else(|| env::var_os("HOME").map(|home| PathBuf::from(home).join(".config")));
 
-        base.map(|base| base.join("TITAN Control").join("settings.toml"))
+        base.map(|base| base.join("TITAN Control"))
             .context("could not determine the per-user configuration directory")
+    }
+
+    pub fn default_path() -> Result<PathBuf> {
+        Ok(Self::default_directory()?.join("settings.toml"))
     }
 
     fn validate(&self) -> Result<()> {
@@ -118,12 +146,53 @@ mod tests {
             language: "fa".to_owned(),
             start_minimized: true,
             launch_at_startup: false,
+            theme: "tactical".to_owned(),
         };
         config.save_to(&path).expect("config should save");
         assert_eq!(
             AppConfig::load_from(&path).expect("config should load"),
             config
         );
+        let _ = fs::remove_dir_all(path.parent().expect("test path parent"));
+    }
+
+    #[test]
+    fn theme_choice_survives_a_save_and_load_round_trip() {
+        // Theme persistence across restarts: the exact regression the
+        // Settings picker relies on.
+        let path = unique_test_path();
+        for theme in ThemeId::ALL {
+            let mut config = AppConfig::default();
+            config.set_theme(theme);
+            config.save_to(&path).expect("config should save");
+            let loaded = AppConfig::load_from(&path).expect("config should load");
+            assert_eq!(loaded.theme_id(), theme);
+            assert_eq!(loaded.theme, theme.as_str());
+        }
+        let _ = fs::remove_dir_all(path.parent().expect("test path parent"));
+    }
+
+    #[test]
+    fn legacy_config_without_a_theme_key_loads_the_default_theme() {
+        let path = unique_test_path();
+        fs::create_dir_all(path.parent().expect("test path parent"))
+            .expect("create test directory");
+        fs::write(&path, "language = \"en\"\n").expect("write legacy config");
+        let config = AppConfig::load_from(&path).expect("legacy config should load");
+        assert_eq!(config.theme_id(), ThemeId::default());
+        let _ = fs::remove_dir_all(path.parent().expect("test path parent"));
+    }
+
+    #[test]
+    fn unknown_persisted_theme_falls_back_instead_of_failing_to_start() {
+        let path = unique_test_path();
+        fs::create_dir_all(path.parent().expect("test path parent"))
+            .expect("create test directory");
+        fs::write(&path, "language = \"en\"\ntheme = \"neon-unicorn\"\n")
+            .expect("write config with unknown theme");
+        let config = AppConfig::load_from(&path).expect("unknown theme should fall back");
+        assert_eq!(config.theme_id(), ThemeId::default());
+        assert_eq!(config.theme, ThemeId::default().as_str());
         let _ = fs::remove_dir_all(path.parent().expect("test path parent"));
     }
 

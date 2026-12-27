@@ -7,8 +7,13 @@ on:
   push:
     branches:
       - arena/ec306f22-titan-control
+      - arena/ea5eeea9-titan-control
     paths:
       - .github/workflows/windows-screenshots.yml
+      - apps/titan-desktop/ui/main.slint
+      - apps/titan-desktop/src/main.rs
+      - apps/titan-desktop/src/theme.rs
+      - apps/titan-desktop/src/config.rs
 
 permissions:
   contents: read

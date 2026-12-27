@@ -58,7 +58,9 @@ CPU temperature/power, DIMM temperature, motherboard temperature/fan RPM, storag
 
 A missing configuration file causes a first-launch settings write. Existing malformed configuration returns an error and is not overwritten. Saving uses a temporary file and rename, but Windows replacement, ACL behavior, crash durability, and concurrent saves still need target-machine tests.
 
-Tracing emits JSON to `stderr`; there is no persistent telemetry log. Configuration errors can contain full local paths, so path-bearing errors and future provider diagnostics need an allowlist/redaction policy before sensitive details are logged.
+Tracing emits JSON to `stderr` and tees it to `logs/titan.log` beside `settings.toml` (2 MB startup rotation, one generation kept, panic hook appends to the same file); release Windows builds use the `windows` subsystem so no console window appears. There is still no persistent telemetry history. Configuration errors can contain full local paths, so path-bearing errors and future provider diagnostics need an allowlist/redaction policy before sensitive details are logged.
+
+The UI redesign (branch `arena/ea5eeea9-titan-control`) centralised all colours in the Slint `ThemeTokens` global with three switchable, persisted themes (see `docs/DESIGN_SYSTEM.md` and `docs/ADR/0004-ui-theme-system-and-file-logging.md`). Overview and Hardware remain the only data-connected pages; the other nine render explicit Planned/Not implemented states and reuse live GPU cards where a provider genuinely reports values (Cooling & GPU).
 
 ## Verification status
 
