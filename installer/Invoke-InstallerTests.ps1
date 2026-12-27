@@ -28,14 +28,32 @@ $uninstallKey = "HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\$AppI
 $results = New-Object System.Collections.Generic.List[object]
 $script:lastApp = $null
 
+# GitHub shows at most 10 notice annotations per step, so all report text is buffered and
+# flushed as at most 9 chunked annotations at the end of the run.
+$script:report = New-Object System.Collections.Generic.List[string]
+function Add-Report([string]$Line) { $script:report.Add($Line) }
+trap { Add-Report ("FATAL: " + $_.Exception.Message); Flush-Report; exit 1 }
+function Flush-Report {
+  $text = $script:report -join "`n"
+  $size = 3000
+  $chunks = @()
+  for ($off = 0; $off -lt $text.Length; $off += $size) {
+    $len = [Math]::Min($size, $text.Length - $off)
+    $chunks += $text.Substring($off, $len)
+  }
+  if ($chunks.Count -gt 9) { $chunks = $chunks[0..8] + '[report truncated]' }
+  $n = 0
+  foreach ($c in $chunks) {
+    $n++
+    $esc = ($c -replace '%', '%25' -replace "`r", '%0D' -replace "`n", '%0A')
+    Write-Output "::notice title=installer-report-$n::$esc"
+  }
+}
+
 function Add-Result([string]$Name, [bool]$Pass, [string]$Detail) {
   $status = if ($Pass) { 'PASS' } else { 'FAIL' }
   Write-Host ("[{0}] {1} - {2}" -f $status, $Name, $Detail)
-  # Annotations make per-test results readable from the workflow run without downloading artifacts.
-  $esc = (("[{0}] {1}" -f $status, $Detail) -replace '%', '%25' -replace "`r", '%0D' -replace "`n", '%0A')
-  $level = if ($Pass) { 'notice' } else { 'error' }
-  Write-Output "::$level title=$Name::$esc"
-  $results.Add([pscustomobject]@{ name = $Name; status = $status; detail = $Detail })
+  Add-Report ("[{0}] {1} - {2}" -f $status, $Name, $Detail)
 }
 
 function Test-Step([string]$Name, [scriptblock]$Body) {
@@ -48,11 +66,7 @@ function Test-Step([string]$Name, [scriptblock]$Body) {
   }
 }
 
-function Emit-Note([string]$Title, [string]$Text) {
-  $t = ($Text -replace '%', '%25' -replace "`r", '%0D' -replace "`n", '%0A')
-  if ($t.Length -gt 3500) { $t = $t.Substring($t.Length - 3500) }
-  Write-Output "::notice title=$Title::$t"
-}
+function Emit-Note([string]$Title, [string]$Text) { Add-Report "--- $Title ---"; Add-Report $Text }
 
 function Invoke-Setup([string]$Path, [string[]]$Extra, [string]$LogName) {
   $args = @('/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', '/SP-', "/LOG=$(Join-Path $LogDir $LogName)") + $Extra
@@ -233,7 +247,9 @@ $env_info = [pscustomobject]@{
 }
 
 $failed = @($results | Where-Object { $_.status -eq 'FAIL' }).Count
-Emit-Note 'installer-test-summary' (($results | ForEach-Object { "$($_.status) $($_.name): $($_.detail)" }) -join "`n")
+Add-Report '--- summary ---'
+Add-Report ("total=$($results.Count) failed=$failed")
+Flush-Report
 $summary = [pscustomobject]@{
   total = $results.Count
   passed = $results.Count - $failed
