@@ -1,9 +1,12 @@
+#![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
+
 mod config;
 mod provider;
 mod providers;
 mod scheduler;
 mod state;
 mod telemetry;
+mod theme;
 
 use anyhow::{Context, Result};
 use config::AppConfig;
@@ -12,7 +15,8 @@ use slint::{ComponentHandle, Timer, TimerMode};
 use state::{AppEvent, AppState, Page};
 use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime};
-use telemetry::{DeviceClass, DeviceStatus, ReadingStatus, SensorReading, TelemetrySnapshot};
+use telemetry::{DeviceClass, DeviceStatus, ReadingStatus, SensorReading, TelemetrySnapshot, Unit};
+use theme::ThemeId;
 use tracing::{info, warn};
 use tracing_subscriber::EnvFilter;
 
@@ -25,34 +29,108 @@ fn main() -> Result<()> {
         version = env!("CARGO_PKG_VERSION"),
         "starting application"
     );
-
-    let config = AppConfig::load().context("failed to load application configuration")?;
-    info!(language = %config.language, start_minimized = config.start_minimized, "configuration loaded");
-    if config.launch_at_startup {
-        warn!("launch-at-startup is configured but not implemented in this milestone");
+    if let Ok(log_path) = log_file_path() {
+        info!(log_path = %log_path.display(), "structured log destinations: this file (tee) and stderr");
     }
+
+    let mut config = AppConfig::load().context("failed to load application configuration")?;
+    let initial_theme = config.theme_id();
+    info!(language = %config.language, start_minimized = config.start_minimized, theme = initial_theme.as_str(), "configuration loaded");
+    if config.launch_at_startup {
+        warn!(
+            "launch-at-startup preference is stored but applying OS startup registration is not implemented in this milestone"
+        );
+    }
+    let config_path = AppConfig::default_path().context("could not determine config path")?;
 
     let ui = MainWindow::new().context("failed to create Slint window")?;
     ui.set_module_notice("Read-only discovery is active where a platform provider is available; target-PC validation is pending.".into());
+    // Apply the persisted theme before the first frame (restart persistence).
+    ui.set_theme_id(initial_theme.id());
+    ui.set_theme_name(initial_theme.display_name().into());
+    ui.set_language_value(config.language.clone().into());
+    ui.set_startup_enabled(config.launch_at_startup);
+    ui.set_start_minimized_enabled(config.start_minimized);
+    ui.set_telemetry_state("Waiting".into());
     let ui_weak = ui.as_weak();
-    let mut state = AppState::default();
+    // Shared between the navigation and theme callbacks (single GUI thread).
+    let state = std::rc::Rc::new(std::cell::RefCell::new(AppState::default()));
+    state.borrow_mut().seed_theme(initial_theme);
+    let navigate_state = std::rc::Rc::clone(&state);
     ui.on_navigate(move |page_id| {
         let Some(page) = Page::from_id(page_id) else {
             warn!(page_id, "ignored invalid navigation request");
             return;
         };
 
-        state.dispatch(AppEvent::Navigate(page));
-        let current_page = state.current_page();
+        let current_page = {
+            let mut state = navigate_state.borrow_mut();
+            state.dispatch(AppEvent::Navigate(page));
+            state.current_page()
+        };
         info!(page = current_page.title(), "navigation changed");
         if let Some(ui) = ui_weak.upgrade() {
             ui.set_active_page(current_page.id());
             ui.set_active_page_title(current_page.title().into());
+            ui.set_active_page_subtitle(page_subtitle(current_page).into());
             ui.set_module_notice(module_notice(current_page).into());
         } else {
             warn!("window closed before navigation update");
         }
     });
+
+    // Theme switching: apply immediately (no restart), persist to
+    // settings.toml so the choice survives the next launch.
+    let ui_weak = ui.as_weak();
+    let mut theme_config = config.clone();
+    let theme_config_path = config_path.clone();
+    let theme_state = std::rc::Rc::clone(&state);
+    ui.on_apply_theme(move |theme_id| {
+        let theme = ThemeId::from_id(theme_id);
+        theme_state
+            .borrow_mut()
+            .dispatch(AppEvent::ApplyTheme(theme));
+        theme_config.set_theme(theme);
+        if let Err(error) = theme_config.save_to(&theme_config_path) {
+            warn!(%error, theme = theme.as_str(), "theme applied in memory but could not be persisted");
+        } else {
+            info!(theme = theme.as_str(), "theme applied and persisted");
+        }
+        if let Some(ui) = ui_weak.upgrade() {
+            ui.set_theme_id(theme.id());
+            ui.set_theme_name(theme.display_name().into());
+        }
+    });
+
+    // Stored preferences only: neither toggle registers anything with the
+    // OS in this milestone, and the Settings page says so explicitly.
+    let ui_weak = ui.as_weak();
+    let mut startup_config = config.clone();
+    let startup_config_path = config_path.clone();
+    ui.on_set_startup(move |enabled| {
+        startup_config.launch_at_startup = enabled;
+        if let Err(error) = startup_config.save_to(&startup_config_path) {
+            warn!(%error, "startup preference could not be persisted");
+        }
+        if let Some(ui) = ui_weak.upgrade() {
+            ui.set_startup_enabled(enabled);
+        }
+    });
+
+    let ui_weak = ui.as_weak();
+    let mut minimized_config = config.clone();
+    let minimized_config_path = config_path.clone();
+    ui.on_set_start_minimized(move |enabled| {
+        minimized_config.start_minimized = enabled;
+        if let Err(error) = minimized_config.save_to(&minimized_config_path) {
+            warn!(%error, "start-minimized preference could not be persisted");
+        }
+        if let Some(ui) = ui_weak.upgrade() {
+            ui.set_start_minimized_enabled(enabled);
+        }
+    });
+    // `config` itself is consumed by the clones above.
+    let _ = &mut config;
 
     let (latest_snapshot, worker) = SamplingWorker::start(SamplingMode::Normal)
         .context("failed to start bounded telemetry worker")?;
@@ -114,14 +192,173 @@ fn main() -> Result<()> {
     result
 }
 
+/// Log file kept next to `settings.toml`:
+/// `%APPDATA%\TITAN Control\logs\titan.log` on Windows,
+/// `$XDG_CONFIG_HOME/TITAN Control/logs/titan.log` (or `~/.config/...`) elsewhere.
+fn log_directory() -> Result<std::path::PathBuf> {
+    Ok(AppConfig::default_directory()?.join("logs"))
+}
+
+fn log_file_path() -> Result<std::path::PathBuf> {
+    Ok(log_directory()?.join("titan.log"))
+}
+
+/// Size at which the previous log is rotated to `titan.log.1` (one kept
+/// generation, best-effort and only at startup — no background writes).
+const LOG_ROTATION_BYTES: u64 = 2_000_000;
+
+fn should_rotate(size_bytes: u64, limit_bytes: u64) -> bool {
+    size_bytes > limit_bytes
+}
+
+/// Rotates `path` to `path.1` when it exceeds `limit_bytes`.
+/// Returns whether a rotation happened. Failures are soft: logging to the
+/// existing file is preferable to crashing the shell.
+fn rotate_log_if_needed(path: &std::path::Path, limit_bytes: u64) -> bool {
+    let size = std::fs::metadata(path).map(|m| m.len()).unwrap_or(0);
+    if !should_rotate(size, limit_bytes) {
+        return false;
+    }
+    let rotated = {
+        let mut name = path.as_os_str().to_owned();
+        name.push(".1");
+        std::path::PathBuf::from(name)
+    };
+    let _ = std::fs::remove_file(&rotated);
+    std::fs::rename(path, &rotated).is_ok()
+}
+
+/// Writer that tees every structured event to the log file and to stderr.
+/// The stderr copy matters for the Windows GUI probe/CI (parent-redirected
+/// stderr is how navigation is confirmed) and for developers running in a
+/// console; with the `windows` subsystem and no console it is discarded.
+struct TeeLogWriter {
+    file: Arc<std::sync::Mutex<std::fs::File>>,
+}
+
+impl std::io::Write for TeeLogWriter {
+    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        if let Ok(mut file) = self.file.lock() {
+            let _ = file.write_all(buf);
+            let _ = file.flush();
+        }
+        let mut stderr = std::io::stderr().lock();
+        let _ = stderr.write_all(buf);
+        let _ = stderr.flush();
+        Ok(buf.len())
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+fn install_panic_hook(log_path: std::path::PathBuf) {
+    let previous_hook = std::panic::take_hook();
+    std::panic::set_hook(Box::new(move |panic_info| {
+        let location = panic_info
+            .location()
+            .map(|l| format!("{}:{}:{}", l.file(), l.line(), l.column()))
+            .unwrap_or_else(|| "unknown location".to_owned());
+        let payload = if let Some(s) = panic_info.payload().downcast_ref::<&str>() {
+            (*s).to_owned()
+        } else if let Some(s) = panic_info.payload().downcast_ref::<String>() {
+            s.clone()
+        } else {
+            "non-string panic payload".to_owned()
+        };
+        let line = format!("PANIC at {location}: {payload}\n");
+        if let Ok(mut file) = std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(&log_path)
+        {
+            use std::io::Write as _;
+            let _ = file.write_all(line.as_bytes());
+        }
+        previous_hook(panic_info);
+    }));
+}
+
+fn page_subtitle(page: Page) -> &'static str {
+    match page {
+        Page::Overview => {
+            "Live system snapshot from the read-only provider — nothing here is simulated."
+        }
+        Page::Hardware => "Discovered devices and provider-reported sensor readings.",
+        Page::Gaming => "Game detection and library are planned; no process is touched today.",
+        Page::Performance => {
+            "Frame-time analysis is planned; unsupported metrics stay unsupported."
+        }
+        Page::CoolingGpu => {
+            "Read-only GPU and cooling telemetry. Controls are prohibited in this stage."
+        }
+        Page::Network => {
+            "Network usage and DNS benchmarking are planned. No DNS changes are ever made silently."
+        }
+        Page::Overlay => "A lightweight in-game overlay is planned. No injection is used.",
+        Page::Recording => "Real recording is planned. Nothing is being captured today.",
+        Page::System => {
+            "Preferences and approved system actions. Sensitive actions will require confirmation."
+        }
+        Page::History => "Persistent history is planned (SQLite roadmap). Nothing is stored yet.",
+        Page::Settings => {
+            "Theme, language and stored preferences. Theme applies instantly and persists."
+        }
+    }
+}
+
 fn initialize_logging() -> Result<()> {
     let filter = EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new("info"));
-    tracing_subscriber::fmt()
-        .json()
-        .with_env_filter(filter)
-        .with_writer(std::io::stderr)
-        .try_init()
-        .map_err(|error| anyhow::anyhow!("failed to initialize structured logging: {error}"))
+
+    // Preferred destination: the per-user log file (the release Windows GUI
+    // has no console, so stderr alone would lose every diagnostic).
+    let file_writer = match log_file_path() {
+        Ok(path) => {
+            let opened = (|| -> std::io::Result<std::fs::File> {
+                if let Some(parent) = path.parent() {
+                    std::fs::create_dir_all(parent)?;
+                }
+                rotate_log_if_needed(&path, LOG_ROTATION_BYTES);
+                std::fs::OpenOptions::new()
+                    .create(true)
+                    .append(true)
+                    .open(&path)
+            })();
+            match opened {
+                Ok(file) => {
+                    install_panic_hook(path);
+                    Some(Arc::new(std::sync::Mutex::new(file)))
+                }
+                Err(error) => {
+                    eprintln!(
+                        "TITAN Control: could not open log file ({error}); logging to stderr only"
+                    );
+                    None
+                }
+            }
+        }
+        Err(error) => {
+            eprintln!("TITAN Control: log directory unavailable ({error}); logging to stderr only");
+            None
+        }
+    };
+
+    let subscriber = tracing_subscriber::fmt().json().with_env_filter(filter);
+    if let Some(file) = file_writer {
+        let writer_file = Arc::clone(&file);
+        subscriber
+            .with_writer(move || TeeLogWriter {
+                file: Arc::clone(&writer_file),
+            })
+            .try_init()
+            .map_err(|error| anyhow::anyhow!("failed to initialize structured logging: {error}"))
+    } else {
+        subscriber
+            .with_writer(std::io::stderr)
+            .try_init()
+            .map_err(|error| anyhow::anyhow!("failed to initialize structured logging: {error}"))
+    }
 }
 
 fn module_notice(page: Page) -> &'static str {
@@ -151,6 +388,7 @@ fn apply_snapshot(ui: &MainWindow, snapshot: &TelemetrySnapshot, is_stale: bool)
     let (cpu_value, cpu_status) = format_percent(cpu);
     ui.set_cpu_value(cpu_value.into());
     ui.set_cpu_status(cpu_status.into());
+    ui.set_cpu_percent(percent_value(cpu) as f32);
 
     let gpu = snapshot.readings.iter().find(|reading| {
         reading.device_id.starts_with("gpu:") && reading.display_name == "GPU utilization"
@@ -158,6 +396,7 @@ fn apply_snapshot(ui: &MainWindow, snapshot: &TelemetrySnapshot, is_stale: bool)
     let (gpu_value, gpu_status) = format_percent(gpu);
     ui.set_gpu_value(gpu_value.into());
     ui.set_gpu_status(gpu_status.into());
+    ui.set_gpu_percent(percent_value(gpu) as f32);
 
     let used = snapshot.reading("memory.physical_used");
     let total = snapshot.reading("memory.physical_total");
@@ -165,9 +404,45 @@ fn apply_snapshot(ui: &MainWindow, snapshot: &TelemetrySnapshot, is_stale: bool)
     let (memory_value, memory_status) = format_memory(used, total, available);
     ui.set_memory_value(memory_value.into());
     ui.set_memory_status(memory_status.into());
+    ui.set_memory_percent(memory_percent(used, total) as f32);
 
+    // GPU temperature / VRAM cards (Overview + Cooling & GPU). The
+    // temperature formatter applies the zero-sentinel guard: a provider
+    // that still reports 0 °C as Valid is shown as Unavailable, never 0 °C.
+    let temperature = snapshot.readings.iter().find(|reading| {
+        reading.device_id.starts_with("gpu:") && reading.display_name == "GPU core temperature"
+    });
+    let (temperature_value, temperature_status) = format_temperature(temperature);
+    ui.set_gpu_temperature_value(temperature_value.into());
+    ui.set_gpu_temperature_status(temperature_status.into());
+
+    let vram_used = snapshot.readings.iter().find(|reading| {
+        reading.device_id.starts_with("gpu:") && reading.display_name == "GPU memory used"
+    });
+    let vram_total = snapshot.readings.iter().find(|reading| {
+        reading.device_id.starts_with("gpu:") && reading.display_name == "GPU memory total"
+    });
+    let (vram_value, vram_status) = format_memory(vram_used, vram_total, None);
+    ui.set_gpu_vram_value(vram_value.into());
+    // format_memory appends "available amount unavailable" without the
+    // memory.available reading; keep the VRAM status short and explicit.
+    let vram_status = vram_status.replace(" · available amount unavailable", "");
+    ui.set_gpu_vram_status(vram_status.into());
+    ui.set_gpu_vram_percent(memory_percent(vram_used, vram_total) as f32);
+
+    // Fan/power are Unsupported in the current provider; surface the
+    // provider's own status word instead of inventing a reading.
+    let (fan_value, fan_status) = format_named_sensor(snapshot, "GPU fan speed", "RPM");
+    ui.set_gpu_fan_value(fan_value.into());
+    ui.set_gpu_fan_status(fan_status.into());
+    let (power_value, power_status) = format_named_sensor(snapshot, "GPU power", "W");
+    ui.set_gpu_power_value(power_value.into());
+    ui.set_gpu_power_status(power_status.into());
+
+    ui.set_telemetry_state((if is_stale { "Stale" } else { "Live" }).into());
     ui.set_telemetry_summary(telemetry_summary(snapshot, is_stale).into());
     ui.set_inventory_summary(summarize_inventory(snapshot).into());
+    ui.set_device_stats(device_stats(snapshot).into());
     ui.set_hardware_summary(hardware_summary(snapshot, is_stale).into());
     ui.set_hardware_devices(format_device_inventory(snapshot).into());
     ui.set_hardware_sensors(format_sensor_inventory(snapshot).into());
@@ -176,15 +451,126 @@ fn apply_snapshot(ui: &MainWindow, snapshot: &TelemetrySnapshot, is_stale: bool)
 fn apply_no_snapshot(ui: &MainWindow) {
     ui.set_cpu_value("—".into());
     ui.set_cpu_status("Unavailable · no telemetry snapshot received".into());
+    ui.set_cpu_percent(-1.0);
     ui.set_gpu_value("—".into());
     ui.set_gpu_status("Unavailable · no telemetry snapshot received".into());
+    ui.set_gpu_percent(-1.0);
     ui.set_memory_value("—".into());
     ui.set_memory_status("Unavailable · no telemetry snapshot received".into());
+    ui.set_memory_percent(-1.0);
+    ui.set_gpu_temperature_value("—".into());
+    ui.set_gpu_temperature_status("Unavailable · no telemetry snapshot received".into());
+    ui.set_gpu_vram_value("—".into());
+    ui.set_gpu_vram_status("Unavailable · no telemetry snapshot received".into());
+    ui.set_gpu_vram_percent(-1.0);
+    ui.set_gpu_fan_value("—".into());
+    ui.set_gpu_fan_status("Unavailable · no telemetry snapshot received".into());
+    ui.set_gpu_power_value("—".into());
+    ui.set_gpu_power_status("Unavailable · no telemetry snapshot received".into());
+    ui.set_telemetry_state("Unavailable".into());
     ui.set_telemetry_summary("Unavailable · telemetry worker has not delivered a snapshot.".into());
     ui.set_inventory_summary("No device inventory has been received.".into());
+    ui.set_device_stats("0 available · 0 total devices".into());
     ui.set_hardware_summary("Unavailable · no hardware snapshot has been received.".into());
     ui.set_hardware_devices("Unavailable · device inventory has not been received.".into());
     ui.set_hardware_sensors("Unavailable · sensor readings have not been received.".into());
+}
+
+/// Numeric percent for progress bars; `-1` means "no displayable value"
+/// (the Slint card hides the bar fill instead of showing a fake 0%).
+fn percent_value(reading: Option<&SensorReading>) -> f64 {
+    match reading {
+        Some(reading) if has_numeric_status(reading) => reading
+            .value
+            .filter(|value| value.is_finite() && (0.0..=100.0).contains(value))
+            .unwrap_or(-1.0),
+        _ => -1.0,
+    }
+}
+
+fn memory_percent(used: Option<&SensorReading>, total: Option<&SensorReading>) -> f64 {
+    match (display_value(used), display_value(total)) {
+        (Some(used), Some(total)) if total > 0.0 => (used / total * 100.0).clamp(0.0, 100.0),
+        _ => -1.0,
+    }
+}
+
+/// True when a Celsius reading carries the invalid zero sentinel. Defense
+/// in depth next to `SensorReading::validated` in the provider: even a
+/// legacy `Valid` 0 °C must not be rendered as a live temperature.
+fn is_invalid_celsius(reading: &SensorReading) -> bool {
+    reading.unit == Unit::Celsius
+        && reading
+            .value
+            .map(|value| !value.is_finite() || value <= 0.0)
+            .unwrap_or(false)
+}
+
+fn format_temperature(reading: Option<&SensorReading>) -> (String, String) {
+    match reading {
+        Some(reading) if is_invalid_celsius(reading) => (
+            "—".to_owned(),
+            "Unavailable · provider reported 0 °C (invalid sentinel); source: ".to_owned()
+                + &reading.source,
+        ),
+        Some(reading)
+            if matches!(
+                &reading.status,
+                ReadingStatus::Valid | ReadingStatus::Stale(_)
+            ) =>
+        {
+            match reading.value {
+                Some(value) if value.is_finite() && value > 0.0 => {
+                    (format!("{value:.0} °C"), status_label(&reading.status))
+                }
+                _ => ("—".to_owned(), "Error · missing numeric value".to_owned()),
+            }
+        }
+        Some(reading) => ("—".to_owned(), status_label(&reading.status)),
+        None => ("—".to_owned(), "Unavailable".to_owned()),
+    }
+}
+
+fn format_named_sensor(
+    snapshot: &TelemetrySnapshot,
+    display_name: &str,
+    unit_suffix: &str,
+) -> (String, String) {
+    let reading = snapshot
+        .readings
+        .iter()
+        .find(|reading| reading.display_name == display_name);
+    match reading {
+        Some(reading)
+            if matches!(
+                &reading.status,
+                ReadingStatus::Valid | ReadingStatus::Stale(_)
+            ) =>
+        {
+            match reading.value.filter(|value| value.is_finite()) {
+                Some(value) => (
+                    format!("{value:.0} {unit_suffix}"),
+                    status_label(&reading.status),
+                ),
+                None => ("—".to_owned(), "Error · missing numeric value".to_owned()),
+            }
+        }
+        Some(reading) => ("—".to_owned(), status_label(&reading.status)),
+        None => ("—".to_owned(), "Unavailable".to_owned()),
+    }
+}
+
+fn device_stats(snapshot: &TelemetrySnapshot) -> String {
+    let available = snapshot
+        .devices
+        .iter()
+        .filter(|device| device.status == DeviceStatus::Available)
+        .count();
+    format!(
+        "{} available · {} total devices",
+        available,
+        snapshot.devices.len()
+    )
 }
 
 fn telemetry_summary(snapshot: &TelemetrySnapshot, is_stale: bool) -> String {
@@ -364,8 +750,16 @@ fn format_sensor_inventory(snapshot: &TelemetrySnapshot) -> String {
                 .find(|device| device.id.as_str() == reading.device_id.as_str())
                 .map(|device| device.name.as_str())
                 .unwrap_or(reading.device_id.as_str());
-            let numeric_value = display_value(Some(reading));
-            let status = if has_numeric_status(reading) && numeric_value.is_none() {
+            // Zero-sentinel guard (see is_invalid_celsius): a legacy Valid
+            // 0 °C must render as Unavailable, never as a live temperature.
+            let numeric_value = if is_invalid_celsius(reading) {
+                None
+            } else {
+                display_value(Some(reading))
+            };
+            let status = if is_invalid_celsius(reading) {
+                "Unavailable · provider reported 0 °C (invalid sentinel)".to_owned()
+            } else if has_numeric_status(reading) && numeric_value.is_none() {
                 "Error · missing or non-finite numeric value".to_owned()
             } else {
                 status_label(&reading.status)
@@ -642,5 +1036,108 @@ mod tests {
         assert!(sensors.contains("Unavailable · baseline unavailable"));
         assert!(sensors.contains("Error · NVML query failed"));
         assert!(!sensors.contains("0.0%"));
+    }
+
+    #[test]
+    fn zero_celsius_never_renders_as_a_live_temperature() {
+        // Regression for the reported laptop value: a (legacy) Valid
+        // 0.0 °C GPU temperature must display as Unavailable everywhere.
+        let at = SystemTime::UNIX_EPOCH;
+        let zero_temp = SensorReading::valid(
+            "gpu:test",
+            "gpu:test.temperature",
+            "GPU core temperature",
+            0.0,
+            Unit::Celsius,
+            "NVIDIA NVML",
+            at,
+        );
+        let (value, status) = format_temperature(Some(&zero_temp));
+        assert_eq!(value, "—");
+        assert!(status.contains("Unavailable"));
+        assert!(status.contains("invalid sentinel"));
+        assert!(status.contains("NVIDIA NVML"));
+
+        let snapshot = TelemetrySnapshot {
+            sampled_at: at,
+            devices: vec![],
+            readings: vec![zero_temp],
+            summary: "test".to_owned(),
+        };
+        let sensors = format_sensor_inventory(&snapshot);
+        assert!(!sensors.contains("0.0 °C"));
+        assert!(sensors.contains("Unavailable · provider reported 0 °C (invalid sentinel)"));
+    }
+
+    #[test]
+    fn plausible_temperature_renders_as_a_temperature() {
+        let reading = SensorReading::valid(
+            "gpu:test",
+            "gpu:test.temperature",
+            "GPU core temperature",
+            62.4,
+            Unit::Celsius,
+            "NVIDIA NVML",
+            SystemTime::UNIX_EPOCH,
+        );
+        let (value, status) = format_temperature(Some(&reading));
+        assert_eq!(value, "62 °C");
+        assert!(status.starts_with("Live"));
+    }
+
+    #[test]
+    fn percent_bars_hide_missing_values_instead_of_showing_zero() {
+        let unused = SensorReading::unavailable(
+            "cpu:system",
+            "cpu.utilization",
+            "CPU utilization",
+            Unit::Percent,
+            "test",
+            SystemTime::UNIX_EPOCH,
+            "baseline",
+        );
+        assert_eq!(percent_value(Some(&unused)), -1.0);
+        assert_eq!(percent_value(None), -1.0);
+
+        let real_zero = SensorReading::valid(
+            "cpu:system",
+            "cpu.utilization",
+            "CPU utilization",
+            0.0,
+            Unit::Percent,
+            "test",
+            SystemTime::UNIX_EPOCH,
+        );
+        assert_eq!(percent_value(Some(&real_zero)), 0.0);
+    }
+
+    #[test]
+    fn log_rotation_only_triggers_above_the_limit() {
+        assert!(!should_rotate(0, LOG_ROTATION_BYTES));
+        assert!(!should_rotate(LOG_ROTATION_BYTES, LOG_ROTATION_BYTES));
+        assert!(should_rotate(LOG_ROTATION_BYTES + 1, LOG_ROTATION_BYTES));
+    }
+
+    #[test]
+    fn log_rotation_moves_an_oversized_file_aside() {
+        let nonce = SystemTime::now()
+            .duration_since(SystemTime::UNIX_EPOCH)
+            .expect("clock before epoch")
+            .as_nanos();
+        let dir = std::env::temp_dir().join(format!(
+            "titan-log-rotation-test-{}-{nonce}",
+            std::process::id()
+        ));
+        std::fs::create_dir_all(&dir).expect("create test dir");
+        let path = dir.join("titan.log");
+        std::fs::write(&path, b"x".repeat(64)).expect("write oversized log");
+
+        assert!(rotate_log_if_needed(&path, 16));
+        assert!(!path.exists());
+        assert!(dir.join("titan.log.1").is_file());
+
+        // A second call on the missing file is a harmless no-op.
+        assert!(!rotate_log_if_needed(&path, 16));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

@@ -210,7 +210,13 @@ impl WindowsProvider {
                                     }
                                 }
                                 match device.temperature(TemperatureSensor::Gpu) {
-                                    Ok(temperature) => readings.push(SensorReading::valid(
+                                    // `validated` maps a reported 0 °C to
+                                    // Unavailable: on the test laptop NVML
+                                    // succeeded with 0 while no live sensor
+                                    // value existed, and a powered GPU cannot
+                                    // be at 0 °C. The zero is never displayed
+                                    // as a temperature (see telemetry tests).
+                                    Ok(temperature) => readings.push(SensorReading::validated(
                                         &id,
                                         format!("{id}.temperature"),
                                         "GPU core temperature",
@@ -238,6 +244,26 @@ impl WindowsProvider {
                                     sampled_at,
                                     "GeForce memory-temperature support is not assumed",
                                 ));
+                                // Fan, power and clock are not queried yet in
+                                // this milestone. They are reported as
+                                // Unsupported instead of being guessed, so
+                                // the Cooling & GPU page can distinguish
+                                // "no provider" from a real zero reading.
+                                for (suffix, label, unit) in [
+                                    ("fan_rpm", "GPU fan speed", Unit::RevolutionsPerMinute),
+                                    ("power", "GPU power", Unit::Watts),
+                                    ("clock", "GPU core clock", Unit::Megahertz),
+                                ] {
+                                    readings.push(SensorReading::unsupported(
+                                        &id,
+                                        format!("{id}.{suffix}"),
+                                        label,
+                                        unit,
+                                        "NVIDIA NVML",
+                                        sampled_at,
+                                        "not queried by this provider version; no value assumed",
+                                    ));
+                                }
                             }
                             Err(error) => self.push_gpu_error(
                                 devices,

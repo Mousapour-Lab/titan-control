@@ -14,6 +14,8 @@ Implemented in source:
 - read-only Windows CPU, memory, commit, process-working-set, optional NVIDIA NVML, and WMI inventory adapters;
 - CPU/GPU/RAM dashboard cards with freshness labels;
 - a Hardware Center page connected to real device inventory and sensor readings, including unavailable, error, unsupported, and stale states;
+- a central design-token system (`ThemeTokens` in `ui/main.slint`, see `docs/DESIGN_SYSTEM.md`) with three instantly switchable, persisted themes (Vice City default, Cyberpunk, Tactical) and redesigned Overview/Hardware pages plus honestly-labelled planned pages for the remaining nine sections;
+- a provider temperature of 0 °C is treated as an invalid sentinel (never displayed as a live temperature), and release builds log to `%APPDATA%\TITAN Control\logs\titan.log` with startup rotation and no console window;
 - test-only provider injection for scheduler lifecycle tests.
 
 Milestone 2 is **not accepted or hardware-verified**. A Windows Release build, Windows runtime launch, comparison with independent tools, and resource measurements are still required. Unsupported CPU, DIMM, motherboard, and storage sensors must not be inferred from component names.
@@ -48,7 +50,7 @@ Exact installation, transcript, and exit-code instructions are in `docs/VERIFICA
 
 On first launch the app creates `settings.toml` under `%APPDATA%/TITAN Control/` on Windows, or `$XDG_CONFIG_HOME/TITAN Control/` / `$HOME/.config/TITAN Control/` on Linux. The initial keys are `language`, `start_minimized`, and `launch_at_startup`; the latter two are settings only and do not change OS behavior. This first-launch write must be included in disk-activity measurements.
 
-Tracing events are JSON on `stderr`. There is no persistent telemetry history or rotating log file in this preview. Configuration error paths and future provider diagnostics need sanitization before sensitive local details are logged.
+Tracing events are JSON on `stderr` and teed to `logs/titan.log` next to `settings.toml` (Windows: `%APPDATA%\TITAN Control\logs\titan.log`), rotated at startup above 2 MB with one generation kept; panics are appended to the same file. There is still no persistent telemetry history. Configuration error paths and future provider diagnostics need sanitization before sensitive local details are logged.
 
 ## Scope boundaries
 

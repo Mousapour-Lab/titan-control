@@ -1,81 +1,147 @@
-// TITAN Control — Vice City-inspired shared visual system
-// Deep black/dark purple surfaces, neon pink & cyan accents, glass-like panels.
-// No fake telemetry, FPS, temperature, or network statistics are shown.
-// Unavailable features remain explicitly unavailable/planned.
+// TITAN Control — redesigned application shell and pages.
+//
+// Design rules enforced by this file (see docs/DESIGN_SYSTEM.md):
+//   * Every color is a design token in the ThemeTokens global below.
+//     No component picks a raw color; a component that needs a new shade
+//     gets a new token. Three themes are selected by ThemeTokens.theme-id
+//     (0 Vice City, 1 Cyberpunk, 2 Tactical) and apply everywhere instantly.
+//   * No fake telemetry. Missing values render as an em dash with an
+//     explicit Unavailable / Unsupported / Planned / Not implemented state.
+//     Unsupported is never rendered as a numeric zero.
+//   * Rust owns data and persistence; this file only renders and emits
+//     callbacks (navigate, apply-theme, set-startup, set-start-minimized).
 
-// ---------------------------------------------------------------------------
-// Design tokens (shared across all 11 pages)
-// ---------------------------------------------------------------------------
+export global ThemeTokens {
+    // 0 = Vice City (default) · 1 = Cyberpunk · 2 = Tactical
+    in-out property <int> theme-id: 0;
 
-// Surfaces
-//   background: #0a0a14  (deep black-purple)
-//   sidebar:    #12122a  (dark purple)
-//   card:       #1a1a35  (glass panel base)
-//   card-hover: #22224a
-//   border:     #2d2d5a  (subtle purple border)
-//   border-glow:#3d3d7a
+    // Surfaces
+    in property <color> background: theme-id == 1 ? #0a0a0c : theme-id == 2 ? #14161a : #0b0b16;
+    in property <color> background-elevated: theme-id == 1 ? #101014 : theme-id == 2 ? #1a1d22 : #101023;
+    in property <color> sidebar: theme-id == 1 ? #0e0e11 : theme-id == 2 ? #1b1e24 : #12122a;
+    in property <color> card: theme-id == 1 ? #17171c : theme-id == 2 ? #1f2229 : #1a1a35;
+    in property <color> card-hover: theme-id == 1 ? #202028 : theme-id == 2 ? #272c36 : #23234a;
 
-// Accents
-//   pink:  #ff2d95  (neon pink — primary accent)
-//   cyan:  #00e5ff  (neon cyan — secondary accent)
-//   purple:#8b5cf6  (gradient mid-tone)
+    // Borders
+    in property <color> border: theme-id == 1 ? #2b2b33 : theme-id == 2 ? #343b47 : #2d2d5a;
+    in property <color> border-strong: theme-id == 1 ? #3d3d4a : theme-id == 2 ? #4b5568 : #4c4c96;
 
-// Text
-//   primary:   #ffffff
-//   secondary: #c8c8e0
-//   muted:     #8a8ab0
-//   faint:     #5a5a80
+    // Accents (primary / secondary / tertiary)
+    in property <color> accent: theme-id == 1 ? #00e5ff : theme-id == 2 ? #eab308 : #ff2d95;
+    in property <color> accent-secondary: theme-id == 1 ? #ff2e88 : theme-id == 2 ? #e5e7eb : #00e5ff;
+    in property <color> accent-tertiary: theme-id == 1 ? #8b5cf6 : theme-id == 2 ? #94a3b8 : #8b5cf6;
 
-// Spacing scale: 4, 8, 12, 16, 20, 24, 32, 40
-// Border radius: 8 (small), 12 (card), 16 (large panel)
-// Font sizes: 11 (label), 12 (secondary), 13 (body), 14 (entry), 16 (card title), 24-28 (page title)
+    // Text
+    in property <color> text: theme-id == 1 ? #f2f2f5 : theme-id == 2 ? #f4f4f5 : #ffffff;
+    in property <color> text-secondary: theme-id == 1 ? #b9b9c4 : theme-id == 2 ? #c9ccd3 : #c9c9e3;
+    in property <color> text-muted: theme-id == 1 ? #8b8b98 : theme-id == 2 ? #9aa1ad : #9090b8;
+    in property <color> text-faint: theme-id == 1 ? #5d5d6a : theme-id == 2 ? #6e7683 : #62628c;
+
+    // State
+    in property <color> success: theme-id == 1 ? #00e6a8 : theme-id == 2 ? #4caf7d : #2ee6a8;
+    in property <color> warning: theme-id == 1 ? #ffc400 : theme-id == 2 ? #eab308 : #ffc857;
+    in property <color> danger: theme-id == 1 ? #ff3b5c : theme-id == 2 ? #d64545 : #ff5470;
+
+    // Selected navigation / badge tint / text on accent fills
+    in property <color> selected: theme-id == 1 ? #0d2b33 : theme-id == 2 ? #2c313d : #2b1a3d;
+    in property <color> on-accent: theme-id == 1 ? #04181d : theme-id == 2 ? #1a1503 : #ffffff;
+
+    // Per-theme preview swatches for the Settings theme picker. These are
+    // constants (not the active theme) and exist only for that picker.
+    in property <color> swatch-vice-city: #ff2d95;
+    in property <color> swatch-vice-city-alt: #00e5ff;
+    in property <color> swatch-cyberpunk: #00e5ff;
+    in property <color> swatch-cyberpunk-alt: #ff2e88;
+    in property <color> swatch-tactical: #eab308;
+    in property <color> swatch-tactical-alt: #e5e7eb;
+
+    // Spacing scale (4 / 8 / 12 / 16 / 20 / 24 / 32)
+    in property <length> sp-xxs: 4px;
+    in property <length> sp-xs: 8px;
+    in property <length> sp-sm: 12px;
+    in property <length> sp-md: 16px;
+    in property <length> sp-lg: 20px;
+    in property <length> sp-xl: 24px;
+    in property <length> sp-xxl: 32px;
+
+    // Radius system
+    in property <length> radius-sm: 8px;
+    in property <length> radius-card: 12px;
+    in property <length> radius-lg: 16px;
+}
 
 // ---------------------------------------------------------------------------
 // Shared components
 // ---------------------------------------------------------------------------
 
+component SectionLabel inherits Text {
+    color: ThemeTokens.text-muted;
+    font-size: 11px;
+    letter-spacing: 1.2px;
+    font-weight: 600;
+}
+
 component SidebarEntry inherits Rectangle {
+    in property <string> monogram;
     in property <string> caption;
     in property <int> page-id;
     in property <int> selected-page;
     callback activated(int);
 
-    width: 204px;
+    // Geometry is load-bearing for the Windows screenshot probe, which
+    // clicks Overview / Hardware at fixed client coordinates. Keep the
+    // first two entries at the same heights as before.
     height: 40px;
-    border-radius: 8px;
+    border-radius: ThemeTokens.radius-sm;
+    background: root.selected-page == root.page-id ? ThemeTokens.selected : ThemeTokens.sidebar;
 
-    // Active page: neon pink gradient effect via layered rectangles
-    background: selected-page == page-id ? #2a1a3a : transparent;
-
-    // Left accent bar for active page
     Rectangle {
         x: 0px;
         y: 8px;
         width: 3px;
         height: parent.height - 16px;
         border-radius: 2px;
-        background: root.selected-page == root.page-id ? #ff2d95 : transparent;
+        background: root.selected-page == root.page-id ? ThemeTokens.accent : ThemeTokens.sidebar;
     }
 
-    // Subtle glow behind active entry
     Rectangle {
-        x: 4px;
-        y: 4px;
-        width: parent.width - 8px;
-        height: parent.height - 8px;
+        x: 34px;
+        y: 8px;
+        width: 24px;
+        height: 24px;
         border-radius: 6px;
-        background: root.selected-page == root.page-id ? #ff2d9514 : transparent;
+        background: root.selected-page == root.page-id ? ThemeTokens.accent : ThemeTokens.card-hover;
+
+        Text {
+            width: parent.width;
+            height: parent.height;
+            horizontal-alignment: center;
+            vertical-alignment: center;
+            text: root.monogram;
+            color: root.selected-page == root.page-id ? ThemeTokens.on-accent : ThemeTokens.text-muted;
+            font-size: 10px;
+            font-weight: 700;
+        }
     }
 
     Text {
-        x: 16px;
+        x: 68px;
         y: 0px;
         height: parent.height;
         vertical-alignment: center;
         text: root.caption;
-        color: root.selected-page == root.page-id ? #ffffff : #8a8ab0;
+        color: root.selected-page == root.page-id ? ThemeTokens.text : ThemeTokens.text-muted;
         font-size: 14px;
         font-weight: root.selected-page == root.page-id ? 600 : 400;
+    }
+
+    Rectangle {
+        x: parent.width - 14px;
+        y: parent.height / 2 - 3px;
+        width: 6px;
+        height: 6px;
+        border-radius: 3px;
+        background: root.selected-page == root.page-id ? ThemeTokens.accent : ThemeTokens.sidebar;
     }
 
     TouchArea {
@@ -83,556 +149,1847 @@ component SidebarEntry inherits Rectangle {
     }
 }
 
-component GlassCard inherits Rectangle {
-    // Shared glass-like panel used across all pages
-    border-radius: 12px;
-    background: #1a1a35cc;  // semi-transparent for glass effect
+component Surface inherits Rectangle {
+    border-radius: ThemeTokens.radius-card;
+    background: ThemeTokens.card;
     border-width: 1px;
-    border-color: #2d2d5a;
+    border-color: ThemeTokens.border;
 
-    // Subtle top highlight (simulated gradient)
     Rectangle {
         x: 0px;
         y: 0px;
         width: parent.width;
         height: 1px;
-        background: #ffffff08;
+        background: ThemeTokens.background-elevated;
     }
 }
 
-component SectionLabel inherits Text {
-    color: #8a8ab0;
-    font-size: 11px;
-    letter-spacing: 1.2px;
-    font-weight: 600;
-}
-
-component StatusText inherits Text {
-    color: #c8c8e0;
-    font-size: 12px;
-}
-
-component PlaceholderPanel inherits Rectangle {
-    in property <string> title;
-    in property <string> message;
-
-    border-radius: 12px;
-    background: #1a1a35cc;
-    border-width: 1px;
-    border-color: #2d2d5a;
-
-    VerticalLayout {
-        x: 24px;
-        y: 24px;
-        width: parent.width - 48px;
-        spacing: 12px;
-
-        Text {
-            text: root.title;
-            color: #ffffff;
-            font-size: 18px;
-            font-weight: 600;
-        }
-
-        Rectangle {
-            width: 48px;
-            height: 2px;
-            background: #ff2d95;
-        }
-
-        Text {
-            text: root.message;
-            color: #8a8ab0;
-            font-size: 13px;
-            wrap: word-wrap;
-        }
-
-        Text {
-            text: "Status: Planned · Not implemented in this milestone";
-            color: #00e5ff;
-            font-size: 11px;
-            font-weight: 600;
-            letter-spacing: 0.8px;
-        }
-    }
-}
-
-component NoticeBar inherits Rectangle {
+// kind: 0 planned · 1 live/available · 2 not implemented · 3 prohibited
+component StatusBadge inherits Rectangle {
     in property <string> text;
+    in property <int> kind: 0;
 
-    border-radius: 10px;
-    background: #1a1a35cc;
+    height: 24px;
+    border-radius: 12px;
     border-width: 1px;
-    border-color: #2d2d5a;
-
-    // Left accent
-    Rectangle {
-        x: 0px;
-        y: 0px;
-        width: 3px;
-        height: parent.height;
-        border-radius: 2px;
-        background: #00e5ff;
-    }
+    border-color: root.kind == 1 ? ThemeTokens.success : root.kind == 2 ? ThemeTokens.warning : root.kind == 3 ? ThemeTokens.danger : ThemeTokens.accent-secondary;
+    background: ThemeTokens.background-elevated;
 
     Text {
-        x: 16px;
-        y: 0px;
+        width: parent.width;
         height: parent.height;
+        horizontal-alignment: center;
         vertical-alignment: center;
         text: root.text;
-        color: #c8c8e0;
-        font-size: 13px;
+        color: root.kind == 1 ? ThemeTokens.success : root.kind == 2 ? ThemeTokens.warning : root.kind == 3 ? ThemeTokens.danger : ThemeTokens.accent-secondary;
+        font-size: 11px;
+        font-weight: 600;
     }
 }
 
-component MetricCard inherits GlassCard {
+component MetricCard inherits Surface {
     in property <string> label;
     in property <string> value;
     in property <string> status;
     in property <color> accent;
+    // -1 hides the bar (no displayable value); 0 is a real zero reading.
+    in property <float> percent: -1;
 
     VerticalLayout {
-        x: 16px;
-        y: 16px;
-        spacing: 8px;
+        x: ThemeTokens.sp-md;
+        y: ThemeTokens.sp-md;
+        width: parent.width - 32px;
+        spacing: ThemeTokens.sp-xs;
 
         SectionLabel { text: root.label; }
 
         Text {
             text: root.value;
-            color: #ffffff;
-            font-size: 25px;
+            color: ThemeTokens.text;
+            font-size: 24px;
             font-weight: 700;
+            overflow: elide;
         }
 
         Text {
             text: root.status;
             color: root.accent;
             font-size: 11px;
+            wrap: word-wrap;
+            overflow: clip;
+        }
+
+        Rectangle { vertical-stretch: 1; }
+
+        Rectangle {
+            height: 6px;
+            border-radius: 3px;
+            background: ThemeTokens.border;
+
+            Rectangle {
+                x: 0px;
+                y: 0px;
+                height: parent.height;
+                width: parent.width * (root.percent < 0.0 ? 0.0 : root.percent > 100.0 ? 100.0 : root.percent) / 100.0;
+                border-radius: 3px;
+                background: root.accent;
+            }
+        }
+    }
+}
+
+component CapabilityRow inherits Surface {
+    in property <string> name;
+    in property <string> detail;
+    in property <string> badge-text;
+    in property <int> badge-kind: 0;
+
+    preferred-height: 58px;
+    border-radius: ThemeTokens.radius-sm;
+
+    HorizontalLayout {
+        x: ThemeTokens.sp-md;
+        width: parent.width - 32px;
+        height: parent.height;
+        spacing: ThemeTokens.sp-md;
+        alignment: center;
+
+        VerticalLayout {
+            vertical-stretch: 1;
+            spacing: 2px;
+
+            Text {
+                text: root.name;
+                color: ThemeTokens.text;
+                font-size: 13px;
+                font-weight: 600;
+            }
+
+            Text {
+                text: root.detail;
+                color: ThemeTokens.text-muted;
+                font-size: 11px;
+                wrap: word-wrap;
+                overflow: clip;
+            }
+        }
+
+        StatusBadge {
+            width: 150px;
+            text: root.badge-text;
+            kind: root.badge-kind;
+        }
+    }
+}
+
+component FeatureHero inherits Surface {
+    in property <string> title;
+    in property <string> description;
+    in property <string> badge-text;
+    in property <int> badge-kind: 0;
+
+    preferred-height: 104px;
+
+    HorizontalLayout {
+        x: ThemeTokens.sp-lg;
+        width: parent.width - 40px;
+        height: parent.height;
+        spacing: ThemeTokens.sp-lg;
+        alignment: center;
+
+        VerticalLayout {
+            vertical-stretch: 1;
+            spacing: ThemeTokens.sp-xs;
+
+            Text {
+                text: root.title;
+                color: ThemeTokens.text;
+                font-size: 20px;
+                font-weight: 700;
+            }
+
+            Text {
+                text: root.description;
+                color: ThemeTokens.text-secondary;
+                font-size: 13px;
+                wrap: word-wrap;
+                overflow: clip;
+            }
+        }
+
+        StatusBadge {
+            width: 170px;
+            text: root.badge-text;
+            kind: root.badge-kind;
+        }
+    }
+}
+
+component EmptyState inherits Surface {
+    in property <string> glyph;
+    in property <string> title;
+    in property <string> message;
+    in property <string> badge-text;
+
+    preferred-height: 176px;
+
+    VerticalLayout {
+        x: ThemeTokens.sp-xl;
+        y: ThemeTokens.sp-lg;
+        width: parent.width - 48px;
+        spacing: ThemeTokens.sp-sm;
+        alignment: center;
+
+        Rectangle {
+            width: 56px;
+            height: 56px;
+            border-radius: 28px;
+            background: ThemeTokens.selected;
+            border-width: 1px;
+            border-color: ThemeTokens.border-strong;
+
+            Text {
+                width: parent.width;
+                height: parent.height;
+                horizontal-alignment: center;
+                vertical-alignment: center;
+                text: root.glyph;
+                color: ThemeTokens.accent;
+                font-size: 18px;
+                font-weight: 700;
+            }
+        }
+
+        Text {
+            text: root.title;
+            color: ThemeTokens.text;
+            font-size: 17px;
+            font-weight: 600;
+            horizontal-alignment: center;
+        }
+
+        Text {
+            text: root.message;
+            color: ThemeTokens.text-muted;
+            font-size: 13px;
+            wrap: word-wrap;
+            horizontal-alignment: center;
+        }
+
+        StatusBadge {
+            width: 210px;
+            text: root.badge-text;
+            kind: 0;
+        }
+    }
+}
+
+component ActionButton inherits Rectangle {
+    in property <string> label;
+    in property <bool> active: false;
+    callback clicked;
+
+    width: 168px;
+    height: 38px;
+    border-radius: ThemeTokens.radius-sm;
+    background: root.active ? ThemeTokens.accent : ThemeTokens.card-hover;
+    border-width: 1px;
+    border-color: root.active ? ThemeTokens.accent : ThemeTokens.border;
+
+    Text {
+        width: parent.width;
+        height: parent.height;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+        text: root.label;
+        color: root.active ? ThemeTokens.on-accent : ThemeTokens.text-faint;
+        font-size: 13px;
+        font-weight: 600;
+    }
+
+    TouchArea {
+        enabled: root.active;
+        clicked => { root.clicked(); }
+    }
+}
+
+component ToggleSwitch inherits Rectangle {
+    in property <bool> checked;
+    in property <bool> active: true;
+    callback toggled(bool);
+
+    width: 46px;
+    height: 24px;
+    border-radius: 12px;
+    background: root.checked ? ThemeTokens.accent : ThemeTokens.border;
+    opacity: root.active ? 1.0 : 0.45;
+
+    Rectangle {
+        y: 3px;
+        width: 18px;
+        height: 18px;
+        border-radius: 9px;
+        x: root.checked ? parent.width - 21px : 3px;
+        background: ThemeTokens.text;
+    }
+
+    TouchArea {
+        enabled: root.active;
+        clicked => { root.toggled(!root.checked); }
+    }
+}
+
+component SettingRow inherits Surface {
+    in property <string> label;
+    in property <string> detail;
+    in property <bool> checked;
+    in property <bool> active: true;
+    callback toggled(bool);
+
+    preferred-height: 66px;
+    border-radius: ThemeTokens.radius-sm;
+
+    HorizontalLayout {
+        x: ThemeTokens.sp-md;
+        width: parent.width - 32px;
+        height: parent.height;
+        spacing: ThemeTokens.sp-md;
+        alignment: center;
+
+        VerticalLayout {
+            vertical-stretch: 1;
+            spacing: 2px;
+
+            Text {
+                text: root.label;
+                color: ThemeTokens.text;
+                font-size: 13px;
+                font-weight: 600;
+            }
+
+            Text {
+                text: root.detail;
+                color: ThemeTokens.text-muted;
+                font-size: 11px;
+                wrap: word-wrap;
+                overflow: clip;
+            }
+        }
+
+        ToggleSwitch {
+            checked: root.checked;
+            active: root.active;
+            toggled(v) => { root.toggled(v); }
+        }
+    }
+}
+
+component ThemeCard inherits Surface {
+    in property <string> name;
+    in property <string> description;
+    in property <color> swatch;
+    in property <color> swatch-alt;
+    in property <bool> selected: false;
+    in property <int> theme-value;
+    callback chosen(int);
+
+    border-width: root.selected ? 2px : 1px;
+    border-color: root.selected ? ThemeTokens.accent : ThemeTokens.border;
+
+    VerticalLayout {
+        x: ThemeTokens.sp-md;
+        y: ThemeTokens.sp-md;
+        width: parent.width - 32px;
+        spacing: ThemeTokens.sp-xs;
+
+        HorizontalLayout {
+            spacing: ThemeTokens.sp-xs;
+            height: 14px;
+
+            Rectangle { width: 26px; height: 14px; border-radius: 4px; background: root.swatch; }
+            Rectangle { width: 26px; height: 14px; border-radius: 4px; background: root.swatch-alt; }
+            Rectangle { horizontal-stretch: 1; }
+            Text {
+                text: root.selected ? "ACTIVE" : "";
+                color: ThemeTokens.accent;
+                font-size: 10px;
+                font-weight: 700;
+                letter-spacing: 1px;
+            }
+        }
+
+        Text {
+            text: root.name;
+            color: ThemeTokens.text;
+            font-size: 16px;
+            font-weight: 700;
+        }
+
+        Text {
+            text: root.description;
+            color: ThemeTokens.text-muted;
+            font-size: 11px;
+            wrap: word-wrap;
+            overflow: clip;
+        }
+
+        Rectangle { vertical-stretch: 1; }
+
+        Text {
+            text: root.selected ? "Applied everywhere, no restart" : "Click to apply instantly";
+            color: root.selected ? ThemeTokens.accent-secondary : ThemeTokens.text-faint;
+            font-size: 11px;
+            font-weight: 600;
         }
     }
 
-    // Bottom accent line
-    Rectangle {
-        x: 16px;
-        y: parent.height - 3px;
-        width: 32px;
-        height: 2px;
-        border-radius: 1px;
-        background: root.accent;
+    TouchArea {
+        clicked => { root.chosen(root.theme-value); }
     }
 }
 
 // ---------------------------------------------------------------------------
-// Main window
+// Pages
+// ---------------------------------------------------------------------------
+
+component OverviewPage inherits Rectangle {
+    in property <string> cpu-value;
+    in property <string> cpu-status;
+    in property <float> cpu-percent;
+    in property <string> gpu-value;
+    in property <string> gpu-status;
+    in property <float> gpu-percent;
+    in property <string> memory-value;
+    in property <string> memory-status;
+    in property <float> memory-percent;
+    in property <string> gpu-temperature-value;
+    in property <string> gpu-temperature-status;
+    in property <string> telemetry-state;
+    in property <string> telemetry-summary;
+    in property <string> inventory-summary;
+    in property <string> device-stats;
+
+    VerticalLayout {
+        x: ThemeTokens.sp-xl;
+        y: ThemeTokens.sp-md;
+        width: parent.width - 48px;
+        height: parent.height - 32px;
+        spacing: ThemeTokens.sp-sm;
+
+        SectionLabel { text: "SYSTEM SNAPSHOT"; }
+
+        HorizontalLayout {
+            spacing: ThemeTokens.sp-sm;
+            preferred-height: 136px;
+
+            MetricCard {
+                label: "CPU";
+                value: root.cpu-value;
+                status: root.cpu-status;
+                accent: ThemeTokens.accent;
+                percent: root.cpu-percent;
+            }
+            MetricCard {
+                label: "GPU";
+                value: root.gpu-value;
+                status: root.gpu-status;
+                accent: ThemeTokens.accent-secondary;
+                percent: root.gpu-percent;
+            }
+            MetricCard {
+                label: "MEMORY";
+                value: root.memory-value;
+                status: root.memory-status;
+                accent: ThemeTokens.accent-tertiary;
+                percent: root.memory-percent;
+            }
+            MetricCard {
+                label: "GPU TEMPERATURE";
+                value: root.gpu-temperature-value;
+                status: root.gpu-temperature-status;
+                accent: ThemeTokens.warning;
+                percent: -1;
+            }
+        }
+
+        HorizontalLayout {
+            spacing: ThemeTokens.sp-sm;
+            preferred-height: 154px;
+
+            Surface {
+                horizontal-stretch: 2;
+
+                VerticalLayout {
+                    x: ThemeTokens.sp-lg;
+                    y: ThemeTokens.sp-md;
+                    width: parent.width - 40px;
+                    spacing: ThemeTokens.sp-xs;
+
+                    SectionLabel { text: "TELEMETRY STATUS"; }
+
+                    Text {
+                        text: root.telemetry-state;
+                        color: root.telemetry-state == "Live" ? ThemeTokens.success : root.telemetry-state == "Stale" ? ThemeTokens.warning : ThemeTokens.danger;
+                        font-size: 22px;
+                        font-weight: 700;
+                    }
+
+                    Text {
+                        text: root.telemetry-summary;
+                        color: ThemeTokens.text-secondary;
+                        font-size: 12px;
+                        wrap: word-wrap;
+                        overflow: clip;
+                    }
+                }
+            }
+
+            Surface {
+                horizontal-stretch: 2;
+
+                VerticalLayout {
+                    x: ThemeTokens.sp-lg;
+                    y: ThemeTokens.sp-md;
+                    width: parent.width - 40px;
+                    spacing: ThemeTokens.sp-xs;
+
+                    SectionLabel { text: "DEVICE INVENTORY"; }
+
+                    Text {
+                        text: root.device-stats;
+                        color: ThemeTokens.text;
+                        font-size: 16px;
+                        font-weight: 600;
+                    }
+
+                    Text {
+                        text: root.inventory-summary;
+                        color: ThemeTokens.text-secondary;
+                        font-size: 12px;
+                        wrap: word-wrap;
+                        overflow: clip;
+                    }
+
+                    Text {
+                        text: "Full inventory and sensors live on the Hardware page.";
+                        color: ThemeTokens.text-faint;
+                        font-size: 11px;
+                    }
+                }
+            }
+
+            Surface {
+                horizontal-stretch: 1;
+
+                VerticalLayout {
+                    x: ThemeTokens.sp-lg;
+                    y: ThemeTokens.sp-md;
+                    width: parent.width - 40px;
+                    spacing: ThemeTokens.sp-xs;
+
+                    SectionLabel { text: "ACTIVE GAME"; }
+
+                    Text {
+                        text: "—";
+                        color: ThemeTokens.text;
+                        font-size: 24px;
+                        font-weight: 700;
+                    }
+
+                    Text {
+                        text: "Game detection is not implemented; nothing is guessed here.";
+                        color: ThemeTokens.text-muted;
+                        font-size: 11px;
+                        wrap: word-wrap;
+                        overflow: clip;
+                    }
+                }
+            }
+        }
+
+        HorizontalLayout {
+            spacing: ThemeTokens.sp-sm;
+            vertical-stretch: 1;
+
+            Surface {
+                horizontal-stretch: 2;
+
+                VerticalLayout {
+                    x: ThemeTokens.sp-lg;
+                    y: ThemeTokens.sp-md;
+                    width: parent.width - 40px;
+                    spacing: ThemeTokens.sp-sm;
+
+                    HorizontalLayout {
+                        spacing: ThemeTokens.sp-sm;
+
+                        SectionLabel { text: "SHORT-HISTORY CHART"; }
+                        Rectangle { horizontal-stretch: 1; }
+                        StatusBadge { width: 170px; text: "NO HISTORY STORE YET"; kind: 2; }
+                    }
+
+                    Rectangle {
+                        vertical-stretch: 1;
+                        border-width: 1px;
+                        border-color: ThemeTokens.border;
+                        border-radius: ThemeTokens.radius-sm;
+                        background: ThemeTokens.background-elevated;
+
+                        Rectangle { x: 0px; y: parent.height / 3; width: parent.width; height: 1px; background: ThemeTokens.border; }
+                        Rectangle { x: 0px; y: parent.height * 2 / 3; width: parent.width; height: 1px; background: ThemeTokens.border; }
+                        Rectangle { x: parent.width / 2; y: 0px; width: 1px; height: parent.height; background: ThemeTokens.border; }
+
+                        Text {
+                            width: parent.width - 32px;
+                            height: parent.height;
+                            x: 16px;
+                            horizontal-alignment: center;
+                            vertical-alignment: center;
+                            text: "No chart is drawn without data. Persistent history (SQLite roadmap) will feed this chart with real samples only.";
+                            color: ThemeTokens.text-muted;
+                            font-size: 12px;
+                            wrap: word-wrap;
+                        }
+                    }
+                }
+            }
+
+            Surface {
+                horizontal-stretch: 1;
+
+                VerticalLayout {
+                    x: ThemeTokens.sp-lg;
+                    y: ThemeTokens.sp-md;
+                    width: parent.width - 40px;
+                    spacing: ThemeTokens.sp-xs;
+
+                    SectionLabel { text: "PERFORMANCE SUMMARY"; }
+
+                    Text {
+                        text: "FPS —";
+                        color: ThemeTokens.text;
+                        font-size: 18px;
+                        font-weight: 700;
+                    }
+
+                    Text {
+                        text: "Unsupported · PresentMon is not integrated in this build. TITAN does not estimate FPS.";
+                        color: ThemeTokens.text-muted;
+                        font-size: 12px;
+                        wrap: word-wrap;
+                        overflow: clip;
+                    }
+
+                    Rectangle { vertical-stretch: 1; }
+
+                    StatusBadge { width: 190px; text: "FRAME DATA NOT AVAILABLE"; kind: 2; }
+                }
+            }
+        }
+    }
+}
+
+component HardwarePage inherits Rectangle {
+    in property <string> hardware-summary;
+    in property <string> hardware-devices;
+    in property <string> hardware-sensors;
+    in property <string> device-stats;
+
+    VerticalLayout {
+        x: ThemeTokens.sp-xl;
+        y: ThemeTokens.sp-md;
+        width: parent.width - 48px;
+        height: parent.height - 32px;
+        spacing: ThemeTokens.sp-sm;
+
+        Surface {
+            preferred-height: 72px;
+
+            HorizontalLayout {
+                x: ThemeTokens.sp-lg;
+                width: parent.width - 40px;
+                height: parent.height;
+                spacing: ThemeTokens.sp-lg;
+                alignment: center;
+
+                VerticalLayout {
+                    vertical-stretch: 1;
+                    spacing: ThemeTokens.sp-xxs;
+
+                    SectionLabel { text: "HARDWARE SUMMARY"; }
+
+                    Text {
+                        text: root.hardware-summary;
+                        color: ThemeTokens.text-secondary;
+                        font-size: 12px;
+                        wrap: word-wrap;
+                        overflow: clip;
+                    }
+                }
+
+                StatusBadge { width: 210px; text: root.device-stats; kind: 1; }
+            }
+        }
+
+        HorizontalLayout {
+            spacing: ThemeTokens.sp-sm;
+            vertical-stretch: 1;
+
+            Surface {
+                horizontal-stretch: 1;
+
+                VerticalLayout {
+                    x: ThemeTokens.sp-lg;
+                    y: ThemeTokens.sp-md;
+                    width: parent.width - 40px;
+                    height: parent.height - 32px;
+                    spacing: ThemeTokens.sp-sm;
+
+                    SectionLabel { text: "DEVICE INVENTORY"; }
+
+                    Text {
+                        text: root.hardware-devices;
+                        color: ThemeTokens.text;
+                        font-size: 12px;
+                        wrap: word-wrap;
+                        overflow: clip;
+                        vertical-stretch: 1;
+                    }
+                }
+            }
+
+            Surface {
+                horizontal-stretch: 2;
+
+                VerticalLayout {
+                    x: ThemeTokens.sp-lg;
+                    y: ThemeTokens.sp-md;
+                    width: parent.width - 40px;
+                    height: parent.height - 32px;
+                    spacing: ThemeTokens.sp-sm;
+
+                    HorizontalLayout {
+                        spacing: ThemeTokens.sp-sm;
+                        alignment: center;
+
+                        SectionLabel { text: "LIVE SENSOR READINGS"; }
+                        Rectangle { horizontal-stretch: 1; }
+                        Text {
+                            text: "Live · Stale · Unsupported · Unavailable · Error — always labelled";
+                            color: ThemeTokens.text-faint;
+                            font-size: 11px;
+                        }
+                    }
+
+                    Text {
+                        text: root.hardware-sensors;
+                        color: ThemeTokens.text;
+                        font-size: 12px;
+                        wrap: word-wrap;
+                        overflow: clip;
+                        vertical-stretch: 1;
+                    }
+                }
+            }
+        }
+
+        Text {
+            text: "Read-only provider output. A reported 0 °C is treated as an invalid sentinel and shown as Unavailable — never as a temperature. Values are provisional until compared with independent tools on the target PC.";
+            color: ThemeTokens.text-faint;
+            font-size: 11px;
+            wrap: word-wrap;
+        }
+    }
+}
+
+component GamingPage inherits Rectangle {
+    VerticalLayout {
+        x: ThemeTokens.sp-xl;
+        y: ThemeTokens.sp-md;
+        width: parent.width - 48px;
+        height: parent.height - 32px;
+        spacing: ThemeTokens.sp-sm;
+
+        FeatureHero {
+            title: "Gaming";
+            description: "Detect running games, build a library and track sessions — planned for a later milestone. TITAN does not stop, suspend or modify unrelated processes.";
+            badge-text: "PLANNED";
+            badge-kind: 0;
+        }
+
+        EmptyState {
+            glyph: "GM";
+            title: "No game has been detected";
+            message: "Game detection is not implemented in this build, so the library is intentionally empty. No process list is inspected today.";
+            badge-text: "DETECTION NOT IMPLEMENTED";
+        }
+
+        CapabilityRow {
+            name: "Game detection";
+            detail: "Verified window/process detection method still to be integrated and validated";
+            badge-text: "Planned";
+            badge-kind: 0;
+        }
+        CapabilityRow {
+            name: "Game library & profiles";
+            detail: "Per-game profiles require detection and a local store first";
+            badge-text: "Not implemented";
+            badge-kind: 2;
+        }
+        CapabilityRow {
+            name: "Playtime & sessions";
+            detail: "Requires detection plus persistent history (SQLite roadmap)";
+            badge-text: "Not implemented";
+            badge-kind: 2;
+        }
+
+        Rectangle { vertical-stretch: 1; }
+    }
+}
+
+component PerformancePage inherits Rectangle {
+    VerticalLayout {
+        x: ThemeTokens.sp-xl;
+        y: ThemeTokens.sp-md;
+        width: parent.width - 48px;
+        height: parent.height - 32px;
+        spacing: ThemeTokens.sp-sm;
+
+        FeatureHero {
+            title: "Performance";
+            description: "FPS, frame-time and benchmark analysis — planned. Until a verified frame provider is integrated, every frame metric stays Unsupported instead of being estimated.";
+            badge-text: "PLANNED";
+            badge-kind: 0;
+        }
+
+        HorizontalLayout {
+            spacing: ThemeTokens.sp-sm;
+            preferred-height: 132px;
+
+            MetricCard { label: "FPS"; value: "—"; status: "Unsupported · no frame provider"; accent: ThemeTokens.accent; percent: -1; }
+            MetricCard { label: "FRAMETIME"; value: "—"; status: "Unsupported · no frame provider"; accent: ThemeTokens.accent-secondary; percent: -1; }
+            MetricCard { label: "1% LOWS"; value: "—"; status: "Unsupported · needs frame data"; accent: ThemeTokens.accent-tertiary; percent: -1; }
+            MetricCard { label: "AVERAGE FPS"; value: "—"; status: "Unsupported · needs a session"; accent: ThemeTokens.warning; percent: -1; }
+        }
+
+        CapabilityRow {
+            name: "PresentMon integration";
+            detail: "Not present in this build. TITAN makes no FPS claim without a real frame source";
+            badge-text: "Not integrated";
+            badge-kind: 2;
+        }
+        CapabilityRow {
+            name: "CPU / GPU correlation & sessions";
+            detail: "Session recording requires frame data plus the planned history store";
+            badge-text: "Planned";
+            badge-kind: 0;
+        }
+        CapabilityRow {
+            name: "Benchmarks & reports";
+            detail: "No benchmark is run today; reports will be generated from real sessions only";
+            badge-text: "Not implemented";
+            badge-kind: 2;
+        }
+
+        Rectangle { vertical-stretch: 1; }
+    }
+}
+
+component CoolingGpuPage inherits Rectangle {
+    in property <string> gpu-value;
+    in property <string> gpu-status;
+    in property <float> gpu-percent;
+    in property <string> gpu-temperature-value;
+    in property <string> gpu-temperature-status;
+    in property <string> gpu-vram-value;
+    in property <string> gpu-vram-status;
+    in property <float> gpu-vram-percent;
+    in property <string> gpu-fan-value;
+    in property <string> gpu-fan-status;
+    in property <string> gpu-power-value;
+    in property <string> gpu-power-status;
+
+    VerticalLayout {
+        x: ThemeTokens.sp-xl;
+        y: ThemeTokens.sp-md;
+        width: parent.width - 48px;
+        height: parent.height - 32px;
+        spacing: ThemeTokens.sp-sm;
+
+        FeatureHero {
+            title: "Cooling & GPU";
+            description: "Read-only GPU telemetry from the platform provider where it genuinely reports values. Fan control, tuning and voltage changes are prohibited in this stage.";
+            badge-text: "READ-ONLY";
+            badge-kind: 0;
+        }
+
+        HorizontalLayout {
+            spacing: ThemeTokens.sp-sm;
+            preferred-height: 136px;
+
+            MetricCard { label: "GPU UTILIZATION"; value: root.gpu-value; status: root.gpu-status; accent: ThemeTokens.accent-secondary; percent: root.gpu-percent; }
+            MetricCard { label: "GPU TEMPERATURE"; value: root.gpu-temperature-value; status: root.gpu-temperature-status; accent: ThemeTokens.warning; percent: -1; }
+            MetricCard { label: "VRAM"; value: root.gpu-vram-value; status: root.gpu-vram-status; accent: ThemeTokens.accent-tertiary; percent: root.gpu-vram-percent; }
+            MetricCard { label: "FAN SPEED"; value: root.gpu-fan-value; status: root.gpu-fan-status; accent: ThemeTokens.accent; percent: -1; }
+            MetricCard { label: "GPU POWER"; value: root.gpu-power-value; status: root.gpu-power-status; accent: ThemeTokens.success; percent: -1; }
+        }
+
+        CapabilityRow {
+            name: "Fan control";
+            detail: "No fan curve or fan control path exists; read-only posture only";
+            badge-text: "Prohibited";
+            badge-kind: 3;
+        }
+        CapabilityRow {
+            name: "GPU tuning / overclocking";
+            detail: "No tuning, clock or voltage modification is implemented or permitted here";
+            badge-text: "Prohibited";
+            badge-kind: 3;
+        }
+        CapabilityRow {
+            name: "Clock & voltage telemetry";
+            detail: "Not queried by the current provider; shown as Unsupported rather than guessed";
+            badge-text: "Unsupported";
+            badge-kind: 2;
+        }
+
+        Rectangle { vertical-stretch: 1; }
+    }
+}
+
+component NetworkPage inherits Rectangle {
+    VerticalLayout {
+        x: ThemeTokens.sp-xl;
+        y: ThemeTokens.sp-md;
+        width: parent.width - 48px;
+        height: parent.height - 32px;
+        spacing: ThemeTokens.sp-sm;
+
+        FeatureHero {
+            title: "Network";
+            description: "Usage, connections and DNS benchmarking are planned. TITAN has no network code in this build and never changes Windows DNS settings without explicit approval.";
+            badge-text: "PLANNED";
+            badge-kind: 0;
+        }
+
+        Surface {
+            preferred-height: 196px;
+
+            VerticalLayout {
+                x: ThemeTokens.sp-lg;
+                y: ThemeTokens.sp-md;
+                width: parent.width - 40px;
+                spacing: ThemeTokens.sp-xs;
+
+                HorizontalLayout {
+                    spacing: ThemeTokens.sp-sm;
+
+                    SectionLabel { text: "PUBLIC DNS CANDIDATES"; }
+                    Rectangle { horizontal-stretch: 1; }
+                    StatusBadge { width: 180px; text: "NOT BENCHMARKED"; kind: 2; }
+                }
+
+                HorizontalLayout {
+                    spacing: ThemeTokens.sp-sm;
+                    preferred-height: 20px;
+
+                    Text { width: 150px; text: "Provider"; color: ThemeTokens.text-faint; font-size: 11px; font-weight: 600; }
+                    Text { width: 130px; text: "IPv4"; color: ThemeTokens.text-faint; font-size: 11px; font-weight: 600; }
+                    Text { width: 240px; text: "IPv6"; color: ThemeTokens.text-faint; font-size: 11px; font-weight: 600; }
+                    Text { horizontal-stretch: 1; text: "Privacy · Security · Family · Docs"; color: ThemeTokens.text-faint; font-size: 11px; font-weight: 600; }
+                    Text { width: 140px; text: "Status"; color: ThemeTokens.text-faint; font-size: 11px; font-weight: 600; }
+                }
+
+                Rectangle { preferred-height: 1px; background: ThemeTokens.border; }
+
+                HorizontalLayout {
+                    spacing: ThemeTokens.sp-sm;
+                    preferred-height: 22px;
+                    alignment: center;
+
+                    Text { width: 150px; text: "Cloudflare"; color: ThemeTokens.text; font-size: 12px; }
+                    Text { width: 130px; text: "1.1.1.1"; color: ThemeTokens.text-secondary; font-size: 12px; }
+                    Text { width: 240px; text: "2606:4700:4700::1111"; color: ThemeTokens.text-secondary; font-size: 12px; }
+                    Text { horizontal-stretch: 1; text: "Pending validation"; color: ThemeTokens.text-muted; font-size: 12px; }
+                    Text { width: 140px; text: "Not measured"; color: ThemeTokens.warning; font-size: 12px; }
+                }
+                HorizontalLayout {
+                    spacing: ThemeTokens.sp-sm;
+                    preferred-height: 22px;
+                    alignment: center;
+
+                    Text { width: 150px; text: "Google Public DNS"; color: ThemeTokens.text; font-size: 12px; }
+                    Text { width: 130px; text: "8.8.8.8"; color: ThemeTokens.text-secondary; font-size: 12px; }
+                    Text { width: 240px; text: "2001:4860:4860::8888"; color: ThemeTokens.text-secondary; font-size: 12px; }
+                    Text { horizontal-stretch: 1; text: "Pending validation"; color: ThemeTokens.text-muted; font-size: 12px; }
+                    Text { width: 140px; text: "Not measured"; color: ThemeTokens.warning; font-size: 12px; }
+                }
+                HorizontalLayout {
+                    spacing: ThemeTokens.sp-sm;
+                    preferred-height: 22px;
+                    alignment: center;
+
+                    Text { width: 150px; text: "Quad9"; color: ThemeTokens.text; font-size: 12px; }
+                    Text { width: 130px; text: "9.9.9.9"; color: ThemeTokens.text-secondary; font-size: 12px; }
+                    Text { width: 240px; text: "2620:fe::fe"; color: ThemeTokens.text-secondary; font-size: 12px; }
+                    Text { horizontal-stretch: 1; text: "Pending validation"; color: ThemeTokens.text-muted; font-size: 12px; }
+                    Text { width: 140px; text: "Not measured"; color: ThemeTokens.warning; font-size: 12px; }
+                }
+
+                Rectangle { vertical-stretch: 1; }
+
+                Text {
+                    text: "Candidate addresses are listed for the planned benchmark only. Average / median / p95 latency, timeout and success rates are not measured yet.";
+                    color: ThemeTokens.text-faint;
+                    font-size: 11px;
+                    wrap: word-wrap;
+                }
+            }
+        }
+
+        HorizontalLayout {
+            spacing: ThemeTokens.sp-sm;
+            alignment: center;
+
+            ActionButton { label: "Run DNS benchmark"; active: false; }
+            Text {
+                text: "Disabled — benchmark backend is not implemented.";
+                color: ThemeTokens.text-faint;
+                font-size: 12px;
+            }
+        }
+
+        CapabilityRow {
+            name: "Network usage & per-process usage";
+            detail: "No network counters are collected in this build";
+            badge-text: "Planned";
+            badge-kind: 0;
+        }
+        CapabilityRow {
+            name: "Latency & packet-loss measurement";
+            detail: "Requires the planned network provider; nothing is measured today";
+            badge-text: "Planned";
+            badge-kind: 0;
+        }
+
+        Rectangle { vertical-stretch: 1; }
+    }
+}
+
+component OverlayPage inherits Rectangle {
+    VerticalLayout {
+        x: ThemeTokens.sp-xl;
+        y: ThemeTokens.sp-md;
+        width: parent.width - 48px;
+        height: parent.height - 32px;
+        spacing: ThemeTokens.sp-sm;
+
+        FeatureHero {
+            title: "Overlay";
+            description: "A lightweight, separate topmost overlay window is planned for FPS/CPU/GPU/RAM/temperature. It will never inject into games or touch anti-cheat mechanisms.";
+            badge-text: "NOT ACTIVE";
+            badge-kind: 2;
+        }
+
+        Surface {
+            preferred-height: 190px;
+
+            VerticalLayout {
+                x: ThemeTokens.sp-lg;
+                y: ThemeTokens.sp-md;
+                width: parent.width - 40px;
+                spacing: ThemeTokens.sp-sm;
+
+                HorizontalLayout {
+                    spacing: ThemeTokens.sp-sm;
+
+                    SectionLabel { text: "OVERLAY PREVIEW"; }
+                    Rectangle { horizontal-stretch: 1; }
+                    StatusBadge { width: 160px; text: "INACTIVE"; kind: 2; }
+                }
+
+                Rectangle {
+                    vertical-stretch: 1;
+                    border-width: 1px;
+                    border-color: ThemeTokens.border;
+                    border-radius: ThemeTokens.radius-sm;
+                    background: ThemeTokens.background-elevated;
+
+                    VerticalLayout {
+                        x: ThemeTokens.sp-lg;
+                        y: ThemeTokens.sp-sm;
+                        width: parent.width - 32px;
+                        spacing: ThemeTokens.sp-xxs;
+
+                        Text { text: "FPS  —"; color: ThemeTokens.text-muted; font-size: 13px; }
+                        Text { text: "CPU  —        GPU  —"; color: ThemeTokens.text-muted; font-size: 13px; }
+                        Text { text: "RAM  —        TEMP  —"; color: ThemeTokens.text-muted; font-size: 13px; }
+                        Text {
+                            text: "Preview only — the overlay window does not exist yet and shows no live values.";
+                            color: ThemeTokens.text-faint;
+                            font-size: 11px;
+                            wrap: word-wrap;
+                        }
+                    }
+                }
+            }
+        }
+
+        CapabilityRow {
+            name: "Show FPS / CPU / GPU / RAM / temperature";
+            detail: "Toggle wiring arrives with the overlay window; no injection is used";
+            badge-text: "Planned";
+            badge-kind: 0;
+        }
+        CapabilityRow {
+            name: "In-game injection";
+            detail: "Explicitly out of scope — separate window only, no anti-cheat evasion";
+            badge-text: "Prohibited";
+            badge-kind: 3;
+        }
+
+        Rectangle { vertical-stretch: 1; }
+    }
+}
+
+component RecordingPage inherits Rectangle {
+    VerticalLayout {
+        x: ThemeTokens.sp-xl;
+        y: ThemeTokens.sp-md;
+        width: parent.width - 48px;
+        height: parent.height - 32px;
+        spacing: ThemeTokens.sp-sm;
+
+        FeatureHero {
+            title: "Recording";
+            description: "Real screen recording is planned (FFmpeg / NVENC where available). Until that backend exists and is tested, every control below is disabled — TITAN captures nothing today.";
+            badge-text: "NOT AVAILABLE";
+            badge-kind: 2;
+        }
+
+        HorizontalLayout {
+            spacing: ThemeTokens.sp-sm;
+            preferred-height: 132px;
+
+            MetricCard { label: "RESOLUTION"; value: "—"; status: "Not configured"; accent: ThemeTokens.accent; percent: -1; }
+            MetricCard { label: "FPS"; value: "—"; status: "Not configured"; accent: ThemeTokens.accent-secondary; percent: -1; }
+            MetricCard { label: "QUALITY / FORMAT"; value: "—"; status: "Not configured"; accent: ThemeTokens.accent-tertiary; percent: -1; }
+            MetricCard { label: "DURATION · FILE SIZE"; value: "—"; status: "No recording exists"; accent: ThemeTokens.warning; percent: -1; }
+        }
+
+        HorizontalLayout {
+            spacing: ThemeTokens.sp-sm;
+
+            ActionButton { label: "Start recording"; active: false; }
+            ActionButton { label: "Pause"; active: false; }
+            ActionButton { label: "Stop"; active: false; }
+            Text {
+                text: "Save path, encoder and duration appear here once capture is real.";
+                color: ThemeTokens.text-faint;
+                font-size: 12px;
+            }
+        }
+
+        CapabilityRow {
+            name: "FFmpeg encoder status";
+            detail: "FFmpeg is not integrated; no capture pipeline exists in this build";
+            badge-text: "Not available";
+            badge-kind: 2;
+        }
+        CapabilityRow {
+            name: "NVIDIA NVENC";
+            detail: "Optional hardware encoder; its absence must never crash the app (planned handling)";
+            badge-text: "Not available";
+            badge-kind: 2;
+        }
+
+        Rectangle { vertical-stretch: 1; }
+    }
+}
+
+component SystemPage inherits Rectangle {
+    in property <bool> startup-enabled;
+    in property <bool> start-minimized-enabled;
+    callback set-startup(bool);
+    callback set-start-minimized(bool);
+
+    VerticalLayout {
+        x: ThemeTokens.sp-xl;
+        y: ThemeTokens.sp-md;
+        width: parent.width - 48px;
+        height: parent.height - 32px;
+        spacing: ThemeTokens.sp-sm;
+
+        FeatureHero {
+            title: "System";
+            description: "Stored preferences live here today. Operating-system registration, tray support and power actions are planned and will require explicit confirmation when they arrive.";
+            badge-text: "PREFERENCES";
+            badge-kind: 0;
+        }
+
+        SectionLabel { text: "STORED PREFERENCES (NOT APPLIED TO THE OS YET)"; }
+
+        SettingRow {
+            label: "Launch at startup";
+            detail: "Stored in settings.toml only — OS startup registration is not implemented yet";
+            checked: root.startup-enabled;
+            active: true;
+            toggled(v) => { root.set-startup(v); }
+        }
+        SettingRow {
+            label: "Start minimized";
+            detail: "Stored in settings.toml only — window start behaviour is not wired yet";
+            checked: root.start-minimized-enabled;
+            active: true;
+            toggled(v) => { root.set-start-minimized(v); }
+        }
+        SettingRow {
+            label: "Notifications";
+            detail: "Notification subsystem is planned; there are no alerts to show yet";
+            checked: false;
+            active: false;
+        }
+
+        SectionLabel { text: "PLANNED SYSTEM SURFACE"; }
+
+        CapabilityRow {
+            name: "Tray icon & background mode";
+            detail: "Requires lifecycle work; the app currently runs as a single foreground window";
+            badge-text: "Planned";
+            badge-kind: 0;
+        }
+        CapabilityRow {
+            name: "Approved power actions";
+            detail: "Restart/shutdown are not implemented. Future actions will require explicit confirmation";
+            badge-text: "Not implemented";
+            badge-kind: 2;
+        }
+
+        Rectangle { vertical-stretch: 1; }
+    }
+}
+
+component HistoryPage inherits Rectangle {
+    VerticalLayout {
+        x: ThemeTokens.sp-xl;
+        y: ThemeTokens.sp-md;
+        width: parent.width - 48px;
+        height: parent.height - 32px;
+        spacing: ThemeTokens.sp-sm;
+
+        FeatureHero {
+            title: "History";
+            description: "Persistent history is on the roadmap (local SQLite). Nothing is stored today beyond settings and the rolling log file, keeping disk writes near zero after startup.";
+            badge-text: "PLANNED · SQLITE";
+            badge-kind: 0;
+        }
+
+        EmptyState {
+            glyph: "HS";
+            title: "No history has been recorded";
+            message: "There is no history database in this build, so there is nothing to chart, export or clean up yet. Retention controls arrive with the store.";
+            badge-text: "STORE NOT IMPLEMENTED";
+        }
+
+        CapabilityRow {
+            name: "Hardware & performance history";
+            detail: "SQLite-backed retention is planned; sampled values are not persisted today";
+            badge-text: "Planned";
+            badge-kind: 0;
+        }
+        CapabilityRow {
+            name: "Game sessions";
+            detail: "Requires game detection plus the history store";
+            badge-text: "Not implemented";
+            badge-kind: 2;
+        }
+
+        HorizontalLayout {
+            spacing: ThemeTokens.sp-sm;
+            alignment: center;
+
+            ActionButton { label: "Export CSV"; active: false; }
+            ActionButton { label: "Database maintenance"; active: false; }
+            Text {
+                text: "Disabled until a real store exists.";
+                color: ThemeTokens.text-faint;
+                font-size: 12px;
+            }
+        }
+
+        Rectangle { vertical-stretch: 1; }
+    }
+}
+
+component SettingsPage inherits Rectangle {
+    in property <int> theme-id;
+    in property <string> language-value;
+    in property <bool> startup-enabled;
+    in property <bool> start-minimized-enabled;
+    callback apply-theme(int);
+    callback set-startup(bool);
+    callback set-start-minimized(bool);
+
+    VerticalLayout {
+        x: ThemeTokens.sp-xl;
+        y: ThemeTokens.sp-md;
+        width: parent.width - 48px;
+        height: parent.height - 32px;
+        spacing: ThemeTokens.sp-sm;
+
+        SectionLabel { text: "GLOBAL THEME — APPLIES INSTANTLY AND SURVIVES RESTART"; }
+
+        HorizontalLayout {
+            spacing: ThemeTokens.sp-sm;
+            preferred-height: 148px;
+
+            ThemeCard {
+                name: "Vice City";
+                description: "Deep purple, neon pink and cyan. Cinematic glass surfaces.";
+                swatch: ThemeTokens.swatch-vice-city;
+                swatch-alt: ThemeTokens.swatch-vice-city-alt;
+                theme-value: 0;
+                selected: root.theme-id == 0;
+                chosen(id) => { root.apply-theme(id); }
+            }
+            ThemeCard {
+                name: "Cyberpunk";
+                description: "Charcoal industrial UI, electric cyan, magenta. High contrast.";
+                swatch: ThemeTokens.swatch-cyberpunk;
+                swatch-alt: ThemeTokens.swatch-cyberpunk-alt;
+                theme-value: 1;
+                selected: root.theme-id == 1;
+                chosen(id) => { root.apply-theme(id); }
+            }
+            ThemeCard {
+                name: "Tactical";
+                description: "Graphite, tactical yellow, neutral greys. Minimal — no neon.";
+                swatch: ThemeTokens.swatch-tactical;
+                swatch-alt: ThemeTokens.swatch-tactical-alt;
+                theme-value: 2;
+                selected: root.theme-id == 2;
+                chosen(id) => { root.apply-theme(id); }
+            }
+        }
+
+        SectionLabel { text: "GENERAL"; }
+
+        SettingRow {
+            label: "Launch at startup";
+            detail: "Stored preference only — OS registration is not implemented yet";
+            checked: root.startup-enabled;
+            active: true;
+            toggled(v) => { root.set-startup(v); }
+        }
+        SettingRow {
+            label: "Start minimized";
+            detail: "Stored preference only — window start behaviour is not wired yet";
+            checked: root.start-minimized-enabled;
+            active: true;
+            toggled(v) => { root.set-start-minimized(v); }
+        }
+
+        Surface {
+            preferred-height: 66px;
+            border-radius: ThemeTokens.radius-sm;
+
+            HorizontalLayout {
+                x: ThemeTokens.sp-md;
+                width: parent.width - 32px;
+                height: parent.height;
+                spacing: ThemeTokens.sp-md;
+                alignment: center;
+
+                VerticalLayout {
+                    vertical-stretch: 1;
+                    spacing: 2px;
+
+                    Text { text: "Language"; color: ThemeTokens.text; font-size: 13px; font-weight: 600; }
+                    Text {
+                        text: "Stored value shown below. Interface language switching is not implemented in this preview.";
+                        color: ThemeTokens.text-muted;
+                        font-size: 11px;
+                        wrap: word-wrap;
+                        overflow: clip;
+                    }
+                }
+
+                Text { text: root.language-value; color: ThemeTokens.accent-secondary; font-size: 13px; font-weight: 600; }
+            }
+        }
+
+        CapabilityRow {
+            name: "Sampling";
+            detail: "Normal mode (3 s) is active. Idle/gaming adaptive modes exist in code; automatic switching awaits visibility/game detection";
+            badge-text: "Normal · 3 s";
+            badge-kind: 1;
+        }
+        CapabilityRow {
+            name: "Logs";
+            detail: "Structured JSON in logs/titan.log next to settings.toml (startup rotation at 2 MB, one generation kept)";
+            badge-text: "Active";
+            badge-kind: 1;
+        }
+        CapabilityRow {
+            name: "About Slint & licences";
+            detail: "Built with Slint 1.19.1 (MIT OR Apache-2.0). See THIRD_PARTY_NOTICES.md in the repository";
+            badge-text: "Read-only";
+            badge-kind: 0;
+        }
+
+        Rectangle { vertical-stretch: 1; }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Main window / application shell
 // ---------------------------------------------------------------------------
 
 export component MainWindow inherits Window {
     title: "TITAN Control";
     width: 1240px;
     height: 780px;
-    background: #0a0a14;
+    background: ThemeTokens.background;
 
+    in-out property <int> theme-id: 0;
+    changed theme-id => { ThemeTokens.theme-id = theme-id; }
+    in-out property <string> theme-name: "Vice City";
     in-out property <int> active-page: 0;
     in-out property <string> active-page-title: "Overview";
+    in-out property <string> active-page-subtitle: "Live system snapshot from the read-only provider — nothing here is simulated.";
     in-out property <string> module-notice: "No hardware provider is connected. Sensor values are intentionally not fabricated.";
     in-out property <string> cpu-value: "—";
     in-out property <string> cpu-status: "Waiting for provider";
+    in-out property <float> cpu-percent: -1;
     in-out property <string> gpu-value: "—";
     in-out property <string> gpu-status: "Waiting for provider";
+    in-out property <float> gpu-percent: -1;
     in-out property <string> memory-value: "—";
     in-out property <string> memory-status: "Waiting for provider";
+    in-out property <float> memory-percent: -1;
+    in-out property <string> gpu-temperature-value: "—";
+    in-out property <string> gpu-temperature-status: "Waiting for provider";
+    in-out property <string> gpu-vram-value: "—";
+    in-out property <string> gpu-vram-status: "Waiting for provider";
+    in-out property <float> gpu-vram-percent: -1;
+    in-out property <string> gpu-fan-value: "—";
+    in-out property <string> gpu-fan-status: "Waiting for provider";
+    in-out property <string> gpu-power-value: "—";
+    in-out property <string> gpu-power-status: "Waiting for provider";
+    in-out property <string> telemetry-state: "Waiting";
     in-out property <string> telemetry-summary: "Waiting for the first hardware snapshot.";
     in-out property <string> inventory-summary: "No device inventory has been received.";
+    in-out property <string> device-stats: "— devices";
     in-out property <string> hardware-summary: "Waiting for the first hardware snapshot.";
     in-out property <string> hardware-devices: "No device inventory has been received.";
     in-out property <string> hardware-sensors: "No sensor readings have been received.";
+    in-out property <string> language-value: "en";
+    in-out property <bool> startup-enabled: false;
+    in-out property <bool> start-minimized-enabled: false;
+
     callback navigate(int);
+    callback apply-theme(int);
+    callback set-startup(bool);
+    callback set-start-minimized(bool);
 
     Rectangle {
         width: parent.width;
         height: parent.height;
-        background: #0a0a14;
-
-        // Subtle background gradient simulation (layered rectangles)
-        Rectangle {
-            x: 0px;
-            y: 0px;
-            width: parent.width;
-            height: parent.height;
-            background: #0d0d1a;
-        }
-        Rectangle {
-            x: 0px;
-            y: 0px;
-            width: parent.width;
-            height: 200px;
-            background: #14142b80;
-        }
-
-        // -------------------------------------------------------------------
-        // Sidebar
-        // -------------------------------------------------------------------
-        Rectangle {
-            x: 0px;
-            y: 0px;
-            width: 236px;
-            height: parent.height;
-            background: #12122a;
-
-            // Right border accent
-            Rectangle {
-                x: parent.width - 1px;
-                y: 0px;
-                width: 1px;
-                height: parent.height;
-                background: #2d2d5a;
-            }
-
-            // Logo / Brand
-            Text {
-                x: 22px;
-                y: 22px;
-                text: "TITAN";
-                color: #ffffff;
-                font-size: 24px;
-                font-weight: 700;
-                letter-spacing: 2px;
-            }
-            Text {
-                x: 23px;
-                y: 52px;
-                text: "CONTROL CENTER";
-                color: #ff2d95;
-                font-size: 10px;
-                letter-spacing: 1.5px;
-                font-weight: 600;
-            }
-
-            // Navigation
-            VerticalLayout {
-                x: 16px;
-                y: 104px;
-                width: 204px;
-                spacing: 6px;
-
-                SidebarEntry { caption: "Overview"; page-id: 0; selected-page: root.active-page; activated(id) => { root.navigate(id); } }
-                SidebarEntry { caption: "Hardware"; page-id: 1; selected-page: root.active-page; activated(id) => { root.navigate(id); } }
-                SidebarEntry { caption: "Gaming"; page-id: 2; selected-page: root.active-page; activated(id) => { root.navigate(id); } }
-                SidebarEntry { caption: "Performance"; page-id: 3; selected-page: root.active-page; activated(id) => { root.navigate(id); } }
-                SidebarEntry { caption: "Cooling & GPU"; page-id: 4; selected-page: root.active-page; activated(id) => { root.navigate(id); } }
-                SidebarEntry { caption: "Network"; page-id: 5; selected-page: root.active-page; activated(id) => { root.navigate(id); } }
-                SidebarEntry { caption: "Overlay"; page-id: 6; selected-page: root.active-page; activated(id) => { root.navigate(id); } }
-                SidebarEntry { caption: "Recording"; page-id: 7; selected-page: root.active-page; activated(id) => { root.navigate(id); } }
-                SidebarEntry { caption: "System"; page-id: 8; selected-page: root.active-page; activated(id) => { root.navigate(id); } }
-                SidebarEntry { caption: "History"; page-id: 9; selected-page: root.active-page; activated(id) => { root.navigate(id); } }
-                SidebarEntry { caption: "Settings"; page-id: 10; selected-page: root.active-page; activated(id) => { root.navigate(id); } }
-            }
-
-            // Footer
-            Rectangle {
-                x: 16px;
-                y: parent.height - 74px;
-                width: 204px;
-                height: 1px;
-                background: #2d2d5a;
-            }
-            Text {
-                x: 20px;
-                y: parent.height - 58px;
-                text: "Milestone 2 · Preview";
-                color: #5a5a80;
-                font-size: 11px;
-            }
-            Text {
-                x: 20px;
-                y: parent.height - 42px;
-                text: "Read-only · No fake data";
-                color: #00e5ff;
-                font-size: 10px;
-                letter-spacing: 0.5px;
-            }
-        }
-
-        // -------------------------------------------------------------------
-        // Header
-        // -------------------------------------------------------------------
-        Text {
-            x: 270px;
-            y: 30px;
-            text: "TITAN Control";
-            color: #8a8ab0;
-            font-size: 12px;
-            letter-spacing: 1px;
-        }
-        Text {
-            x: 270px;
-            y: 62px;
-            text: root.active-page-title;
-            color: #ffffff;
-            font-size: 28px;
-            font-weight: 700;
-        }
-
-        // Accent underline for page title
-        Rectangle {
-            x: 270px;
-            y: 100px;
-            width: 64px;
-            height: 3px;
-            border-radius: 2px;
-            background: #ff2d95;
-        }
-
-        NoticeBar {
-            x: 270px;
-            y: 116px;
-            width: parent.width - 310px;
-            height: 48px;
-            text: root.module-notice;
-        }
-
-        // -------------------------------------------------------------------
-        // Overview page (0) — real telemetry data
-        // -------------------------------------------------------------------
-        SectionLabel {
-            x: 270px;
-            y: 192px;
-            visible: root.active-page == 0;
-            text: "SYSTEM SNAPSHOT";
-        }
+        background: ThemeTokens.background;
 
         HorizontalLayout {
-            x: 270px;
-            y: 216px;
-            width: parent.width - 310px;
-            height: 122px;
-            spacing: 12px;
-            visible: root.active-page == 0;
+            spacing: 0px;
 
-            MetricCard {
-                label: "CPU";
-                value: root.cpu-value;
-                status: root.cpu-status;
-                accent: #ff2d95;
-            }
-            MetricCard {
-                label: "GPU";
-                value: root.gpu-value;
-                status: root.gpu-status;
-                accent: #00e5ff;
-            }
-            MetricCard {
-                label: "MEMORY";
-                value: root.memory-value;
-                status: root.memory-status;
-                accent: #8b5cf6;
-            }
-            MetricCard {
-                label: "ACTIVE GAME";
-                value: "—";
-                status: "Detection not enabled";
-                accent: #5a5a80;
-            }
-        }
-
-        GlassCard {
-            x: 270px;
-            y: 362px;
-            width: parent.width - 310px;
-            height: parent.height - 398px;
-            visible: root.active-page == 0;
-
-            VerticalLayout {
-                x: 20px;
-                y: 18px;
-                width: parent.width - 40px;
-                spacing: 12px;
-
-                Text {
-                    text: "Telemetry status";
-                    color: #ffffff;
-                    font-size: 16px;
-                    font-weight: 600;
-                }
-
-                StatusText { text: root.telemetry-summary; }
-                StatusText { text: root.inventory-summary; color: #8a8ab0; font-size: 12px; }
-
-                Text {
-                    text: "Temperatures and controls are shown only when an installed provider explicitly reports them.";
-                    color: #5a5a80;
-                    font-size: 11px;
-                }
-            }
-        }
-
-        // -------------------------------------------------------------------
-        // Hardware page (1) — real device inventory & sensor readings
-        // -------------------------------------------------------------------
-        GlassCard {
-            x: 270px;
-            y: 192px;
-            width: parent.width - 310px;
-            height: parent.height - 226px;
-            visible: root.active-page == 1;
-
-            Text {
-                x: 20px;
-                y: 16px;
-                width: parent.width - 40px;
-                height: 42px;
-                text: root.hardware-summary;
-                color: #c8c8e0;
-                font-size: 12px;
-                wrap: word-wrap;
-                overflow: clip;
-            }
-
-            SectionLabel {
-                x: 20px;
-                y: 68px;
-                text: "DEVICE INVENTORY";
-            }
-            Text {
-                x: 20px;
-                y: 94px;
-                width: 300px;
-                height: parent.height - 150px;
-                text: root.hardware-devices;
-                color: #ffffff;
-                font-size: 12px;
-                wrap: word-wrap;
-                overflow: clip;
-            }
-
+            // ---------------------------------------------------------------
+            // Sidebar
+            // ---------------------------------------------------------------
             Rectangle {
-                x: 340px;
-                y: 68px;
-                width: 1px;
-                height: parent.height - 88px;
-                background: #2d2d5a;
+                width: 248px;
+                background: ThemeTokens.sidebar;
+
+                Rectangle {
+                    x: parent.width - 1px;
+                    y: 0px;
+                    width: 1px;
+                    height: parent.height;
+                    background: ThemeTokens.border;
+                }
+
+                VerticalLayout {
+                    x: ThemeTokens.sp-md;
+                    y: ThemeTokens.sp-lg;
+                    width: parent.width - 32px;
+                    height: parent.height - 40px;
+                    spacing: 0px;
+
+                    HorizontalLayout {
+                        spacing: ThemeTokens.sp-sm;
+                        height: 40px;
+
+                        Rectangle {
+                            width: 40px;
+                            height: 40px;
+                            border-radius: ThemeTokens.radius-card;
+                            background: ThemeTokens.accent;
+
+                            Text {
+                                width: parent.width;
+                                height: parent.height;
+                                horizontal-alignment: center;
+                                vertical-alignment: center;
+                                text: "T";
+                                color: ThemeTokens.on-accent;
+                                font-size: 20px;
+                                font-weight: 700;
+                            }
+                        }
+
+                        VerticalLayout {
+                            spacing: 0px;
+
+                            Text {
+                                text: "TITAN";
+                                color: ThemeTokens.text;
+                                font-size: 20px;
+                                font-weight: 700;
+                                letter-spacing: 2px;
+                            }
+
+                            Text {
+                                text: "CONTROL CENTER";
+                                color: ThemeTokens.accent;
+                                font-size: 9px;
+                                letter-spacing: 1.4px;
+                                font-weight: 600;
+                            }
+                        }
+                    }
+
+                    Rectangle { preferred-height: 20px; }
+
+                    SectionLabel { text: "WORKSPACE"; }
+
+                    Rectangle { preferred-height: ThemeTokens.sp-xs; }
+
+                    VerticalLayout {
+                        spacing: 6px;
+
+                        SidebarEntry { monogram: "OV"; caption: "Overview"; page-id: 0; selected-page: root.active-page; activated(id) => { root.navigate(id); } }
+                        SidebarEntry { monogram: "HW"; caption: "Hardware"; page-id: 1; selected-page: root.active-page; activated(id) => { root.navigate(id); } }
+                        SidebarEntry { monogram: "GM"; caption: "Gaming"; page-id: 2; selected-page: root.active-page; activated(id) => { root.navigate(id); } }
+                        SidebarEntry { monogram: "PF"; caption: "Performance"; page-id: 3; selected-page: root.active-page; activated(id) => { root.navigate(id); } }
+                        SidebarEntry { monogram: "CG"; caption: "Cooling & GPU"; page-id: 4; selected-page: root.active-page; activated(id) => { root.navigate(id); } }
+                        SidebarEntry { monogram: "NT"; caption: "Network"; page-id: 5; selected-page: root.active-page; activated(id) => { root.navigate(id); } }
+                        SidebarEntry { monogram: "OL"; caption: "Overlay"; page-id: 6; selected-page: root.active-page; activated(id) => { root.navigate(id); } }
+                        SidebarEntry { monogram: "RC"; caption: "Recording"; page-id: 7; selected-page: root.active-page; activated(id) => { root.navigate(id); } }
+                        SidebarEntry { monogram: "SY"; caption: "System"; page-id: 8; selected-page: root.active-page; activated(id) => { root.navigate(id); } }
+                        SidebarEntry { monogram: "HS"; caption: "History"; page-id: 9; selected-page: root.active-page; activated(id) => { root.navigate(id); } }
+                        SidebarEntry { monogram: "ST"; caption: "Settings"; page-id: 10; selected-page: root.active-page; activated(id) => { root.navigate(id); } }
+                    }
+
+                    Rectangle { vertical-stretch: 1; }
+
+                    Rectangle { preferred-height: 1px; background: ThemeTokens.border; }
+                    Rectangle { preferred-height: ThemeTokens.sp-sm; }
+
+                    Text {
+                        text: "v0.1.0 · Read-only preview";
+                        color: ThemeTokens.text-faint;
+                        font-size: 11px;
+                    }
+                    Text {
+                        text: "Theme · " + root.theme-name;
+                        color: ThemeTokens.accent-secondary;
+                        font-size: 11px;
+                        font-weight: 600;
+                    }
+                    Text {
+                        text: "No fake data · No controls";
+                        color: ThemeTokens.text-muted;
+                        font-size: 10px;
+                    }
+                }
             }
 
-            SectionLabel {
-                x: 364px;
-                y: 68px;
-                text: "SENSOR READINGS";
+            // ---------------------------------------------------------------
+            // Main column: header + notice + page
+            // ---------------------------------------------------------------
+            VerticalLayout {
+                spacing: 0px;
+                vertical-stretch: 1;
+
+                Rectangle {
+                    preferred-height: 92px;
+                    background: ThemeTokens.background-elevated;
+
+                    Rectangle {
+                        x: 0px;
+                        y: parent.height - 1px;
+                        width: parent.width;
+                        height: 1px;
+                        background: ThemeTokens.border;
+                    }
+
+                    HorizontalLayout {
+                        x: ThemeTokens.sp-xl;
+                        width: parent.width - 48px;
+                        height: parent.height;
+                        spacing: ThemeTokens.sp-lg;
+                        alignment: center;
+
+                        VerticalLayout {
+                            vertical-stretch: 1;
+                            spacing: ThemeTokens.sp-xxs;
+
+                            HorizontalLayout {
+                                spacing: ThemeTokens.sp-xs;
+                                height: 14px;
+
+                                Text { text: "TITAN CONTROL"; color: ThemeTokens.text-muted; font-size: 11px; font-weight: 600; letter-spacing: 1.2px; }
+                                Text { text: "/"; color: ThemeTokens.text-faint; font-size: 11px; }
+                                Text { text: root.active-page-title; color: ThemeTokens.accent; font-size: 11px; font-weight: 700; letter-spacing: 1.2px; }
+                            }
+
+                            Text {
+                                text: root.active-page-title;
+                                color: ThemeTokens.text;
+                                font-size: 26px;
+                                font-weight: 700;
+                                overflow: elide;
+                            }
+
+                            Text {
+                                text: root.active-page-subtitle;
+                                color: ThemeTokens.text-muted;
+                                font-size: 12px;
+                                overflow: elide;
+                            }
+                        }
+
+                        Rectangle {
+                            width: 150px;
+                            height: 30px;
+                            border-radius: 15px;
+                            background: ThemeTokens.card;
+                            border-width: 1px;
+                            border-color: ThemeTokens.border;
+
+                            HorizontalLayout {
+                                x: ThemeTokens.sp-sm;
+                                width: parent.width - 24px;
+                                height: parent.height;
+                                spacing: ThemeTokens.sp-xs;
+                                alignment: center;
+
+                                Rectangle { width: 8px; height: 8px; border-radius: 4px; background: ThemeTokens.accent; }
+                                Text {
+                                    text: root.theme-name;
+                                    color: ThemeTokens.text-secondary;
+                                    font-size: 12px;
+                                    font-weight: 600;
+                                }
+                            }
+                        }
+
+                        Rectangle {
+                            width: 132px;
+                            height: 30px;
+                            border-radius: 15px;
+                            background: ThemeTokens.card;
+                            border-width: 1px;
+                            border-color: ThemeTokens.border;
+
+                            HorizontalLayout {
+                                x: ThemeTokens.sp-sm;
+                                width: parent.width - 24px;
+                                height: parent.height;
+                                spacing: ThemeTokens.sp-xs;
+                                alignment: center;
+
+                                Rectangle {
+                                    width: 8px;
+                                    height: 8px;
+                                    border-radius: 4px;
+                                    background: root.telemetry-state == "Live" ? ThemeTokens.success : root.telemetry-state == "Stale" ? ThemeTokens.warning : ThemeTokens.danger;
+                                }
+                                Text {
+                                    text: root.telemetry-state;
+                                    color: ThemeTokens.text-secondary;
+                                    font-size: 12px;
+                                    font-weight: 600;
+                                }
+                            }
+                        }
+                    }
+                }
+
+                Rectangle {
+                    preferred-height: 44px;
+                    background: ThemeTokens.background;
+
+                    Surface {
+                        x: ThemeTokens.sp-xl;
+                        y: ThemeTokens.sp-xs;
+                        width: parent.width - 48px;
+                        height: 28px;
+                        border-radius: ThemeTokens.radius-sm;
+
+                        Rectangle {
+                            x: 0px;
+                            y: 0px;
+                            width: 3px;
+                            height: parent.height;
+                            background: ThemeTokens.accent-secondary;
+                        }
+
+                        Text {
+                            x: ThemeTokens.sp-md;
+                            width: parent.width - 32px;
+                            height: parent.height;
+                            vertical-alignment: center;
+                            text: root.module-notice;
+                            color: ThemeTokens.text-secondary;
+                            font-size: 12px;
+                            overflow: elide;
+                        }
+                    }
+                }
+
+                Rectangle {
+                    vertical-stretch: 1;
+                    background: ThemeTokens.background;
+
+                    OverviewPage {
+                        x: 0px;
+                        y: 0px;
+                        width: parent.width;
+                        height: parent.height;
+                        visible: root.active-page == 0;
+                        cpu-value: root.cpu-value;
+                        cpu-status: root.cpu-status;
+                        cpu-percent: root.cpu-percent;
+                        gpu-value: root.gpu-value;
+                        gpu-status: root.gpu-status;
+                        gpu-percent: root.gpu-percent;
+                        memory-value: root.memory-value;
+                        memory-status: root.memory-status;
+                        memory-percent: root.memory-percent;
+                        gpu-temperature-value: root.gpu-temperature-value;
+                        gpu-temperature-status: root.gpu-temperature-status;
+                        telemetry-state: root.telemetry-state;
+                        telemetry-summary: root.telemetry-summary;
+                        inventory-summary: root.inventory-summary;
+                        device-stats: root.device-stats;
+                    }
+
+                    HardwarePage {
+                        x: 0px;
+                        y: 0px;
+                        width: parent.width;
+                        height: parent.height;
+                        visible: root.active-page == 1;
+                        hardware-summary: root.hardware-summary;
+                        hardware-devices: root.hardware-devices;
+                        hardware-sensors: root.hardware-sensors;
+                        device-stats: root.device-stats;
+                    }
+
+                    GamingPage {
+                        x: 0px;
+                        y: 0px;
+                        width: parent.width;
+                        height: parent.height;
+                        visible: root.active-page == 2;
+                    }
+
+                    PerformancePage {
+                        x: 0px;
+                        y: 0px;
+                        width: parent.width;
+                        height: parent.height;
+                        visible: root.active-page == 3;
+                    }
+
+                    CoolingGpuPage {
+                        x: 0px;
+                        y: 0px;
+                        width: parent.width;
+                        height: parent.height;
+                        visible: root.active-page == 4;
+                        gpu-value: root.gpu-value;
+                        gpu-status: root.gpu-status;
+                        gpu-percent: root.gpu-percent;
+                        gpu-temperature-value: root.gpu-temperature-value;
+                        gpu-temperature-status: root.gpu-temperature-status;
+                        gpu-vram-value: root.gpu-vram-value;
+                        gpu-vram-status: root.gpu-vram-status;
+                        gpu-vram-percent: root.gpu-vram-percent;
+                        gpu-fan-value: root.gpu-fan-value;
+                        gpu-fan-status: root.gpu-fan-status;
+                        gpu-power-value: root.gpu-power-value;
+                        gpu-power-status: root.gpu-power-status;
+                    }
+
+                    NetworkPage {
+                        x: 0px;
+                        y: 0px;
+                        width: parent.width;
+                        height: parent.height;
+                        visible: root.active-page == 5;
+                    }
+
+                    OverlayPage {
+                        x: 0px;
+                        y: 0px;
+                        width: parent.width;
+                        height: parent.height;
+                        visible: root.active-page == 6;
+                    }
+
+                    RecordingPage {
+                        x: 0px;
+                        y: 0px;
+                        width: parent.width;
+                        height: parent.height;
+                        visible: root.active-page == 7;
+                    }
+
+                    SystemPage {
+                        x: 0px;
+                        y: 0px;
+                        width: parent.width;
+                        height: parent.height;
+                        visible: root.active-page == 8;
+                        startup-enabled: root.startup-enabled;
+                        start-minimized-enabled: root.start-minimized-enabled;
+                        set-startup(v) => { root.set-startup(v); }
+                        set-start-minimized(v) => { root.set-start-minimized(v); }
+                    }
+
+                    HistoryPage {
+                        x: 0px;
+                        y: 0px;
+                        width: parent.width;
+                        height: parent.height;
+                        visible: root.active-page == 9;
+                    }
+
+                    SettingsPage {
+                        x: 0px;
+                        y: 0px;
+                        width: parent.width;
+                        height: parent.height;
+                        visible: root.active-page == 10;
+                        theme-id: root.theme-id;
+                        language-value: root.language-value;
+                        startup-enabled: root.startup-enabled;
+                        start-minimized-enabled: root.start-minimized-enabled;
+                        apply-theme(id) => { root.apply-theme(id); }
+                        set-startup(v) => { root.set-startup(v); }
+                        set-start-minimized(v) => { root.set-start-minimized(v); }
+                    }
+                }
             }
-            Text {
-                x: 364px;
-                y: 94px;
-                width: parent.width - 384px;
-                height: parent.height - 150px;
-                text: root.hardware-sensors;
-                color: #ffffff;
-                font-size: 12px;
-                wrap: word-wrap;
-                overflow: clip;
-            }
-
-            Text {
-                x: 20px;
-                y: parent.height - 28px;
-                width: parent.width - 40px;
-                text: "Read-only provider output · unavailable, error, and stale states are shown explicitly.";
-                color: #5a5a80;
-                font-size: 11px;
-            }
-        }
-
-        // -------------------------------------------------------------------
-        // Placeholder pages (2-10) — unavailable/planned, no fake data
-        // -------------------------------------------------------------------
-        PlaceholderPanel {
-            x: 270px;
-            y: 192px;
-            width: parent.width - 310px;
-            height: parent.height - 226px;
-            visible: root.active-page == 2;
-            title: "Gaming";
-            message: "Gaming features are planned for a later milestone. No game detection, FPS, or performance data is shown until a verified provider is integrated.";
-        }
-
-        PlaceholderPanel {
-            x: 270px;
-            y: 192px;
-            width: parent.width - 310px;
-            height: parent.height - 226px;
-            visible: root.active-page == 3;
-            title: "Performance";
-            message: "Performance monitoring is planned for a later milestone. No performance metrics are shown until verified providers are available.";
-        }
-
-        PlaceholderPanel {
-            x: 270px;
-            y: 192px;
-            width: parent.width - 310px;
-            height: parent.height - 226px;
-            visible: root.active-page == 4;
-            title: "Cooling & GPU";
-            message: "Cooling and GPU controls are planned for a later milestone. No fan control, overclocking, or voltage modification is implemented.";
-        }
-
-        PlaceholderPanel {
-            x: 270px;
-            y: 192px;
-            width: parent.width - 310px;
-            height: parent.height - 226px;
-            visible: root.active-page == 5;
-            title: "Network";
-            message: "Network features are planned for a later milestone. No network statistics, DNS changes, or configuration modifications are implemented.";
-        }
-
-        PlaceholderPanel {
-            x: 270px;
-            y: 192px;
-            width: parent.width - 310px;
-            height: parent.height - 226px;
-            visible: root.active-page == 6;
-            title: "Overlay";
-            message: "Overlay features are planned for a later milestone. No overlay or injection functionality is implemented.";
-        }
-
-        PlaceholderPanel {
-            x: 270px;
-            y: 192px;
-            width: parent.width - 310px;
-            height: parent.height - 226px;
-            visible: root.active-page == 7;
-            title: "Recording";
-            message: "Recording features are planned for a later milestone. No recording or capture functionality is implemented.";
-        }
-
-        PlaceholderPanel {
-            x: 270px;
-            y: 192px;
-            width: parent.width - 310px;
-            height: parent.height - 226px;
-            visible: root.active-page == 8;
-            title: "System";
-            message: "System controls are planned for a later milestone. No system modifications are implemented in this read-only preview.";
-        }
-
-        PlaceholderPanel {
-            x: 270px;
-            y: 192px;
-            width: parent.width - 310px;
-            height: parent.height - 226px;
-            visible: root.active-page == 9;
-            title: "History";
-            message: "History features are planned for a later milestone. No persistent telemetry history is stored in this preview.";
-        }
-
-        PlaceholderPanel {
-            x: 270px;
-            y: 192px;
-            width: parent.width - 310px;
-            height: parent.height - 226px;
-            visible: root.active-page == 10;
-            title: "Settings";
-            message: "Settings are stored in a per-user configuration file. Advanced settings are planned for a later milestone.";
         }
     }
 }

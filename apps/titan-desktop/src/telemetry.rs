@@ -97,6 +97,97 @@ impl SensorReading {
         }
     }
 
+    /// Builds a reading from a raw provider value, applying the data-integrity
+    /// rules that distinguish *real* readings from provider sentinels:
+    ///
+    /// * non-finite values become `Error` (never a displayed number);
+    /// * a temperature at or below 0 °C becomes `Unavailable`. A powered
+    ///   component in this application cannot legitimately sit at 0 °C, and
+    ///   several vendor stacks report 0 as "no sensor" while succeeding —
+    ///   the laptop report of `GPU Core Temperature = 0.0 °C` with a
+    ///   live-reported label is exactly this case. The zero is never shown
+    ///   as a temperature and no substitute value is fabricated;
+    /// * temperatures above 150 °C, negative byte counts/clocks/power/fan
+    ///   values and percentages outside `0..=100` become `Error`;
+    /// * a genuine 0 % utilization (or 0 bytes used) remains `Valid`,
+    ///   because zero is a real measurement for those units.
+    #[allow(clippy::too_many_arguments)]
+    pub fn validated(
+        device_id: impl Into<String>,
+        sensor_id: impl Into<String>,
+        display_name: impl Into<String>,
+        value: f64,
+        unit: Unit,
+        source: impl Into<String>,
+        timestamp: SystemTime,
+    ) -> Self {
+        if !value.is_finite() {
+            return Self::error(
+                device_id,
+                sensor_id,
+                display_name,
+                unit,
+                source,
+                timestamp,
+                "provider returned a non-finite number",
+            );
+        }
+        match unit {
+            Unit::Celsius if value <= 0.0 => Self::unavailable(
+                device_id,
+                sensor_id,
+                display_name,
+                unit,
+                source,
+                timestamp,
+                format!(
+                    "provider reported {value:.1} °C; treated as an invalid/no-sensor \
+                     sentinel, not a live temperature"
+                ),
+            ),
+            Unit::Celsius if value > 150.0 => Self::error(
+                device_id,
+                sensor_id,
+                display_name,
+                unit,
+                source,
+                timestamp,
+                format!("provider reported an implausible temperature of {value:.1} °C"),
+            ),
+            Unit::Percent if !(0.0..=100.0).contains(&value) => Self::error(
+                device_id,
+                sensor_id,
+                display_name,
+                unit,
+                source,
+                timestamp,
+                format!("provider reported an out-of-range percentage of {value:.1}%"),
+            ),
+            Unit::Bytes | Unit::Megahertz | Unit::Watts | Unit::RevolutionsPerMinute
+                if value < 0.0 =>
+            {
+                Self::error(
+                    device_id,
+                    sensor_id,
+                    display_name,
+                    unit,
+                    source,
+                    timestamp,
+                    format!("provider reported a negative value of {value}"),
+                )
+            }
+            _ => Self::valid(
+                device_id,
+                sensor_id,
+                display_name,
+                value,
+                unit,
+                source,
+                timestamp,
+            ),
+        }
+    }
+
     pub fn unavailable(
         device_id: impl Into<String>,
         sensor_id: impl Into<String>,
@@ -221,6 +312,67 @@ mod tests {
         );
         assert_eq!(reading.value, Some(0.0));
         assert_eq!(reading.status, ReadingStatus::Valid);
+    }
+
+    #[test]
+    fn provider_zero_celsius_is_an_invalid_sentinel_not_a_temperature() {
+        // Regression for the laptop report: GPU core temperature 0.0 °C shown
+        // as live. 0 °C must never reach the UI as a temperature reading.
+        let reading = SensorReading::validated(
+            "gpu:example",
+            "gpu.temperature",
+            "GPU core temperature",
+            0.0,
+            Unit::Celsius,
+            "NVIDIA NVML",
+            SystemTime::UNIX_EPOCH,
+        );
+        assert_eq!(reading.value, None);
+        assert!(
+            matches!(&reading.status, ReadingStatus::Unavailable(reason) if reason.contains("sentinel"))
+        );
+    }
+
+    #[test]
+    fn plausible_temperature_remains_valid() {
+        let reading = SensorReading::validated(
+            "gpu:example",
+            "gpu.temperature",
+            "GPU core temperature",
+            62.5,
+            Unit::Celsius,
+            "NVIDIA NVML",
+            SystemTime::UNIX_EPOCH,
+        );
+        assert_eq!(reading.value, Some(62.5));
+        assert_eq!(reading.status, ReadingStatus::Valid);
+    }
+
+    #[test]
+    fn real_zero_utilization_remains_valid_but_implausible_values_do_not() {
+        let zero = SensorReading::validated(
+            "gpu:example",
+            "gpu.utilization",
+            "GPU utilization",
+            0.0,
+            Unit::Percent,
+            "NVIDIA NVML",
+            SystemTime::UNIX_EPOCH,
+        );
+        assert_eq!(zero.value, Some(0.0));
+        assert_eq!(zero.status, ReadingStatus::Valid);
+
+        let over = SensorReading::validated(
+            "gpu:example",
+            "gpu.utilization",
+            "GPU utilization",
+            120.0,
+            Unit::Percent,
+            "NVIDIA NVML",
+            SystemTime::UNIX_EPOCH,
+        );
+        assert_eq!(over.value, None);
+        assert!(matches!(over.status, ReadingStatus::Error(_)));
     }
 
     #[test]

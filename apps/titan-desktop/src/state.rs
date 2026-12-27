@@ -67,17 +67,20 @@ impl Page {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AppEvent {
     Navigate(Page),
+    ApplyTheme(crate::theme::ThemeId),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct AppState {
     current_page: Page,
+    theme: crate::theme::ThemeId,
 }
 
 impl Default for AppState {
     fn default() -> Self {
         Self {
             current_page: Page::Overview,
+            theme: crate::theme::ThemeId::default(),
         }
     }
 }
@@ -87,9 +90,20 @@ impl AppState {
         self.current_page
     }
 
+    pub const fn theme(self) -> crate::theme::ThemeId {
+        self.theme
+    }
+
+    /// Replaces the state with one seeded from persisted configuration
+    /// (used once at startup; afterwards [`Self::dispatch`] owns changes).
+    pub fn seed_theme(&mut self, theme: crate::theme::ThemeId) {
+        self.theme = theme;
+    }
+
     pub fn dispatch(&mut self, event: AppEvent) {
         match event {
             AppEvent::Navigate(page) => self.current_page = page,
+            AppEvent::ApplyTheme(theme) => self.theme = theme,
         }
     }
 }
@@ -103,6 +117,18 @@ mod tests {
         let mut state = AppState::default();
         state.dispatch(AppEvent::Navigate(Page::Hardware));
         assert_eq!(state.current_page(), Page::Hardware);
+    }
+
+    #[test]
+    fn theme_events_update_state_without_changing_the_page() {
+        use crate::theme::ThemeId;
+        let mut state = AppState::default();
+        assert_eq!(state.theme(), ThemeId::ViceCity);
+        state.dispatch(AppEvent::ApplyTheme(ThemeId::Tactical));
+        assert_eq!(state.theme(), ThemeId::Tactical);
+        assert_eq!(state.current_page(), Page::Overview);
+        state.seed_theme(ThemeId::Cyberpunk);
+        assert_eq!(state.theme(), ThemeId::Cyberpunk);
     }
 
     #[test]
