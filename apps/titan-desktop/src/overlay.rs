@@ -588,7 +588,14 @@ const OVERLAY_LINE_HEIGHT_DIP: i32 = 22;
 
 pub fn dip_to_px(dip: i32, dpi: u32) -> i32 {
     let dpi = i64::from(dpi.max(1));
-    let pixels = i64::from(dip) * dpi / 96;
+    let scaled = i64::from(dip) * dpi;
+    // Round to the nearest pixel (half away from zero) instead of
+    // truncating: 10 DIP at 120 DPI is 12.5 px and must land on pixel 13.
+    let pixels = if scaled >= 0 {
+        (scaled + 48) / 96
+    } else {
+        (scaled - 48) / 96
+    };
     pixels.clamp(i64::from(i32::MIN), i64::from(i32::MAX)) as i32
 }
 

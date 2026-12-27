@@ -1238,7 +1238,12 @@ pub(super) fn run(
 mod tests {
     use super::*;
 
+    // Requires an interactive desktop window station. CI agents run
+    // without one (CreateWindowExW fails with ERROR_SUCCESS), while the
+    // package's real-FFmpeg tests use the same #[ignore] convention for
+    // environment-dependent checks. Run locally with `--ignored`.
     #[test]
+    #[ignore = "requires an interactive Windows desktop session"]
     fn native_window_creation_is_layered_borderless_topmost_and_click_through() {
         let _dpi_context = DpiContextGuard::enter();
         let mut window = Win32Window::create().expect("native window should be created");
