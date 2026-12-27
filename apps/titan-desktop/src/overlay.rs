@@ -194,11 +194,7 @@ pub fn project_overlay_frame(
     if let Some(snapshot) = snapshot {
         frame.set(
             MetricId::CpuUtilization,
-            single_metric(
-                snapshot.reading("cpu.utilization"),
-                Unit::Percent,
-                now,
-            ),
+            single_metric(snapshot.reading("cpu.utilization"), Unit::Percent, now),
         );
 
         let gpu_utilization = find_gpu_reading(snapshot, "gpu.utilization", &["GPU utilization"]);
@@ -209,10 +205,7 @@ pub fn project_overlay_frame(
 
         let ram_used = snapshot.reading("memory.physical_used");
         let ram_total = snapshot.reading("memory.physical_total");
-        frame.set(
-            MetricId::RamUsage,
-            paired_metric(ram_used, ram_total, now),
-        );
+        frame.set(MetricId::RamUsage, paired_metric(ram_used, ram_total, now));
 
         let (vram_used, vram_total) = find_vram_pair(snapshot);
         frame.set(
@@ -243,10 +236,7 @@ pub fn project_overlay_frame(
         );
     }
 
-    frame.set(
-        MetricId::Fps,
-        project_fps(performance, now),
-    );
+    frame.set(MetricId::Fps, project_fps(performance, now));
 
     frame
 }
@@ -291,10 +281,7 @@ fn find_vram_pair(
     (used, total)
 }
 
-fn project_fps(
-    performance: Option<&dyn PerformanceProvider>,
-    now: SystemTime,
-) -> MetricValue {
+fn project_fps(performance: Option<&dyn PerformanceProvider>, now: SystemTime) -> MetricValue {
     let Some(provider) = performance else {
         return MetricValue::unsupported();
     };
@@ -378,9 +365,7 @@ fn paired_metric(
         (Some(used), Some(total)) if total > 0.0 && used <= total => {
             MetricValue::new(status, Some(used), Some(total))
         }
-        (Some(_), Some(total)) if total <= 0.0 => {
-            MetricValue::new(MetricStatus::Error, None, None)
-        }
+        (Some(_), Some(total)) if total <= 0.0 => MetricValue::new(MetricStatus::Error, None, None),
         (Some(_), Some(_)) => MetricValue::new(MetricStatus::Error, None, None),
         _ => MetricValue::new(MetricStatus::Error, None, None),
     }
@@ -484,8 +469,9 @@ impl OverlayPreferences {
 
         let contents = fs::read_to_string(path)
             .with_context(|| format!("could not read overlay preferences at {}", path.display()))?;
-        let mut preferences: Self = toml::from_str(&contents)
-            .with_context(|| format!("could not parse overlay preferences at {}", path.display()))?;
+        let mut preferences: Self = toml::from_str(&contents).with_context(|| {
+            format!("could not parse overlay preferences at {}", path.display())
+        })?;
         preferences.normalize();
         Ok(preferences)
     }
@@ -506,8 +492,8 @@ impl OverlayPreferences {
             })?;
         }
 
-        let contents =
-            toml::to_string_pretty(&normalized).context("could not serialize overlay preferences")?;
+        let contents = toml::to_string_pretty(&normalized)
+            .context("could not serialize overlay preferences")?;
         let temp_path = temporary_path(path);
 
         fs::write(&temp_path, contents)
@@ -516,7 +502,10 @@ impl OverlayPreferences {
         if let Err(error) = fs::rename(&temp_path, path) {
             let _ = fs::remove_file(&temp_path);
             return Err(error).with_context(|| {
-                format!("could not replace overlay preferences at {}", path.display())
+                format!(
+                    "could not replace overlay preferences at {}",
+                    path.display()
+                )
             });
         }
 
@@ -540,10 +529,7 @@ impl OverlayPreferences {
 
         if let Some(monitor_id) = &self.position.monitor_id {
             let trimmed = monitor_id.trim();
-            if trimmed.is_empty()
-                || trimmed.len() > 128
-                || trimmed.chars().any(char::is_control)
-            {
+            if trimmed.is_empty() || trimmed.len() > 128 || trimmed.chars().any(char::is_control) {
                 self.position.monitor_id = None;
             } else if trimmed != monitor_id {
                 self.position.monitor_id = Some(trimmed.to_owned());
@@ -642,15 +628,15 @@ pub fn compute_window_layout(
     let rows = metric_count.clamp(1, MetricId::COUNT) as i32;
     let height_dip = OVERLAY_PADDING_DIP * 2 + rows * OVERLAY_LINE_HEIGHT_DIP;
 
-    let width = dip_to_px(OVERLAY_WIDTH_DIP, dpi_x)
-        .max(1)
-        .min(work_width);
-    let height = dip_to_px(height_dip, dpi_y)
-        .max(1)
-        .min(work_height);
+    let width = dip_to_px(OVERLAY_WIDTH_DIP, dpi_x).max(1).min(work_width);
+    let height = dip_to_px(height_dip, dpi_y).max(1).min(work_height);
 
-    let requested_left = work_area.left.saturating_add(dip_to_px(position.x_dip, dpi_x));
-    let requested_top = work_area.top.saturating_add(dip_to_px(position.y_dip, dpi_y));
+    let requested_left = work_area
+        .left
+        .saturating_add(dip_to_px(position.x_dip, dpi_x));
+    let requested_top = work_area
+        .top
+        .saturating_add(dip_to_px(position.y_dip, dpi_y));
     let max_left = work_area.right.saturating_sub(width).max(work_area.left);
     let max_top = work_area.bottom.saturating_sub(height).max(work_area.top);
 
@@ -805,10 +791,7 @@ impl OverlayController {
         }
     }
 
-    fn update_preferences(
-        &self,
-        update: impl FnOnce(&mut OverlayPreferences),
-    ) -> Result<()> {
+    fn update_preferences(&self, update: impl FnOnce(&mut OverlayPreferences)) -> Result<()> {
         {
             let mut state = self
                 .shared
@@ -1460,10 +1443,7 @@ mod tests {
             frame.metric(MetricId::VramUsage).value,
             Some(4.0 * 1_073_741_824.0)
         );
-        assert_eq!(
-            frame.metric(MetricId::GpuTemperature).value,
-            Some(63.0)
-        );
+        assert_eq!(frame.metric(MetricId::GpuTemperature).value, Some(63.0));
         assert_eq!(
             frame.metric(MetricId::Fps).status,
             MetricStatus::Unsupported
@@ -1514,11 +1494,7 @@ mod tests {
         let mut preferences = OverlayPreferences::default();
         preferences.enabled = true;
         preferences.opacity = 111;
-        preferences.selected_metrics = vec![
-            MetricId::Fps,
-            MetricId::CpuUtilization,
-            MetricId::Fps,
-        ];
+        preferences.selected_metrics = vec![MetricId::Fps, MetricId::CpuUtilization, MetricId::Fps];
 
         preferences.save_to(&path).unwrap();
         let loaded = OverlayPreferences::load_from(&path).unwrap();
@@ -1538,8 +1514,7 @@ mod tests {
         let path = unique_path();
         let telemetry: LatestSnapshot = Arc::new(Mutex::new(None));
 
-        let mut runtime =
-            OverlayRuntime::start_with_path(&path, telemetry, None).unwrap();
+        let mut runtime = OverlayRuntime::start_with_path(&path, telemetry, None).unwrap();
         runtime.shutdown();
         runtime.shutdown();
 

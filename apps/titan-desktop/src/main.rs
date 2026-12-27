@@ -8,11 +8,11 @@ mod hardware_monitor;
 mod history;
 mod history_store;
 mod network_monitor;
+mod overlay;
 mod performance;
 mod provider;
 mod providers;
 mod recording;
-mod overlay;
 mod scheduler;
 mod state;
 mod telemetry;
@@ -98,8 +98,9 @@ fn main() -> Result<()> {
                 None
             }
         };
-    let overlay_controller: Option<overlay::OverlayController> =
-        overlay_runtime.as_ref().map(overlay::OverlayRuntime::controller);
+    let overlay_controller: Option<overlay::OverlayController> = overlay_runtime
+        .as_ref()
+        .map(overlay::OverlayRuntime::controller);
 
     // Network monitor (Stage 2): read-only IP Helper sampling on its own
     // thread; the GUI timer only drains the mailbox. Sampling every 3 s
@@ -463,7 +464,9 @@ fn main() -> Result<()> {
         let ui_weak = ui.as_weak();
         ui.on_set_overlay_metric(move |index, selected| {
             if let Some(ui) = ui_weak.upgrade() {
-                let metric = usize::try_from(index).ok().and_then(|i| overlay::MetricId::ALL.get(i).copied());
+                let metric = usize::try_from(index)
+                    .ok()
+                    .and_then(|i| overlay::MetricId::ALL.get(i).copied());
                 match metric {
                     Some(metric) => run_overlay_update(&ui, controller.as_ref(), |c| {
                         c.set_metric_selected(metric, selected)
@@ -488,8 +491,8 @@ fn main() -> Result<()> {
                                         "{}{} — {}x{} @{} DPI",
                                         m.id,
                                         if m.primary { " (primary)" } else { "" },
-                                        m.bounds.width,
-                                        m.bounds.height,
+                                        m.bounds.width(),
+                                        m.bounds.height(),
                                         m.dpi_x
                                     )
                                 })
@@ -510,7 +513,6 @@ fn main() -> Result<()> {
             }
         });
     }
-
 
     // DNS benchmark controls (Milestone 3). The benchmark runs on a
     // dedicated worker thread with its own lazily-created tokio runtime;
@@ -1922,8 +1924,11 @@ fn apply_overlay_preferences(ui: &MainWindow, preferences: &overlay::OverlayPref
     ui.set_overlay_status_text(state.into());
 }
 
-fn run_overlay_update<F>(ui: &MainWindow, controller: Option<&overlay::OverlayController>, update: F)
-where
+fn run_overlay_update<F>(
+    ui: &MainWindow,
+    controller: Option<&overlay::OverlayController>,
+    update: F,
+) where
     F: FnOnce(&overlay::OverlayController) -> anyhow::Result<()>,
 {
     let Some(controller) = controller else {

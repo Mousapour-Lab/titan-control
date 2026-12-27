@@ -2,8 +2,7 @@ use super::*;
 use anyhow::{Context, Result, anyhow};
 use std::{
     ffi::c_void,
-    fmt,
-    io,
+    fmt, io,
     mem::{size_of, zeroed},
     panic::{AssertUnwindSafe, catch_unwind},
     ptr::{null, null_mut},
@@ -261,12 +260,7 @@ unsafe extern "system" {
 
 #[link(name = "shcore")]
 unsafe extern "system" {
-    fn GetDpiForMonitor(
-        monitor: Hmonitor,
-        dpi_type: u32,
-        dpi_x: *mut u32,
-        dpi_y: *mut u32,
-    ) -> i32;
+    fn GetDpiForMonitor(monitor: Hmonitor, dpi_type: u32, dpi_x: *mut u32, dpi_y: *mut u32) -> i32;
 }
 
 #[cfg(target_pointer_width = "64")]
@@ -311,13 +305,10 @@ struct DpiContextGuard {
 
 impl DpiContextGuard {
     fn enter() -> Self {
-        let per_monitor_v2 =
-            DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2 as *mut c_void;
-        let per_monitor =
-            DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE as *mut c_void;
+        let per_monitor_v2 = DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2 as *mut c_void;
+        let per_monitor = DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE as *mut c_void;
 
-        let mut previous =
-            unsafe { SetThreadDpiAwarenessContext(per_monitor_v2) };
+        let mut previous = unsafe { SetThreadDpiAwarenessContext(per_monitor_v2) };
         if previous.is_null() {
             previous = unsafe { SetThreadDpiAwarenessContext(per_monitor) };
         }
@@ -361,9 +352,8 @@ unsafe extern "system" fn monitor_enum_proc(
             device: [0; 32],
         };
 
-        let got_info = unsafe {
-            GetMonitorInfoW(monitor, &mut info.base as *mut NativeMonitorInfo)
-        };
+        let got_info =
+            unsafe { GetMonitorInfoW(monitor, &mut info.base as *mut NativeMonitorInfo) };
         if got_info == 0 {
             return;
         }
@@ -377,9 +367,8 @@ unsafe extern "system" fn monitor_enum_proc(
 
         let mut dpi_x = 96u32;
         let mut dpi_y = 96u32;
-        let dpi_result = unsafe {
-            GetDpiForMonitor(monitor, MDT_EFFECTIVE_DPI, &mut dpi_x, &mut dpi_y)
-        };
+        let dpi_result =
+            unsafe { GetDpiForMonitor(monitor, MDT_EFFECTIVE_DPI, &mut dpi_x, &mut dpi_y) };
         if dpi_result != 0 || dpi_x == 0 || dpi_y == 0 {
             dpi_x = 96;
             dpi_y = 96;
@@ -420,8 +409,7 @@ pub(super) fn enumerate_monitors() -> Result<Vec<MonitorInfo>> {
     };
 
     if enumerated == 0 {
-        return Err(io::Error::last_os_error())
-            .context("EnumDisplayMonitors failed");
+        return Err(io::Error::last_os_error()).context("EnumDisplayMonitors failed");
     }
     if context.failed {
         return Err(anyhow!("monitor enumeration callback failed"));
@@ -671,11 +659,8 @@ impl Win32Window {
             return Err(io::Error::last_os_error()).context("GetModuleHandleW failed");
         }
 
-        let extended_style = WS_EX_LAYERED
-            | WS_EX_TOPMOST
-            | WS_EX_TOOLWINDOW
-            | WS_EX_NOACTIVATE
-            | WS_EX_TRANSPARENT;
+        let extended_style =
+            WS_EX_LAYERED | WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_TRANSPARENT;
 
         let hwnd = unsafe {
             CreateWindowExW(
@@ -737,17 +722,11 @@ impl Win32Window {
         let mut alpha = 0;
         let mut flags = 0;
         let success = unsafe {
-            GetLayeredWindowAttributes(
-                self.hwnd,
-                &mut color_key,
-                &mut alpha,
-                &mut flags,
-            )
+            GetLayeredWindowAttributes(self.hwnd, &mut color_key, &mut alpha, &mut flags)
         };
 
         if success == 0 {
-            return Err(io::Error::last_os_error())
-                .context("GetLayeredWindowAttributes failed");
+            return Err(io::Error::last_os_error()).context("GetLayeredWindowAttributes failed");
         }
 
         Ok((color_key, alpha, flags))
@@ -808,17 +787,11 @@ impl OverlayWindowBackend for Win32Window {
 
     fn set_opacity(&mut self, opacity: u8) -> Result<()> {
         let success = unsafe {
-            SetLayeredWindowAttributes(
-                self.hwnd,
-                COLOR_KEY,
-                opacity,
-                LWA_COLORKEY | LWA_ALPHA,
-            )
+            SetLayeredWindowAttributes(self.hwnd, COLOR_KEY, opacity, LWA_COLORKEY | LWA_ALPHA)
         };
 
         if success == 0 {
-            return Err(io::Error::last_os_error())
-                .context("SetLayeredWindowAttributes failed");
+            return Err(io::Error::last_os_error()).context("SetLayeredWindowAttributes failed");
         }
 
         self.opacity = opacity;
@@ -866,9 +839,7 @@ impl OverlayWindowBackend for Win32Window {
         let mut message = Msg::default();
 
         loop {
-            let has_message = unsafe {
-                PeekMessageW(&mut message, null_mut(), 0, 0, PM_REMOVE)
-            };
+            let has_message = unsafe { PeekMessageW(&mut message, null_mut(), 0, 0, PM_REMOVE) };
             if has_message == 0 {
                 break;
             }
@@ -926,8 +897,7 @@ fn register_window_class() -> Result<()> {
         // the same class and still have independent HWND userdata.
         const ERROR_CLASS_ALREADY_EXISTS: i32 = 1410;
         if io::Error::last_os_error().raw_os_error() != Some(ERROR_CLASS_ALREADY_EXISTS) {
-            return Err(io::Error::last_os_error())
-                .context("RegisterClassExW failed");
+            return Err(io::Error::last_os_error()).context("RegisterClassExW failed");
         }
     }
 
@@ -952,11 +922,7 @@ unsafe extern "system" fn window_proc(
             }
 
             unsafe {
-                set_window_long_ptr(
-                    hwnd,
-                    GWLP_USERDATA,
-                    create.create_params as isize,
-                );
+                set_window_long_ptr(hwnd, GWLP_USERDATA, create.create_params as isize);
             }
             1
         }
@@ -968,8 +934,7 @@ unsafe extern "system" fn window_proc(
         WM_NCHITTEST => HTTRANSPARENT,
         WM_CLOSE => 0,
         WM_DISPLAYCHANGE | WM_DEVICECHANGE => {
-            let state =
-                unsafe { get_window_long_ptr(hwnd, GWLP_USERDATA) as *mut RenderState };
+            let state = unsafe { get_window_long_ptr(hwnd, GWLP_USERDATA) as *mut RenderState };
             if !state.is_null() {
                 unsafe {
                     (*state).topology_changed = true;
@@ -978,8 +943,7 @@ unsafe extern "system" fn window_proc(
             0
         }
         WM_DPICHANGED => {
-            let state =
-                unsafe { get_window_long_ptr(hwnd, GWLP_USERDATA) as *mut RenderState };
+            let state = unsafe { get_window_long_ptr(hwnd, GWLP_USERDATA) as *mut RenderState };
             if !state.is_null() {
                 let dpi_x = (wparam & 0xFFFF) as u32;
                 let dpi_y = ((wparam >> 16) & 0xFFFF) as u32;
@@ -1011,12 +975,10 @@ unsafe extern "system" fn window_proc(
             }
             0
         }
-        WM_NCDESTROY => {
-            unsafe {
-                set_window_long_ptr(hwnd, GWLP_USERDATA, 0);
-                DefWindowProcW(hwnd, message, wparam, lparam)
-            }
-        }
+        WM_NCDESTROY => unsafe {
+            set_window_long_ptr(hwnd, GWLP_USERDATA, 0);
+            DefWindowProcW(hwnd, message, wparam, lparam)
+        },
         _ => unsafe { DefWindowProcW(hwnd, message, wparam, lparam) },
     }
 }
@@ -1028,8 +990,7 @@ unsafe fn paint_window(hwnd: Hwnd) {
         return;
     }
 
-    let state =
-        unsafe { get_window_long_ptr(hwnd, GWLP_USERDATA) as *mut RenderState };
+    let state = unsafe { get_window_long_ptr(hwnd, GWLP_USERDATA) as *mut RenderState };
     if !state.is_null() {
         let state = unsafe { &mut *state };
         let mut client = RectI::default();
@@ -1201,16 +1162,14 @@ pub(super) fn run(
 
         if preferences_changed {
             if let Some(window) = window.as_mut() {
-                if let Err(error) =
-                    apply_window_preferences(window, &preferences, &monitors)
-                {
+                if let Err(error) = apply_window_preferences(window, &preferences, &monitors) {
                     store_runtime_error(&shared, Some(error.to_string()));
                 }
             }
         }
 
-        let should_rescan = window.is_some()
-            && (events.display_changed || now >= next_monitor_scan);
+        let should_rescan =
+            window.is_some() && (events.display_changed || now >= next_monitor_scan);
         if should_rescan {
             match enumerate_monitors() {
                 Ok(found) => {
@@ -1231,10 +1190,8 @@ pub(super) fn run(
             }
         }
 
-        let should_sample = preferences.enabled
-            && preferences.visible
-            && window.is_some()
-            && now >= next_sample;
+        let should_sample =
+            preferences.enabled && preferences.visible && window.is_some() && now >= next_sample;
 
         if should_sample {
             let snapshot = match telemetry.lock() {
@@ -1296,11 +1253,7 @@ mod tests {
         assert_eq!(flags & (LWA_COLORKEY | LWA_ALPHA), LWA_COLORKEY | LWA_ALPHA);
 
         if let Some(monitor) = enumerate_monitors().unwrap().first() {
-            let layout = compute_window_layout(
-                &OverlayPosition::default(),
-                3,
-                monitor,
-            );
+            let layout = compute_window_layout(&OverlayPosition::default(), 3, monitor);
             window.set_layout(layout).unwrap();
             assert_eq!(window.native_rect().unwrap(), layout.rect);
         }
