@@ -90,9 +90,7 @@ impl FrameEvent {
 /// `titan-frame-v1,<pid>,<display_time_ns>`
 ///
 /// This is **not** a PresentMon CSV format or vendor protocol.
-pub fn parse_normalized_frame_event(
-    record: &str,
-) -> Result<FrameEvent, FrameEventParseError> {
+pub fn parse_normalized_frame_event(record: &str) -> Result<FrameEvent, FrameEventParseError> {
     let mut fields = record.trim().split(',');
 
     let version = fields
@@ -126,8 +124,7 @@ pub fn parse_normalized_frame_event(
         .parse::<u64>()
         .map_err(|_| FrameEventParseError::InvalidTimestamp)?;
 
-    FrameEvent::new(process_id, display_time_ns)
-        .map_err(|_| FrameEventParseError::InvalidPid)
+    FrameEvent::new(process_id, display_time_ns).map_err(|_| FrameEventParseError::InvalidPid)
 }
 
 /// One CPU/GPU telemetry sample aligned to the capture session's monotonic
@@ -162,10 +159,7 @@ impl UtilizationSample {
     }
 }
 
-fn validate_percent(
-    field: &'static str,
-    value: Option<f64>,
-) -> Result<(), SessionError> {
+fn validate_percent(field: &'static str, value: Option<f64>) -> Result<(), SessionError> {
     if let Some(value) = value
         && (!value.is_finite() || !(0.0..=100.0).contains(&value))
     {
@@ -368,8 +362,7 @@ pub trait CaptureSource: Send {
 /// The reason the current build cannot claim a working PresentMon backend.
 /// This is an integration status, not a probe for whether a user has installed
 /// a particular executable.
-pub const PRESENTMON_UNVERIFIED_REASON: &str =
-    "No verified PresentMon adapter is included; official interface/version, \
+pub const PRESENTMON_UNVERIFIED_REASON: &str = "No verified PresentMon adapter is included; official interface/version, \
      license, Windows support, and runtime requirements are unconfirmed.";
 
 pub fn presentmon_availability() -> SourceAvailability {
@@ -425,12 +418,7 @@ pub fn begin_capture(
     session_id: u64,
     process: ProcessIdentity,
 ) -> CaptureStartResult {
-    begin_capture_with_limits(
-        source,
-        session_id,
-        process,
-        CaptureLimits::default(),
-    )
+    begin_capture_with_limits(source, session_id, process, CaptureLimits::default())
 }
 
 pub fn begin_capture_with_limits(
@@ -480,15 +468,13 @@ pub fn begin_capture_with_limits(
                     format!("{reason}{cleanup_note}"),
                 ))
             }
-            SourceError::Failed(reason) => {
-                CaptureStartResult::Failed(not_started_report(
-                    session_id,
-                    process,
-                    requested_at,
-                    SessionStatus::Failed,
-                    format!("{reason}{cleanup_note}"),
-                ))
-            }
+            SourceError::Failed(reason) => CaptureStartResult::Failed(not_started_report(
+                session_id,
+                process,
+                requested_at,
+                SessionStatus::Failed,
+                format!("{reason}{cleanup_note}"),
+            )),
         };
     }
 
@@ -689,10 +675,7 @@ impl PerformanceSession {
 
     /// Add already time-aligned CPU/GPU utilization. The adapter must use the
     /// same session-relative monotonic clock as `FrameEvent`.
-    pub fn record_utilization(
-        &mut self,
-        sample: UtilizationSample,
-    ) -> Result<(), SessionError> {
+    pub fn record_utilization(&mut self, sample: UtilizationSample) -> Result<(), SessionError> {
         if !self.is_capturing() {
             return Err(SessionError::NotCapturing);
         }
@@ -740,10 +723,7 @@ impl PerformanceSession {
         self.finish(SessionStatus::ProcessExited, None)
     }
 
-    pub fn fail(
-        &mut self,
-        detail: impl Into<String>,
-    ) -> Result<SessionReport, SessionError> {
+    pub fn fail(&mut self, detail: impl Into<String>) -> Result<SessionReport, SessionError> {
         self.finish(SessionStatus::Failed, Some(detail.into()))
     }
 
@@ -756,10 +736,7 @@ impl PerformanceSession {
         };
 
         let frame_metrics = calculate_frame_metrics(&self.frame_times_ns)?;
-        let correlations = calculate_correlations(
-            &self.frame_times_ns,
-            &self.utilization_samples,
-        );
+        let correlations = calculate_correlations(&self.frame_times_ns, &self.utilization_samples);
 
         Ok(SessionReport {
             session_id: self.session_id,
@@ -857,9 +834,7 @@ fn not_started_report(
     }
 }
 
-fn calculate_frame_metrics(
-    frame_times_ns: &[u64],
-) -> Result<FrameMetrics, SessionError> {
+fn calculate_frame_metrics(frame_times_ns: &[u64]) -> Result<FrameMetrics, SessionError> {
     let captured_frame_count = frame_times_ns.len() as u64;
     let interval_count = frame_times_ns.len().saturating_sub(1);
 
@@ -896,10 +871,8 @@ fn calculate_frame_metrics(
     intervals_ns.sort_unstable();
 
     let mean_interval_ns = total_ns as f64 / interval_count as f64;
-    let mean_frametime_ms =
-        mean_interval_ns / NANOS_PER_MILLISECOND_F64;
-    let average_fps =
-        interval_count as f64 * NANOS_PER_SECOND_F64 / total_ns as f64;
+    let mean_frametime_ms = mean_interval_ns / NANOS_PER_MILLISECOND_F64;
+    let average_fps = interval_count as f64 * NANOS_PER_SECOND_F64 / total_ns as f64;
 
     // 1% low = inverse of the arithmetic mean of the slowest
     // ceil(interval_count / 100) frame intervals.
@@ -924,9 +897,7 @@ fn calculate_frame_metrics(
     Ok(FrameMetrics {
         captured_frame_count,
         interval_count: interval_count as u64,
-        last_interval_fps: Some(
-            NANOS_PER_SECOND_F64 / last_interval_ns as f64,
-        ),
+        last_interval_fps: Some(NANOS_PER_SECOND_F64 / last_interval_ns as f64),
         average_fps: Some(average_fps),
         last_frametime_ms: Some(nanos_to_ms(last_interval_ns)),
         mean_frametime_ms: Some(mean_frametime_ms),
@@ -1086,10 +1057,7 @@ mod tests {
             }
         }
 
-        fn next_event(
-            &mut self,
-            _wait: Duration,
-        ) -> Result<Option<FrameEvent>, SourceError> {
+        fn next_event(&mut self, _wait: Duration) -> Result<Option<FrameEvent>, SourceError> {
             Ok(None)
         }
 
@@ -1102,10 +1070,7 @@ mod tests {
         }
     }
 
-    fn start_test_session(
-        source: &mut FakeSource,
-        limits: CaptureLimits,
-    ) -> PerformanceSession {
+    fn start_test_session(source: &mut FakeSource, limits: CaptureLimits) -> PerformanceSession {
         match begin_capture_with_limits(source, 1, process(4242), limits) {
             CaptureStartResult::Started(session) => session,
             CaptureStartResult::Unsupported(report) => {
@@ -1170,7 +1135,13 @@ mod tests {
 
         assert_eq!(report.status, SessionStatus::Failed);
         assert_eq!(report.frame_count, None);
-        assert!(report.detail.as_deref().unwrap().contains("synthetic start failure"));
+        assert!(
+            report
+                .detail
+                .as_deref()
+                .unwrap()
+                .contains("synthetic start failure")
+        );
         assert!(source.stopped);
     }
 
@@ -1225,7 +1196,9 @@ mod tests {
         let mut session = start_test_session(&mut source, CaptureLimits::default());
 
         let mut timestamp = 0;
-        session.record_frame(frame(4242, timestamp)).expect("first frame");
+        session
+            .record_frame(frame(4242, timestamp))
+            .expect("first frame");
         for interval_ms in [10_u64, 20, 30, 40] {
             timestamp += interval_ms * 1_000_000;
             session
@@ -1255,7 +1228,9 @@ mod tests {
         let mut session = start_test_session(&mut source, CaptureLimits::default());
 
         let mut timestamp = 0;
-        session.record_frame(frame(4242, timestamp)).expect("first frame");
+        session
+            .record_frame(frame(4242, timestamp))
+            .expect("first frame");
 
         // 100 intervals at 10 ms, then one interval at 100 ms.
         for _ in 0..100 {
@@ -1283,12 +1258,8 @@ mod tests {
         let mut source = FakeSource::available();
         let mut session = start_test_session(&mut source, CaptureLimits::default());
 
-        let report = finish_capture(
-            &mut source,
-            &mut session,
-            FinishReason::UserStopped,
-        )
-        .expect("stop empty capture");
+        let report = finish_capture(&mut source, &mut session, FinishReason::UserStopped)
+            .expect("stop empty capture");
 
         assert_eq!(report.status, SessionStatus::Stopped);
         assert_eq!(report.frame_count, Some(0));
@@ -1310,12 +1281,8 @@ mod tests {
         let mut session = start_test_session(&mut source, CaptureLimits::default());
         session.record_frame(frame(4242, 0)).expect("frame");
 
-        let report = finish_capture(
-            &mut source,
-            &mut session,
-            FinishReason::ProcessExited,
-        )
-        .expect("process exit finalizes capture");
+        let report = finish_capture(&mut source, &mut session, FinishReason::ProcessExited)
+            .expect("process exit finalizes capture");
 
         assert!(source.stopped);
         assert_eq!(report.status, SessionStatus::ProcessExited);
@@ -1332,12 +1299,8 @@ mod tests {
         let mut source = FakeSource::available();
         let mut session = start_test_session(&mut source, CaptureLimits::default());
 
-        let report = finish_capture(
-            &mut source,
-            &mut session,
-            FinishReason::Cancelled,
-        )
-        .expect("cancel capture");
+        let report = finish_capture(&mut source, &mut session, FinishReason::Cancelled)
+            .expect("cancel capture");
 
         assert!(source.stopped);
         assert_eq!(report.status, SessionStatus::Cancelled);
@@ -1359,12 +1322,8 @@ mod tests {
             Err(SessionError::FrameLimitExceeded { limit: 1 })
         );
 
-        let report = finish_capture(
-            &mut source,
-            &mut session,
-            FinishReason::UserStopped,
-        )
-        .expect("stop failed session");
+        let report = finish_capture(&mut source, &mut session, FinishReason::UserStopped)
+            .expect("stop failed session");
 
         assert!(source.stopped);
         assert_eq!(report.status, SessionStatus::Failed);
@@ -1404,9 +1363,8 @@ mod tests {
             at_ns += NANOS_PER_SECOND;
             let cpu = 100.0 - fps;
             let gpu = fps / 2.0;
-            let sample =
-                UtilizationSample::new(at_ns, Some(cpu), Some(gpu))
-                    .expect("valid synthetic utilization");
+            let sample = UtilizationSample::new(at_ns, Some(cpu), Some(gpu))
+                .expect("valid synthetic utilization");
             session
                 .record_utilization(sample)
                 .expect("aligned telemetry sample");
@@ -1415,14 +1373,8 @@ mod tests {
         let report = session.report().expect("session report");
         let correlation = report.correlations.expect("correlation report");
 
-        assert_eq!(
-            correlation.cpu_utilization_vs_fps.paired_samples,
-            5
-        );
-        assert_eq!(
-            correlation.gpu_utilization_vs_fps.paired_samples,
-            5
-        );
+        assert_eq!(correlation.cpu_utilization_vs_fps.paired_samples, 5);
+        assert_eq!(correlation.gpu_utilization_vs_fps.paired_samples, 5);
         assert!(
             (correlation
                 .cpu_utilization_vs_fps
@@ -1452,14 +1404,8 @@ mod tests {
         let report = session.report().expect("session report");
         let correlation = report.correlations.expect("correlation report");
 
-        assert_eq!(
-            correlation.cpu_utilization_vs_fps.pearson_r,
-            None
-        );
-        assert_eq!(
-            correlation.gpu_utilization_vs_fps.pearson_r,
-            None
-        );
+        assert_eq!(correlation.cpu_utilization_vs_fps.pearson_r, None);
+        assert_eq!(correlation.gpu_utilization_vs_fps.pearson_r, None);
     }
 
     #[test]
@@ -1482,10 +1428,7 @@ mod tests {
 
         assert_eq!(report.frame_count, Some(FRAME_COUNT as u64));
         assert_eq!(metrics.interval_count, (FRAME_COUNT - 1) as u64);
-        assert!(
-            (metrics.average_fps.expect("average FPS") - 59.999_998_8).abs()
-                < 1e-5
-        );
+        assert!((metrics.average_fps.expect("average FPS") - 59.999_998_8).abs() < 1e-5);
         assert!(metrics.frametime_distribution.is_some());
     }
 }
