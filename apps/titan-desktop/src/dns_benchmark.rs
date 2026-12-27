@@ -2467,7 +2467,7 @@ pub fn select_quick_retest(
 
     QuickRetestPlan {
         endpoints,
-        shortlist_was_usable,
+        shortlist_was_usable: shortlist_is_usable,
         full_scan_recommended,
         missing_endpoint_ids,
     }

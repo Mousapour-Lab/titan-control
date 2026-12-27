@@ -39,7 +39,7 @@ fn main() -> Result<()> {
         info!(log_path = %log_path.display(), "structured log destinations: this file (tee) and stderr");
     }
 
-    let mut config = AppConfig::load().context("failed to load application configuration")?;
+    let config = AppConfig::load().context("failed to load application configuration")?;
     let initial_theme = config.theme_id();
     info!(language = %config.language, start_minimized = config.start_minimized, theme = initial_theme.as_str(), "configuration loaded");
     if config.launch_at_startup {
@@ -665,17 +665,22 @@ fn run_dns_worker(
 
     let tx_progress = tx.clone();
     let joined = runtime.block_on(async move {
-        let profile = dns_benchmark::global_profile();
         let config = dns_benchmark::BenchmarkConfig::default();
         let (progress_tx, mut progress_rx) =
             tokio::sync::mpsc::channel::<dns_benchmark::BenchmarkProgress>(128);
-        let mut handle = tokio::spawn(dns_benchmark::run_benchmark(
-            &profile,
-            endpoints,
-            config,
-            Arc::clone(&cancel),
-            Some(progress_tx),
-        ));
+        // The profile is built inside the spawned task: tokio::spawn
+        // requires a 'static future, so it cannot borrow a local.
+        let mut handle = tokio::spawn(async move {
+            let profile = dns_benchmark::global_profile();
+            dns_benchmark::run_benchmark(
+                &profile,
+                endpoints,
+                config,
+                Arc::clone(&cancel),
+                Some(progress_tx),
+            )
+            .await
+        });
         let mut channel_open = true;
         loop {
             if channel_open {
