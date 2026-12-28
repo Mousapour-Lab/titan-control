@@ -216,7 +216,9 @@ fn main() -> Result<()> {
             }
         }
         let mut merged = folder_library.borrow().clone();
-        merged.extend(platform::scan_user_folder_games(std::slice::from_ref(&trimmed)));
+        merged.extend(platform::scan_user_folder_games(std::slice::from_ref(
+            &trimmed,
+        )));
         let mut merged = games::dedupe_games(merged);
         games::sort_games(&mut merged);
         let count = merged.len();

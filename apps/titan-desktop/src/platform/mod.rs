@@ -64,8 +64,7 @@ pub fn scan_user_folder_games(folders: &[String]) -> Vec<GameEntry> {
         collect_exes(root, 1, &mut exe_paths);
         exe_paths.sort();
         for path in exe_paths {
-            let Some(file_name) = path.file_name().map(|n| n.to_string_lossy().into_owned())
-            else {
+            let Some(file_name) = path.file_name().map(|n| n.to_string_lossy().into_owned()) else {
                 continue;
             };
             if is_helper_executable(&file_name) {
@@ -73,7 +72,11 @@ pub fn scan_user_folder_games(folders: &[String]) -> Vec<GameEntry> {
             }
             let path_string = path.to_string_lossy().into_owned();
             let title = title_from_exe_path(&path_string);
-            games.push(GameEntry::from_exe(title, path_string, GameSource::UserFolder));
+            games.push(GameEntry::from_exe(
+                title,
+                path_string,
+                GameSource::UserFolder,
+            ));
         }
     }
     games

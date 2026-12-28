@@ -3,8 +3,8 @@
 //! walks and game launching via ShellExecute / `std::process`.
 
 use crate::games::{
-    GameEntry, GameKind, normalize_path_key, parse_appmanifest, parse_libraryfolders,
-    parse_lnk, steam_launch_url, title_from_exe_path,
+    GameEntry, GameKind, normalize_path_key, parse_appmanifest, parse_libraryfolders, parse_lnk,
+    steam_launch_url, title_from_exe_path,
 };
 use std::env;
 use std::ffi::OsString;
@@ -410,9 +410,7 @@ fn scan_uninstall_root(root: HKEY, subkey: &str, extra_flags: u32) -> Vec<GameEn
             continue;
         };
         // Never list TITAN Control itself as a discovered game.
-        if !current_exe_key.is_empty()
-            && normalize_path_key(&exe_path) == current_exe_key
-        {
+        if !current_exe_key.is_empty() && normalize_path_key(&exe_path) == current_exe_key {
             continue;
         }
         if !crate::games::is_probable_game(
@@ -479,12 +477,7 @@ fn start_menu_dirs() -> Vec<PathBuf> {
     dirs
 }
 
-fn collect_lnks(
-    dir: &Path,
-    depth: u32,
-    in_games_folder: bool,
-    out: &mut Vec<(PathBuf, bool)>,
-) {
+fn collect_lnks(dir: &Path, depth: u32, in_games_folder: bool, out: &mut Vec<(PathBuf, bool)>) {
     let Ok(entries) = std::fs::read_dir(dir) else {
         return;
     };
@@ -582,8 +575,8 @@ fn shell_execute_open(
 pub fn launch_game(game: &GameEntry) -> Result<(), String> {
     match &game.kind {
         GameKind::Steam { appid } => {
-            let url = steam_launch_url(*appid)
-                .ok_or_else(|| format!("invalid Steam appid {appid}"))?;
+            let url =
+                steam_launch_url(*appid).ok_or_else(|| format!("invalid Steam appid {appid}"))?;
             debug!(appid, url = %url, "launching steam game");
             shell_execute_open(&url, None, None)
         }

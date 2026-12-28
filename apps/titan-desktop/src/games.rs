@@ -608,11 +608,9 @@ pub fn parse_lnk(bytes: &[u8]) -> Option<LnkTarget> {
 
         // Prefer the Unicode local base path when the header carries one.
         let path = if unicode_offset != 0 {
-            read_utf16_cstr(bytes, info_start + unicode_offset as usize)
-                .map(|(value, _)| value)
+            read_utf16_cstr(bytes, info_start + unicode_offset as usize).map(|(value, _)| value)
         } else if local_base_path_offset != 0 {
-            read_ansi_cstr(bytes, info_start + local_base_path_offset)
-                .map(|(value, _)| value)
+            read_ansi_cstr(bytes, info_start + local_base_path_offset).map(|(value, _)| value)
         } else {
             None
         };
@@ -767,8 +765,16 @@ pub fn is_probable_game(
 pub fn is_helper_executable(file_name: &str) -> bool {
     let lower = exe_file_name(file_name).to_lowercase();
     const PREFIXES: &[&str] = &[
-        "unins", "setup", "install", "crash", "vcredist", "vc_redist", "dxsetup", "dotnet",
-        "oalinst", "redist",
+        "unins",
+        "setup",
+        "install",
+        "crash",
+        "vcredist",
+        "vc_redist",
+        "dxsetup",
+        "dotnet",
+        "oalinst",
+        "redist",
     ];
     let has_helper_prefix = |prefix: &str| {
         lower.starts_with(prefix)
@@ -1175,10 +1181,7 @@ mod tests {
         let entry = GameEntry::from_shortcut("Cool Game", exe_target)
             .expect("exe shortcut becomes an entry");
         assert_eq!(entry.process_names, vec!["cool.exe".to_owned()]);
-        assert_eq!(
-            entry.install_dir.as_deref(),
-            Some("C:\\Games\\Cool Game")
-        );
+        assert_eq!(entry.install_dir.as_deref(), Some("C:\\Games\\Cool Game"));
     }
 
     // -- Probable-game heuristic ----------------------------------------------
@@ -1258,7 +1261,10 @@ mod tests {
 
     #[test]
     fn titles_are_derived_from_exe_paths() {
-        assert_eq!(title_from_exe_path("C:\\Games\\Cool_Game-2.exe"), "Cool Game 2");
+        assert_eq!(
+            title_from_exe_path("C:\\Games\\Cool_Game-2.exe"),
+            "Cool Game 2"
+        );
         assert_eq!(title_from_exe_path("D:\\x\\game.EXE"), "game");
         assert_eq!(title_from_exe_path("C:\\Games\\.exe"), "Unknown game");
     }
@@ -1278,7 +1284,11 @@ mod tests {
         let path = dir.join("games-cache.json");
         let games = vec![
             steam_entry(570, "Cool Game", STEAM_EXE),
-            GameEntry::from_exe("Other", "C:\\Games\\Other\\other.exe", GameSource::UserFolder),
+            GameEntry::from_exe(
+                "Other",
+                "C:\\Games\\Other\\other.exe",
+                GameSource::UserFolder,
+            ),
         ];
 
         assert!(load_library_cache(&path).is_none(), "missing cache -> scan");
