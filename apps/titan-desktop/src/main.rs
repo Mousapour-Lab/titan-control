@@ -3,6 +3,7 @@
 mod config;
 mod game_library;
 mod game_settings;
+mod json;
 mod playtime;
 mod processes;
 mod provider;
