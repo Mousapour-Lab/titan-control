@@ -10,11 +10,18 @@ use std::env;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use tracing::debug;
-use windows_sys::Win32::Foundation::ERROR_SUCCESS;
+use windows_sys::Win32::Foundation::{CloseHandle, ERROR_SUCCESS, HANDLE, INVALID_HANDLE_VALUE};
+use windows_sys::Win32::System::Diagnostics::ToolHelp::{
+    CreateToolhelp32Snapshot, PROCESSENTRY32W, Process32FirstW, Process32NextW,
+    TH32CS_SNAPPROCESS,
+};
 use windows_sys::Win32::System::Registry::{
     HKEY, HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE, KEY_READ, KEY_WOW64_32KEY, KEY_WOW64_64KEY,
     REG_EXPAND_SZ, REG_MULTI_SZ, REG_SZ, RegCloseKey, RegEnumKeyExW, RegOpenKeyExW,
     RegQueryValueExW,
+};
+use windows_sys::Win32::System::Threading::{
+    OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION, QueryFullProcessImageNameW,
 };
 use windows_sys::Win32::UI::Shell::{SHELLEXECUTEINFOW, ShellExecuteExW};
 
@@ -606,4 +613,69 @@ pub fn launch_game(game: &GameEntry) -> Result<(), String> {
                 .map_err(|error| format!("could not launch {target}: {error}"))
         }
     }
+}
+
+// ---------------------------------------------------------------------------
+// Process snapshot (ticket 04)
+// ---------------------------------------------------------------------------
+
+fn process_full_path(pid: u32) -> Option<String> {
+    // SAFETY: PROCESS_QUERY_LIMITED_INFORMATION is sufficient for
+    // QueryFullProcessImageNameW and does not require elevation.
+    let handle = unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid) };
+    if handle == INVALID_HANDLE_VALUE || handle.is_null() {
+        return None;
+    }
+    let mut buffer = vec![0u16; 1024];
+    let mut size = buffer.len() as u32;
+    // SAFETY: buffer has room for `size` wide chars; the API reports the
+    // written length (without a NUL terminator guarantee we slice by it).
+    let ok = unsafe { QueryFullProcessImageNameW(handle, 0, buffer.as_mut_ptr(), &mut size) };
+    // SAFETY: handle came from OpenProcess above and is closed exactly once.
+    unsafe {
+        CloseHandle(handle);
+    }
+    if ok == 0 {
+        return None;
+    }
+    let len = (size as usize).min(buffer.len());
+    Some(String::from_utf16_lossy(&buffer[..len]))
+}
+
+pub fn list_processes() -> Vec<crate::platform::ProcessInfo> {
+    // SAFETY: pid 0 with TH32CS_SNAPPROCESS snapshots all processes.
+    let snapshot: HANDLE = unsafe { CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) };
+    if snapshot == INVALID_HANDLE_VALUE || snapshot.is_null() {
+        debug!("process snapshot unavailable");
+        return Vec::new();
+    }
+
+    let mut processes = Vec::new();
+    let mut entry: PROCESSENTRY32W = unsafe { std::mem::zeroed() };
+    entry.dwSize = std::mem::size_of::<PROCESSENTRY32W>() as u32;
+    // SAFETY: entry is valid, zeroed storage sized via dwSize for the call.
+    let mut result = unsafe { Process32FirstW(snapshot, &mut entry) };
+    while result != 0 {
+        let exe_name = {
+            let end = entry
+                .szExeFile
+                .iter()
+                .position(|&unit| unit == 0)
+                .unwrap_or(entry.szExeFile.len());
+            String::from_utf16_lossy(&entry.szExeFile[..end])
+        };
+        processes.push(crate::platform::ProcessInfo {
+            pid: entry.th32ProcessID,
+            parent_pid: entry.th32ParentProcessID,
+            exe_name,
+            exe_path: process_full_path(entry.th32ProcessID),
+        });
+        // SAFETY: the snapshot handle stays valid until CloseHandle below.
+        result = unsafe { Process32NextW(snapshot, &mut entry) };
+    }
+    // SAFETY: snapshot is the handle from CreateToolhelp32Snapshot.
+    unsafe {
+        CloseHandle(snapshot);
+    }
+    processes
 }

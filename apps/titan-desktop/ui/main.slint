@@ -1017,6 +1017,7 @@ component GameLibraryRow inherits Surface {
 component GamingPage inherits Rectangle {
     in-out property <[GameRow]> games;
     in property <string> scan-status;
+    in property <string> now-playing;
     in-out property <string> folder-input: "";
     callback launch-game(string);
     callback rescan-games;
@@ -1034,6 +1035,34 @@ component GamingPage inherits Rectangle {
             description: "Installed games from Steam, the Windows uninstall registry, the Start menu and folders you pick — launch right from here. Steam games start through the Steam client; .exe games run directly.";
             badge-text: "LIBRARY ACTIVE";
             badge-kind: 1;
+        }
+
+        if root.now-playing != "": Surface {
+            preferred-height: 44px;
+            border-radius: ThemeTokens.radius-sm;
+
+            HorizontalLayout {
+                x: ThemeTokens.sp-md;
+                width: parent.width - 32px;
+                height: parent.height;
+                spacing: ThemeTokens.sp-md;
+                alignment: center;
+
+                Text {
+                    text: root.now-playing;
+                    color: ThemeTokens.text;
+                    font-size: 13px;
+                    font-weight: 600;
+                    overflow: elide;
+                    horizontal-stretch: 1;
+                }
+
+                StatusBadge {
+                    width: 204px;
+                    text: "GAMING MODE · 1s SAMPLING";
+                    kind: 1;
+                }
+            }
         }
 
         HorizontalLayout {
@@ -1781,6 +1810,7 @@ export component MainWindow inherits Window {
     in-out property <bool> start-minimized-enabled: false;
     in-out property <[GameRow]> games;
     in-out property <string> games-scan-status: "Not scanned yet";
+    in-out property <string> now-playing: "";
 
     callback navigate(int);
     callback apply-theme(int);
@@ -2100,6 +2130,7 @@ export component MainWindow inherits Window {
                         visible: root.active-page == 2;
                         games: root.games;
                         scan-status: root.games-scan-status;
+                        now-playing: root.now-playing;
                         launch-game(k) => { root.launch-game(k); }
                         rescan-games => { root.rescan-games(); }
                         add-game-folder(p) => { root.add-game-folder(p); }

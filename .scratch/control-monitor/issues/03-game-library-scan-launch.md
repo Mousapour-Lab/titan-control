@@ -2,7 +2,7 @@
 
 Category: لانچر بازی
 Type: task
-Status: in-progress
+Status: resolved
 Blocked by: None (can start immediately)
 
 ## What to build
@@ -11,12 +11,12 @@ Blocked by: None (can start immediately)
 
 ## Requirements
 
-- [ ] R1: منابع اسکن: کتابخانه‌های استیم (libraryfolders.vdf و appmanifest_*.acf)، ثبت‌نام Uninstall ویندوز، منوی Start، و پوشه‌های انتخابی کاربر.
-- [ ] R2: بازی استیم با steam://rungameid/<appid> اجرا شود.
-- [ ] R3: بازی exe مستقل مستقیم اجرا شود (با پوشه کاری صحیح).
-- [ ] R4: فهرست بازی‌ها بدون تکرار باشد (کلید: appid یا مسیر exe نرمال‌شده).
-- [ ] R5: صفحه Gaming (Page::Gaming) از placeholder خارج شود و فهرست واقعی را نشان دهد.
-- [ ] R6: نتیجه اسکن در حافظه کش شود و هر بار کامل اسکن نشود.
+- [x] R1: منابع اسکن: کتابخانه‌های استیم (libraryfolders.vdf و appmanifest_*.acf)، ثبت‌نام Uninstall ویندوز، منوی Start، و پوشه‌های انتخابی کاربر.
+- [x] R2: بازی استیم با steam://rungameid/<appid> اجرا شود.
+- [x] R3: بازی exe مستقل مستقیم اجرا شود (با پوشه کاری صحیح).
+- [x] R4: فهرست بازی‌ها بدون تکرار باشد (کلید: appid یا مسیر exe نرمال‌شده).
+- [x] R5: صفحه Gaming (Page::Gaming) از placeholder خارج شود و فهرست واقعی را نشان دهد.
+- [x] R6: نتیجه اسکن در حافظه کش شود و هر بار کامل اسکن نشود.
 
 ## TDD plan (write these tests first, see them fail, then implement)
 
@@ -40,3 +40,16 @@ Blocked by: None (can start immediately)
 ## Implementation notes (branch arena/3992ef6d-titan-control)
 
 - Worked on branch `arena/3992ef6d-titan-control` (the branch this session is bound to); this scratch copy tracks the ticket here.
+- R1 mapping: Steam via registry InstallPath + `libraryfolders.vdf` (modern
+  and legacy formats) + `appmanifest_*.acf`; uninstall registry entries are
+  filtered by a probable-game heuristic (known publisher or game path,
+  never Microsoft-published components); Start-menu `.lnk` files are parsed
+  with a minimal MS-SHLLINK parser; user folders scan `.exe` files at depth
+  ≤ 1 level, skipping helper executables.
+- R4: Steam entry wins over an exe/shortcut entry pointing at the same exe.
+- R6: cache at `%APPDATA%\TITAN Control\games-cache.json`; a normal start
+  loads it without rescanning; Rescan forces a fresh scan.
+- Tests added in `games.rs` (VDF/ACF fixtures, `.lnk` fixture builder,
+  normalization, dedupe, URL validation, heuristic, cache round-trip) and
+  `state.rs` (`gaming_page_is_no_longer_a_placeholder`).
+- CI: https://github.com/Mousapour-Lab/titan-control/actions/runs/52301034089 — conclusion: success (fmt, check, tests, release build all green).

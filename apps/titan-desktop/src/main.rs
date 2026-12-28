@@ -6,6 +6,7 @@ mod platform;
 mod provider;
 mod providers;
 mod scheduler;
+mod sessions;
 mod state;
 mod telemetry;
 mod theme;
@@ -77,6 +78,29 @@ fn main() -> Result<()> {
     };
     let library_state = std::rc::Rc::new(std::cell::RefCell::new(library));
 
+    // Play-session store (ticket 04): load persisted history and close a
+    // leftover open session from an unclean previous exit right away.
+    let sessions_path = app_data_file("sessions.json");
+    let mut session_store = sessions_path
+        .as_ref()
+        .map(|path| sessions::SessionStore::load(path))
+        .unwrap_or_default();
+    if session_store.recover_open() {
+        info!("recovered an interrupted play session from the previous run");
+        if let Some(path) = &sessions_path {
+            if let Err(error) = session_store.save(path) {
+                warn!(%error, "recovered session store could not be saved");
+            }
+        }
+    }
+    let session_runtime = std::rc::Rc::new(std::cell::RefCell::new(GameWatcherState {
+        tracker: sessions::SessionTracker::new(),
+        store: session_store,
+        store_path: sessions_path,
+        ticks_since_save: 0,
+        gaming_mode_active: false,
+    }));
+
     let ui = MainWindow::new().context("failed to create Slint window")?;
     ui.set_module_notice("Read-only discovery is active where a platform provider is available; target-PC validation is pending.".into());
     // Apply the persisted theme before the first frame (restart persistence).
@@ -86,7 +110,11 @@ fn main() -> Result<()> {
     ui.set_startup_enabled(config.launch_at_startup);
     ui.set_start_minimized_enabled(config.start_minimized);
     ui.set_telemetry_state("Waiting".into());
-    refresh_games_model(&ui, &library_state.borrow());
+    refresh_games_model(
+        &ui,
+        &library_state.borrow(),
+        &session_runtime.borrow().store,
+    );
     ui.set_games_scan_status(
         if library_from_cache {
             format!(
@@ -209,6 +237,7 @@ fn main() -> Result<()> {
 
     let ui_weak = ui.as_weak();
     let rescan_library = std::rc::Rc::clone(&library_state);
+    let rescan_runtime = std::rc::Rc::clone(&session_runtime);
     let rescan_cache_path = library_cache_path.clone();
     let rescan_folders = config.game_folders.clone();
     ui.on_rescan_games(move || {
@@ -222,13 +251,18 @@ fn main() -> Result<()> {
         *rescan_library.borrow_mut() = scanned;
         info!(count, "game library rescanned");
         if let Some(ui) = ui_weak.upgrade() {
-            refresh_games_model(&ui, &rescan_library.borrow());
+            refresh_games_model(
+                &ui,
+                &rescan_library.borrow(),
+                &rescan_runtime.borrow().store,
+            );
             ui.set_games_scan_status(format!("{count} games found · just scanned").into());
         }
     });
 
     let ui_weak = ui.as_weak();
     let folder_library = std::rc::Rc::clone(&library_state);
+    let folder_runtime = std::rc::Rc::clone(&session_runtime);
     let folder_cache_path = library_cache_path.clone();
     let mut folder_config = config.clone();
     let folder_config_path = config_path.clone();
@@ -262,7 +296,11 @@ fn main() -> Result<()> {
         *folder_library.borrow_mut() = merged;
         info!(folder = %trimmed, count, "game folder added and library updated");
         if let Some(ui) = ui_weak.upgrade() {
-            refresh_games_model(&ui, &folder_library.borrow());
+            refresh_games_model(
+                &ui,
+                &folder_library.borrow(),
+                &folder_runtime.borrow().store,
+            );
             ui.set_games_scan_status(format!("{count} games in library").into());
         }
     });
@@ -318,13 +356,53 @@ fn main() -> Result<()> {
         }
     });
 
+    // Game watcher (ticket 04): polls the process list, tracks sessions
+    // and switches the sampler between Normal and Gaming mode. It owns
+    // the sampling worker so mode changes ride the same bounded control
+    // channel that startup already uses.
+    let watcher_ui_weak = ui.as_weak();
+    let watcher_library = std::rc::Rc::clone(&library_state);
+    let watcher_runtime = std::rc::Rc::clone(&session_runtime);
+    let watcher_timer = Timer::default();
+    watcher_timer.start(TimerMode::Repeated, Duration::from_secs(2), move || {
+        let now_unix = unix_now();
+        let matched = {
+            let infos: Vec<sessions::ProcessSnapshotInfo> = platform::list_processes()
+                .iter()
+                .map(|proc_| sessions::ProcessSnapshotInfo {
+                    exe_name_lower: proc_.exe_name.to_lowercase(),
+                    exe_path_key: proc_.exe_path.as_deref().map(games::normalize_path_key),
+                })
+                .collect();
+            let library = watcher_library.borrow();
+            sessions::match_running_game(&infos, &library)
+        };
+        let outcome = watcher_runtime
+            .borrow_mut()
+            .tick(matched, now_unix, &worker);
+        if let Some(ui) = watcher_ui_weak.upgrade() {
+            let meta_dirty = outcome.meta_dirty;
+            ui.set_now_playing(outcome.now_playing.into());
+            if meta_dirty {
+                let library = watcher_library.borrow();
+                let runtime = watcher_runtime.borrow();
+                refresh_games_model(&ui, &library, &runtime.store);
+            }
+        }
+    });
+
     info!(
         sampling_interval_seconds = SamplingMode::Normal.interval().as_secs(),
         "desktop shell and read-only telemetry pipeline ready"
     );
     let result = ui.run().context("Slint event loop failed");
     timer.stop();
-    drop(worker);
+    watcher_timer.stop();
+    // Close any in-progress session cleanly so it is not mistaken for a
+    // crash on the next start.
+    session_runtime.borrow_mut().finish_active_session(unix_now());
+    // Dropping the watcher timer drops its closure and the sampling worker.
+    drop(watcher_timer);
     info!("application event loop ended");
     result
 }
@@ -355,14 +433,18 @@ fn scan_library(folders: &[String]) -> Vec<games::GameEntry> {
 /// Rebuilds the Gaming page model from the library. Play-time meta and
 /// hardware suggestions stay empty until tickets 04/05 fill them — the
 /// row renders empty strings as gaps, never as fabricated values.
-fn refresh_games_model(ui: &MainWindow, library: &[games::GameEntry]) {
+fn refresh_games_model(
+    ui: &MainWindow,
+    library: &[games::GameEntry],
+    store: &sessions::SessionStore,
+) {
     let rows: Vec<GameRow> = library
         .iter()
         .map(|game| GameRow {
             key: game.dedup_key().into(),
             title: game.title.clone().into(),
             source_label: game.source.label().into(),
-            meta: String::new().into(),
+            meta: game_meta(store, game).into(),
             suggestion: String::new().into(),
             suggestion_kind: 0,
         })
@@ -458,6 +540,173 @@ fn install_panic_hook(log_path: std::path::PathBuf) {
     }));
 }
 
+/// Outcome of one game-watcher tick, for UI updates.
+struct WatchOutcome {
+    now_playing: String,
+    meta_dirty: bool,
+}
+
+/// Mutable watcher state (ticket 04): tracker + persisted store. Lives in
+/// an `Rc<RefCell<..>>` shared by the watcher timer and the library
+/// callbacks (single GUI thread, like the rest of the shell).
+struct GameWatcherState {
+    tracker: sessions::SessionTracker,
+    store: sessions::SessionStore,
+    store_path: Option<std::path::PathBuf>,
+    ticks_since_save: u32,
+    gaming_mode_active: bool,
+}
+
+impl GameWatcherState {
+    fn save_store(&self) {
+        if let Some(path) = &self.store_path {
+            if let Err(error) = self.store.save(path) {
+                warn!(%error, "play-session store could not be saved");
+            }
+        }
+    }
+
+    /// Applies one process observation: mirrors tracker transitions into
+    /// the store, heartbeats (with periodic saves) while playing, and
+    /// switches the sampling mode (ticket 04 R5).
+    fn tick(
+        &mut self,
+        matched: Option<sessions::RunningGame>,
+        now_unix: i64,
+        worker: &SamplingWorker,
+    ) -> WatchOutcome {
+        let events = self.tracker.observe(matched, now_unix);
+        let mut meta_dirty = false;
+        for event in &events {
+            match event {
+                sessions::SessionEvent::Started(started) => {
+                    self.store.begin(sessions::SessionRecord::new_open(
+                        started.key.clone(),
+                        started.title.clone(),
+                        started.started_at_unix,
+                    ));
+                    meta_dirty = true;
+                }
+                sessions::SessionEvent::Ended(_) => {
+                    self.store.finish_open(now_unix);
+                    meta_dirty = true;
+                }
+            }
+        }
+
+        if self.tracker.is_active() {
+            self.store.heartbeat(now_unix);
+            self.ticks_since_save += 1;
+            if self.ticks_since_save >= 15 {
+                self.save_store();
+                self.ticks_since_save = 0;
+            }
+        }
+        if !events.is_empty() {
+            self.save_store();
+        }
+
+        let gaming_active = self.tracker.is_active();
+        if gaming_active != self.gaming_mode_active {
+            let mode = if gaming_active {
+                SamplingMode::Gaming
+            } else {
+                SamplingMode::Normal
+            };
+            if let Err(error) = worker.set_mode(mode) {
+                warn!(%error, ?mode, "sampling mode change could not be queued");
+            } else {
+                info!(?mode, "sampling mode switched by game watcher");
+            }
+            self.gaming_mode_active = gaming_active;
+        }
+
+        let now_playing = self
+            .tracker
+            .active()
+            .map(|active| {
+                format!(
+                    "Now playing: {} · {} elapsed",
+                    active.title,
+                    format_duration(now_unix - active.started_at_unix)
+                )
+            })
+            .unwrap_or_default();
+
+        WatchOutcome {
+            now_playing,
+            meta_dirty,
+        }
+    }
+
+    /// Clean shutdown: close the open session at `now_unix` (so it is not
+    /// later recovered as crashed) and persist.
+    fn finish_active_session(&mut self, now_unix: i64) {
+        let events = self.tracker.observe(None, now_unix);
+        for event in &events {
+            if let sessions::SessionEvent::Ended(_) = event {
+                self.store.finish_open(now_unix);
+                self.save_store();
+            }
+        }
+    }
+}
+
+fn unix_now() -> i64 {
+    SystemTime::now()
+        .duration_since(SystemTime::UNIX_EPOCH)
+        .map(|duration| duration.as_secs() as i64)
+        .unwrap_or(0)
+}
+
+/// Compact played-time label: `2h 05m`, `45m`, or `30s`.
+fn format_duration(secs: i64) -> String {
+    let secs = secs.max(0);
+    if secs >= 3600 {
+        format!("{}h {:02}m", secs / 3600, (secs % 3600) / 60)
+    } else if secs >= 60 {
+        format!("{}m", secs / 60)
+    } else {
+        format!("{secs}s")
+    }
+}
+
+/// Formats a unix timestamp as UTC `YYYY-MM-DD HH:MM` (no chrono
+/// dependency; civil-from-days algorithm).
+fn format_unix_utc(secs: i64) -> String {
+    let days = secs.div_euclid(86_400);
+    let day_seconds = secs.rem_euclid(86_400);
+    let (hour, minute) = (day_seconds / 3600, (day_seconds % 3600) / 60);
+    let z = days + 719_468;
+    let era = z.div_euclid(146_097);
+    let doe = z.rem_euclid(146_097);
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let year = yoe + era * 400;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let day = doy - (153 * mp + 2) / 5 + 1;
+    let month = if mp < 10 { mp + 3 } else { mp - 9 };
+    let year = if month <= 2 { year + 1 } else { year };
+    format!("{year:04}-{month:02}-{day:02} {hour:02}:{minute:02}")
+}
+
+/// Per-game library meta line from the session store (ticket 04 R4).
+/// Empty when the game has no recorded sessions — never fabricated.
+fn game_meta(store: &sessions::SessionStore, game: &games::GameEntry) -> String {
+    let key = game.dedup_key();
+    let total = store.total_secs_for(&key);
+    match store.last_for(&key) {
+        Some(last) => format!(
+            "Total {} · Last session {} ending {}",
+            format_duration(total),
+            format_duration(last.duration_secs().unwrap_or(0)),
+            format_unix_utc(last.effective_end_unix())
+        ),
+        None if total > 0 => format!("Total {}", format_duration(total)),
+        None => String::new(),
+    }
+}
+
 fn page_subtitle(page: Page) -> &'static str {
     match page {
         Page::Overview => {
@@ -465,7 +714,7 @@ fn page_subtitle(page: Page) -> &'static str {
         }
         Page::Hardware => "Discovered devices and provider-reported sensor readings.",
         Page::Gaming => {
-            "Installed games from Steam, Windows and your folders. Launch runs only on click."
+            "Installed games with play-time. Sessions are recorded only while TITAN runs; launch runs only on click."
         }
         Page::Performance => {
             "Frame-time analysis is planned; unsupported metrics stay unsupported."
@@ -1299,6 +1548,28 @@ mod tests {
         assert!(!should_rotate(0, LOG_ROTATION_BYTES));
         assert!(!should_rotate(LOG_ROTATION_BYTES, LOG_ROTATION_BYTES));
         assert!(should_rotate(LOG_ROTATION_BYTES + 1, LOG_ROTATION_BYTES));
+    }
+
+    #[test]
+    fn duration_labels_are_compact_and_zero_safe() {
+        assert_eq!(format_duration(0), "0s");
+        assert_eq!(format_duration(45), "45s");
+        assert_eq!(format_duration(60), "1m");
+        assert_eq!(format_duration(45 * 60), "45m");
+        assert_eq!(format_duration(3600), "1h 00m");
+        assert_eq!(format_duration(3725), "1h 02m");
+        assert_eq!(format_duration(-90), "0s");
+    }
+
+    #[test]
+    fn unix_timestamps_format_as_utc() {
+        assert_eq!(format_unix_utc(0), "1970-01-01 00:00");
+        assert_eq!(format_unix_utc(1_735_689_600), "2025-01-01 00:00");
+        assert_eq!(
+            format_unix_utc(1_735_689_600 + 86_400 + 3_660),
+            "2025-01-02 01:01"
+        );
+        assert_eq!(format_unix_utc(1_735_689_600 - 60), "2024-12-31 23:59");
     }
 
     #[test]

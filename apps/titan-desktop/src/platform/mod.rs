@@ -101,6 +101,30 @@ fn collect_exes(dir: &std::path::Path, depth: u32, out: &mut Vec<std::path::Path
     }
 }
 
+/// One running process as seen by the game watcher (ticket 04) and the
+/// gaming-mode features (tickets 15/18).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ProcessInfo {
+    pub pid: u32,
+    pub parent_pid: u32,
+    /// Exe file name (e.g. `coolgame.exe`).
+    pub exe_name: String,
+    /// Full exe path when the platform could read it.
+    pub exe_path: Option<String>,
+}
+
+/// Snapshots the running processes. Empty on non-Windows hosts.
+pub fn list_processes() -> Vec<ProcessInfo> {
+    #[cfg(target_os = "windows")]
+    {
+        windows::list_processes()
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        Vec::new()
+    }
+}
+
 /// Launches a library entry. Steam games go through the
 /// `steam://rungameid/<appid>` URL, exe/shortcut games run directly with
 /// the correct working directory.
