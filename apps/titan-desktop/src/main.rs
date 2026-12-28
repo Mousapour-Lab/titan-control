@@ -189,7 +189,10 @@ fn main() -> Result<()> {
         let mut gaming_status: Option<String> = None;
         if current_page == Page::Gaming && !navigate_gaming.borrow().scanned {
             let mut shared = navigate_gaming.borrow_mut();
-            gaming_status = Some(scan_and_cache(&mut shared, &navigate_gaming_config.borrow()));
+            gaming_status = Some(scan_and_cache(
+                &mut shared,
+                &navigate_gaming_config.borrow(),
+            ));
         }
         if let Some(ui) = ui_weak.upgrade() {
             ui.set_active_page(current_page.id());
@@ -925,14 +928,8 @@ fn poll_playtime(
                     .iter()
                     .map(|name| processes::normalize_exe_name(name))
                     .collect();
-                if let Some(exe_name) = game
-                    .exe_path
-                    .as_ref()
-                    .and_then(|path| path.file_name())
-                {
-                    keys.push(processes::normalize_exe_name(
-                        &exe_name.to_string_lossy(),
-                    ));
+                if let Some(exe_name) = game.exe_path.as_ref().and_then(|path| path.file_name()) {
+                    keys.push(processes::normalize_exe_name(&exe_name.to_string_lossy()));
                 }
                 keys
             })
@@ -947,13 +944,11 @@ fn poll_playtime(
                 let rate = match platform::process_io_total(process.pid) {
                     Some(current) => {
                         let rate = match shared.prev_io.get(&process.pid) {
-                            Some(&(previous, previous_at)) => {
-                                network_monitor::io_delta_per_sec(
-                                    previous,
-                                    current,
-                                    now.saturating_sub(previous_at) as f64,
-                                )
-                            }
+                            Some(&(previous, previous_at)) => network_monitor::io_delta_per_sec(
+                                previous,
+                                current,
+                                now.saturating_sub(previous_at) as f64,
+                            ),
                             None => 0.0,
                         };
                         shared.prev_io.insert(process.pid, (current, now));
@@ -1014,11 +1009,8 @@ fn apply_network_to_ui(ui: &MainWindow, shared: &GamingShared) {
         &shared.game_app_keys,
         gaming_active,
     );
-    let ignored = network_monitor::ignored_rows(
-        &shared.network_samples,
-        &shared.ignored_apps,
-        gaming_active,
-    );
+    let ignored =
+        network_monitor::ignored_rows(&shared.network_samples, &shared.ignored_apps, gaming_active);
     let mut entries: Vec<NetworkAppEntry> = visible
         .iter()
         .map(|sample| NetworkAppEntry {
@@ -1033,15 +1025,17 @@ fn apply_network_to_ui(ui: &MainWindow, shared: &GamingShared) {
             ignored: false,
         })
         .collect();
-    entries.extend(ignored.iter().map(|sample| NetworkAppEntry {
-        name: sample.display_name.clone().into(),
-        detail: format!(
-            "≈ {} · ignored by you",
-            network_monitor::format_rate(sample.bytes_per_sec)
-        )
-        .into(),
-        app_key: sample.app_key.clone().into(),
-        ignored: true,
+    entries.extend(ignored.iter().map(|sample| {
+        NetworkAppEntry {
+            name: sample.display_name.clone().into(),
+            detail: format!(
+                "≈ {} · ignored by you",
+                network_monitor::format_rate(sample.bytes_per_sec)
+            )
+            .into(),
+            app_key: sample.app_key.clone().into(),
+            ignored: true,
+        }
     }));
     let status = if !gaming_active {
         "The traffic monitor activates while a game is running.".to_owned()

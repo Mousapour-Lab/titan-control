@@ -127,7 +127,10 @@ mod tests {
     }
 
     fn keys(values: &[&str]) -> HashSet<String> {
-        values.iter().map(|value| normalize_exe_name(value)).collect()
+        values
+            .iter()
+            .map(|value| normalize_exe_name(value))
+            .collect()
     }
 
     #[test]
@@ -162,7 +165,10 @@ mod tests {
         ];
         let rows = visible_rows(&samples, &HashSet::new(), &HashSet::new(), true);
         let names: Vec<&str> = rows.iter().map(|row| row.display_name.as_str()).collect();
-        assert_eq!(names, vec!["delta.exe", "alpha.exe", "bravo.exe", "charlie.exe"]);
+        assert_eq!(
+            names,
+            vec!["delta.exe", "alpha.exe", "bravo.exe", "charlie.exe"]
+        );
     }
 
     #[test]

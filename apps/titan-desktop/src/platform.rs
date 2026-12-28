@@ -129,13 +129,11 @@ pub fn process_io_total(pid: u32) -> Option<u64> {
 #[cfg(target_os = "windows")]
 mod windows {
     use super::*;
-    use std::os::windows::ffi::OsStrExt;
     use std::collections::HashMap;
     use windows_sys::Win32::{
         Foundation::{CloseHandle, FILETIME, HANDLE},
         NetworkManagement::IpHelper::{
-            GetExtendedTcpTable, GetExtendedUdpTable, TCP_TABLE_OWNER_PID_ALL,
-            UDP_TABLE_OWNER_PID,
+            GetExtendedTcpTable, GetExtendedUdpTable, TCP_TABLE_OWNER_PID_ALL, UDP_TABLE_OWNER_PID,
         },
         System::{
             Diagnostics::ToolHelp::{
@@ -265,10 +263,7 @@ mod windows {
         }
         let mut buffer = vec![0u8; size as usize];
         // SAFETY: the buffer has `size` writable bytes.
-        let status = get_table(
-            buffer.as_mut_ptr() as *mut std::ffi::c_void,
-            &mut size,
-        );
+        let status = get_table(buffer.as_mut_ptr() as *mut std::ffi::c_void, &mut size);
         if status != 0 {
             return Vec::new();
         }
@@ -289,14 +284,7 @@ mod windows {
         // SAFETY: the closure only forwards the raw pointers to the API.
         let table = fetch_owner_table(
             |ptr, size| unsafe {
-                GetExtendedTcpTable(
-                    ptr,
-                    size,
-                    0,
-                    AF_INET,
-                    TCP_TABLE_OWNER_PID_ALL,
-                    0,
-                )
+                GetExtendedTcpTable(ptr, size, 0, AF_INET, TCP_TABLE_OWNER_PID_ALL, 0)
             },
             24, // MIB_TCPROW_OWNER_PID
         );
@@ -337,13 +325,8 @@ mod windows {
             return None;
         }
         // SAFETY: the handle is closed on every path below.
-        let handle: HANDLE = unsafe {
-            OpenProcess(
-                PROCESS_QUERY_INFORMATION | PROCESS_VM_READ,
-                0,
-                pid,
-            )
-        };
+        let handle: HANDLE =
+            unsafe { OpenProcess(PROCESS_QUERY_INFORMATION | PROCESS_VM_READ, 0, pid) };
         if handle.is_null() {
             return None;
         }
