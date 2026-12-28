@@ -49,11 +49,9 @@ pub fn exe_file_name(path: &str) -> String {
 pub fn enumerate_processes() -> Vec<ProcessInfo> {
     use windows_sys::Win32::{
         Foundation::CloseHandle,
-        System::{
-            Diagnostics::ToolHelp::{
-                CreateToolhelp32Snapshot, PROCESSENTRY32W, Process32FirstW, Process32NextW,
-                TH32CS_SNAPPROCESS,
-            },
+        System::Diagnostics::ToolHelp::{
+            CreateToolhelp32Snapshot, PROCESSENTRY32W, Process32FirstW, Process32NextW,
+            TH32CS_SNAPPROCESS,
         },
     };
 
@@ -76,10 +74,8 @@ pub fn enumerate_processes() -> Vec<ProcessInfo> {
                 .take_while(|unit| **unit != 0)
                 .copied()
                 .collect();
-            let mut info = ProcessInfo::new(
-                entry.th32ProcessID,
-                String::from_utf16_lossy(&name_units),
-            );
+            let mut info =
+                ProcessInfo::new(entry.th32ProcessID, String::from_utf16_lossy(&name_units));
             info.thread_count = entry.cntThreads;
             enrich_process(&mut info);
             processes.push(info);
@@ -97,8 +93,8 @@ fn enrich_process(info: &mut ProcessInfo) {
         System::{
             ProcessStatus::{GetProcessIoCounters, IO_COUNTERS},
             Threading::{
-                GetProcessTimes, OpenProcess, QueryFullProcessImageNameW,
-                PROCESS_QUERY_INFORMATION, PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_VM_READ,
+                GetProcessTimes, OpenProcess, PROCESS_QUERY_INFORMATION,
+                PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_VM_READ, QueryFullProcessImageNameW,
             },
         },
     };
@@ -126,14 +122,25 @@ fn enrich_process(info: &mut ProcessInfo) {
         let access = PROCESS_QUERY_INFORMATION | PROCESS_VM_READ;
         let handle = OpenProcess(access, 0, info.pid);
         if !handle.is_null() {
-            let mut creation = FILETIME { dwLowDateTime: 0, dwHighDateTime: 0 };
-            let mut exit = FILETIME { dwLowDateTime: 0, dwHighDateTime: 0 };
-            let mut kernel = FILETIME { dwLowDateTime: 0, dwHighDateTime: 0 };
-            let mut user = FILETIME { dwLowDateTime: 0, dwHighDateTime: 0 };
+            let mut creation = FILETIME {
+                dwLowDateTime: 0,
+                dwHighDateTime: 0,
+            };
+            let mut exit = FILETIME {
+                dwLowDateTime: 0,
+                dwHighDateTime: 0,
+            };
+            let mut kernel = FILETIME {
+                dwLowDateTime: 0,
+                dwHighDateTime: 0,
+            };
+            let mut user = FILETIME {
+                dwLowDateTime: 0,
+                dwHighDateTime: 0,
+            };
             if GetProcessTimes(handle, &mut creation, &mut exit, &mut kernel, &mut user) != 0 {
-                let combine = |t: &FILETIME| {
-                    (u64::from(t.dwHighDateTime) << 32) | u64::from(t.dwLowDateTime)
-                };
+                let combine =
+                    |t: &FILETIME| (u64::from(t.dwHighDateTime) << 32) | u64::from(t.dwLowDateTime);
                 info.cpu_time_100ns = combine(&kernel).saturating_add(combine(&user));
             }
             let mut counters: IO_COUNTERS = std::mem::zeroed();

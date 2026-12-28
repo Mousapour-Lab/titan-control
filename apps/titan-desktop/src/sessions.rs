@@ -62,10 +62,7 @@ fn game_exe_file_names(game: &GameEntry) -> Vec<String> {
 /// An exact normalized exe-path match beats a file-name match. Name-only
 /// matches are case-insensitive and use the snapshot exe name when the
 /// full path could not be read. Returns a clone of the library entry.
-pub fn detect_running_game(
-    games: &[GameEntry],
-    processes: &[ProcessInfo],
-) -> Option<GameEntry> {
+pub fn detect_running_game(games: &[GameEntry], processes: &[ProcessInfo]) -> Option<GameEntry> {
     // Pass 1: exact paths.
     for game in games {
         let keys = game_exe_keys(game);
@@ -97,9 +94,7 @@ pub fn detect_running_game(
             } else {
                 process.name.clone()
             };
-            if !process_name.is_empty()
-                && names.contains(&process_name.to_ascii_lowercase())
-            {
+            if !process_name.is_empty() && names.contains(&process_name.to_ascii_lowercase()) {
                 return Some(game.clone());
             }
         }
@@ -163,8 +158,9 @@ impl SessionTracker {
     fn finish_active(&mut self, ended_at_unix: i64) {
         if let Some(mut session) = self.active.take() {
             session.ended_at_unix = Some(ended_at_unix.max(session.started_at_unix));
-            session.last_seen_at_unix =
-                session.last_seen_at_unix.max(session.ended_at_unix.unwrap());
+            session.last_seen_at_unix = session
+                .last_seen_at_unix
+                .max(session.ended_at_unix.unwrap());
             self.history.push(session);
         }
     }
@@ -369,11 +365,7 @@ mod tests {
         let games = vec![steam_game(), indie_game()];
         let by_path = detect_running_game(
             &games,
-            &[process(
-                10,
-                "CS2.EXE",
-                Some("d:/steamlibrary/CS2/cs2.exe"),
-            )],
+            &[process(10, "CS2.EXE", Some("d:/steamlibrary/CS2/cs2.exe"))],
         );
         assert_eq!(by_path.map(|g| g.name), Some("Counter-Strike 2".to_owned()));
 
@@ -410,10 +402,7 @@ mod tests {
     fn session_state_machine_start_continue_end() {
         let mut tracker = SessionTracker::new();
         let game = steam_game();
-        assert_eq!(
-            tracker.observe(None, 1_000),
-            SessionTransition::None
-        );
+        assert_eq!(tracker.observe(None, 1_000), SessionTransition::None);
         assert_eq!(
             tracker.observe(Some(&game), 1_000),
             SessionTransition::Started("steam:730".to_owned())
@@ -467,7 +456,13 @@ mod tests {
         assert_eq!(summary.session_count, 2);
         assert_eq!(summary.last_started_at_unix, Some(1_000));
         assert!(!summary.running);
-        assert_eq!(tracker.last_session_for("steam:730").unwrap().duration_secs(), 300);
+        assert_eq!(
+            tracker
+                .last_session_for("steam:730")
+                .unwrap()
+                .duration_secs(),
+            300
+        );
     }
 
     #[test]
@@ -538,7 +533,10 @@ mod tests {
         save_sessions(&path, &tracker).expect("sessions save");
 
         let mut loaded = load_sessions(&path).expect("sessions load");
-        assert!(loaded.active().is_some(), "open session survives the reload");
+        assert!(
+            loaded.active().is_some(),
+            "open session survives the reload"
+        );
         assert!(loaded.recover_open_session());
         assert_eq!(loaded.total_secs_for("steam:730"), 600 + 900);
         assert!(loaded.history.iter().any(|s| s.recovered));

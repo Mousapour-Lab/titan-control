@@ -417,12 +417,7 @@ fn install_panic_hook(log_path: std::path::PathBuf) {
 
 /// Pushes the current library rows into the Gaming page models, including
 /// per-game total playtime and the running marker (ticket 04, R4).
-fn refresh_gaming_ui(
-    ui: &MainWindow,
-    games: &[GameEntry],
-    tracker: &SessionTracker,
-    status: &str,
-) {
+fn refresh_gaming_ui(ui: &MainWindow, games: &[GameEntry], tracker: &SessionTracker, status: &str) {
     let names: Vec<String> = games.iter().map(|game| game.name.clone()).collect();
     let details: Vec<String> = games
         .iter()
