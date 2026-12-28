@@ -313,7 +313,13 @@ mod tests {
         ] {
             assert!(
                 matches!(
-                    decide_close(&proc, &BTreeMap::new(), &no_protection(), SELF_PID, &Thresholds::default()),
+                    decide_close(
+                        &proc,
+                        &BTreeMap::new(),
+                        &no_protection(),
+                        SELF_PID,
+                        &Thresholds::default()
+                    ),
                     CloseDecision::Keep { .. }
                 ),
                 "{} must never close",
@@ -324,11 +330,23 @@ mod tests {
 
     #[test]
     fn antivirus_and_security_agents_are_never_selected() {
-        for exe in ["MsMpEng.exe", "avp.exe", "avastsvc.exe", "ekrnsvc.exe", "mbamservice.exe"] {
+        for exe in [
+            "MsMpEng.exe",
+            "avp.exe",
+            "avastsvc.exe",
+            "ekrnsvc.exe",
+            "mbamservice.exe",
+        ] {
             let proc = usage(200, exe, 999, Some(99.0));
             assert!(
                 matches!(
-                    decide_close(&proc, &BTreeMap::new(), &no_protection(), SELF_PID, &Thresholds::default()),
+                    decide_close(
+                        &proc,
+                        &BTreeMap::new(),
+                        &no_protection(),
+                        SELF_PID,
+                        &Thresholds::default()
+                    ),
                     CloseDecision::Keep { .. }
                 ),
                 "{exe} must never close"
@@ -340,12 +358,24 @@ mod tests {
     fn titan_itself_is_never_selected_by_pid_or_name() {
         let by_pid = usage(SELF_PID, "chrome.exe", 999, Some(99.0));
         assert!(matches!(
-            decide_close(&by_pid, &BTreeMap::new(), &no_protection(), SELF_PID, &Thresholds::default()),
+            decide_close(
+                &by_pid,
+                &BTreeMap::new(),
+                &no_protection(),
+                SELF_PID,
+                &Thresholds::default()
+            ),
             CloseDecision::Keep { .. }
         ));
         let by_name = usage(777, "titan-desktop.exe", 999, Some(99.0));
         assert!(matches!(
-            decide_close(&by_name, &BTreeMap::new(), &no_protection(), SELF_PID, &Thresholds::default()),
+            decide_close(
+                &by_name,
+                &BTreeMap::new(),
+                &no_protection(),
+                SELF_PID,
+                &Thresholds::default()
+            ),
             CloseDecision::Keep { .. }
         ));
     }
@@ -359,12 +389,24 @@ mod tests {
         protected.insert("chrome.exe".to_owned());
         let discord = usage(300, "Discord.exe", 999, Some(99.0));
         assert!(matches!(
-            decide_close(&discord, &BTreeMap::new(), &protected, SELF_PID, &Thresholds::default()),
+            decide_close(
+                &discord,
+                &BTreeMap::new(),
+                &protected,
+                SELF_PID,
+                &Thresholds::default()
+            ),
             CloseDecision::Keep { .. }
         ));
         let chrome = usage(301, "chrome.exe", 999, Some(99.0));
         assert!(matches!(
-            decide_close(&chrome, &BTreeMap::new(), &protected, SELF_PID, &Thresholds::default()),
+            decide_close(
+                &chrome,
+                &BTreeMap::new(),
+                &protected,
+                SELF_PID,
+                &Thresholds::default()
+            ),
             CloseDecision::Keep { .. }
         ));
     }
@@ -372,24 +414,48 @@ mod tests {
     #[test]
     fn thresholds_gate_cpu_and_threads() {
         let busy_cpu = usage(400, "chrome.exe", 40, Some(25.0));
-        match decide_close(&busy_cpu, &BTreeMap::new(), &no_protection(), SELF_PID, &Thresholds::default()) {
+        match decide_close(
+            &busy_cpu,
+            &BTreeMap::new(),
+            &no_protection(),
+            SELF_PID,
+            &Thresholds::default(),
+        ) {
             CloseDecision::Close { reason } => assert!(reason.contains("CPU")),
             other => panic!("expected close for busy CPU, got {other:?}"),
         }
         let many_threads = usage(401, "firefox.exe", 240, Some(2.0));
-        match decide_close(&many_threads, &BTreeMap::new(), &no_protection(), SELF_PID, &Thresholds::default()) {
+        match decide_close(
+            &many_threads,
+            &BTreeMap::new(),
+            &no_protection(),
+            SELF_PID,
+            &Thresholds::default(),
+        ) {
             CloseDecision::Close { reason } => assert!(reason.contains("threads")),
             other => panic!("expected close for thread flood, got {other:?}"),
         }
         let calm = usage(402, "chrome.exe", 40, Some(3.0));
         assert!(matches!(
-            decide_close(&calm, &BTreeMap::new(), &no_protection(), SELF_PID, &Thresholds::default()),
+            decide_close(
+                &calm,
+                &BTreeMap::new(),
+                &no_protection(),
+                SELF_PID,
+                &Thresholds::default()
+            ),
             CloseDecision::Keep { .. }
         ));
         // Unknown CPU falls back to the thread threshold only.
         let unknown_cpu_calm = usage(403, "chrome.exe", 40, None);
         assert!(matches!(
-            decide_close(&unknown_cpu_calm, &BTreeMap::new(), &no_protection(), SELF_PID, &Thresholds::default()),
+            decide_close(
+                &unknown_cpu_calm,
+                &BTreeMap::new(),
+                &no_protection(),
+                SELF_PID,
+                &Thresholds::default()
+            ),
             CloseDecision::Keep { .. }
         ));
     }
@@ -400,12 +466,24 @@ mod tests {
         enabled.insert("chrome.exe".to_owned(), false);
         let chrome = usage(500, "chrome.exe", 999, Some(99.0));
         assert!(matches!(
-            decide_close(&chrome, &enabled, &no_protection(), SELF_PID, &Thresholds::default()),
+            decide_close(
+                &chrome,
+                &enabled,
+                &no_protection(),
+                SELF_PID,
+                &Thresholds::default()
+            ),
             CloseDecision::Keep { .. }
         ));
         let notepad = usage(501, "notepad.exe", 999, Some(99.0));
         assert!(matches!(
-            decide_close(&notepad, &BTreeMap::new(), &no_protection(), SELF_PID, &Thresholds::default()),
+            decide_close(
+                &notepad,
+                &BTreeMap::new(),
+                &no_protection(),
+                SELF_PID,
+                &Thresholds::default()
+            ),
             CloseDecision::Keep { .. }
         ));
         // Other rules stay enabled by default.

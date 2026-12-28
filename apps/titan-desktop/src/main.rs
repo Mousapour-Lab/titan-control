@@ -3,9 +3,9 @@
 mod config;
 mod dns_bench;
 mod dns_ranking;
-mod gaming_mode;
 mod game_library;
 mod game_settings;
+mod gaming_mode;
 mod json;
 mod network_monitor;
 mod playtime;
@@ -259,9 +259,8 @@ fn main() -> Result<()> {
         std::rc::Rc::new(std::cell::RefCell::new(config.gaming_mode_enabled));
     let gaming_auto_state =
         std::rc::Rc::new(std::cell::RefCell::new(config.gaming_mode_auto_close));
-    let nuisance_enabled_state = std::rc::Rc::new(std::cell::RefCell::new(
-        config.nuisance_app_enabled.clone(),
-    ));
+    let nuisance_enabled_state =
+        std::rc::Rc::new(std::cell::RefCell::new(config.nuisance_app_enabled.clone()));
     let protected_apps_state = std::rc::Rc::new(std::cell::RefCell::new(
         config
             .gaming_mode_protected_apps
@@ -273,14 +272,14 @@ fn main() -> Result<()> {
                     .collect()
             }),
     ));
-    let gaming_candidates_state = std::rc::Rc::new(std::cell::RefCell::new(
-        Vec::<gaming_mode::CloseCandidate>::new(),
-    ));
-    let gaming_closed_state =
-        std::rc::Rc::new(std::cell::RefCell::new(Vec::<String>::new()));
-    let cpu_prev_state = std::rc::Rc::new(std::cell::RefCell::new(
-        std::collections::HashMap::<u32, (u64, Instant)>::new(),
-    ));
+    let gaming_candidates_state = std::rc::Rc::new(std::cell::RefCell::new(Vec::<
+        gaming_mode::CloseCandidate,
+    >::new()));
+    let gaming_closed_state = std::rc::Rc::new(std::cell::RefCell::new(Vec::<String>::new()));
+    let cpu_prev_state = std::rc::Rc::new(std::cell::RefCell::new(std::collections::HashMap::<
+        u32,
+        (u64, Instant),
+    >::new()));
     let logical_cores = std::thread::available_parallelism()
         .map(|n| n.get() as u32)
         .unwrap_or(1);
@@ -299,9 +298,7 @@ fn main() -> Result<()> {
         }
         .into(),
     );
-    ui.set_candidates_text(
-        "No game running — candidates appear here during gameplay.".into(),
-    );
+    ui.set_candidates_text("No game running — candidates appear here during gameplay.".into());
 
     let ignored_apps_state = std::rc::Rc::new(std::cell::RefCell::new(
         config
@@ -748,8 +745,7 @@ fn main() -> Result<()> {
                 list.retain(|existing| existing != &key);
             }
         }
-        gm_protected_config.gaming_mode_protected_apps =
-            Some(gm_protected_cb.borrow().clone());
+        gm_protected_config.gaming_mode_protected_apps = Some(gm_protected_cb.borrow().clone());
         if let Err(error) = gm_protected_config.save_to(&gm_protected_path) {
             warn!(%error, app = %name, "protected-apps preference could not be persisted");
         }
@@ -771,9 +767,7 @@ fn main() -> Result<()> {
         let candidates = close_candidates_state.borrow().clone();
         if candidates.is_empty() {
             if let Some(ui) = ui_weak.upgrade() {
-                ui.set_candidates_text(
-                    "No candidates above the thresholds right now.".into(),
-                );
+                ui.set_candidates_text("No candidates above the thresholds right now.".into());
             }
             return;
         }
