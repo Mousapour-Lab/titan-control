@@ -400,7 +400,9 @@ fn main() -> Result<()> {
     watcher_timer.stop();
     // Close any in-progress session cleanly so it is not mistaken for a
     // crash on the next start.
-    session_runtime.borrow_mut().finish_active_session(unix_now());
+    session_runtime
+        .borrow_mut()
+        .finish_active_session(unix_now());
     // Dropping the watcher timer drops its closure and the sampling worker.
     drop(watcher_timer);
     info!("application event loop ended");

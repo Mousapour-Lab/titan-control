@@ -111,8 +111,9 @@ impl SessionStore {
         let mut temp_name = path.as_os_str().to_owned();
         temp_name.push(format!(".{}.tmp", std::process::id()));
         let temp_path = std::path::PathBuf::from(temp_name);
-        std::fs::write(&temp_path, contents)
-            .map_err(|error| format!("could not write temporary sessions {temp_path:?}: {error}"))?;
+        std::fs::write(&temp_path, contents).map_err(|error| {
+            format!("could not write temporary sessions {temp_path:?}: {error}")
+        })?;
         std::fs::rename(&temp_path, path)
             .map_err(|error| format!("could not replace sessions at {path:?}: {error}"))?;
         Ok(())
@@ -168,12 +169,7 @@ impl SessionStore {
         self.sessions
             .iter()
             .filter(|session| session.game_key == game_key)
-            .max_by_key(|session| {
-                (
-                    session.effective_end_unix(),
-                    session.started_at_unix,
-                )
-            })
+            .max_by_key(|session| (session.effective_end_unix(), session.started_at_unix))
     }
 }
 
@@ -221,22 +217,15 @@ impl SessionTracker {
 
     /// Applies one observation. Same-game observations are continuations
     /// and produce no events.
-    pub fn observe(
-        &mut self,
-        running: Option<RunningGame>,
-        now_unix: i64,
-    ) -> Vec<SessionEvent> {
+    pub fn observe(&mut self, running: Option<RunningGame>, now_unix: i64) -> Vec<SessionEvent> {
         let mut events = Vec::new();
         let running_key = running.as_ref().map(|game| game.key.clone());
 
         let previous_key = self.active.as_ref().map(|active| active.key.clone());
         if previous_key.is_some() && previous_key != running_key {
             let finished = self.active.take().expect("active checked above");
-            let mut record = SessionRecord::new_open(
-                finished.key,
-                finished.title,
-                finished.started_at_unix,
-            );
+            let mut record =
+                SessionRecord::new_open(finished.key, finished.title, finished.started_at_unix);
             record.close(now_unix, false);
             events.push(SessionEvent::Ended(record));
         }
@@ -306,10 +295,7 @@ fn game_match_score(game: &GameEntry, processes: &[ProcessSnapshotInfo]) -> u8 {
     if known_names.is_empty() {
         return 0;
     }
-    let exe_key = game
-        .executable_path
-        .as_deref()
-        .map(normalize_path_key);
+    let exe_key = game.executable_path.as_deref().map(normalize_path_key);
     let install_dir_key = game.install_dir.as_deref().map(normalize_path_key);
 
     let mut best = 0u8;
@@ -336,7 +322,7 @@ fn game_match_score(game: &GameEntry, processes: &[ProcessSnapshotInfo]) -> u8 {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::games::{GameSource, GameKind};
+    use crate::games::{GameKind, GameSource};
 
     fn running(key: &str, title: &str) -> Option<RunningGame> {
         Some(RunningGame {
@@ -364,9 +350,20 @@ mod tests {
         }
 
         // Continuation: same game still running at later ticks -> no events.
-        assert!(tracker.observe(running("steam:570", "Cool Game"), 260).is_empty());
-        assert!(tracker.observe(running("steam:570", "Cool Game"), 320).is_empty());
-        assert_eq!(tracker.active().expect("session active").started_at_unix, 200);
+        assert!(
+            tracker
+                .observe(running("steam:570", "Cool Game"), 260)
+                .is_empty()
+        );
+        assert!(
+            tracker
+                .observe(running("steam:570", "Cool Game"), 320)
+                .is_empty()
+        );
+        assert_eq!(
+            tracker.active().expect("session active").started_at_unix,
+            200
+        );
     }
 
     #[test]
@@ -418,8 +415,12 @@ mod tests {
     #[test]
     fn store_totals_sum_completed_sessions_per_game() {
         let mut store = SessionStore::default();
-        store.sessions.push(closed("steam:570", "Cool Game", 0, 3600));
-        store.sessions.push(closed("steam:570", "Cool Game", 10_000, 10_600));
+        store
+            .sessions
+            .push(closed("steam:570", "Cool Game", 0, 3600));
+        store
+            .sessions
+            .push(closed("steam:570", "Cool Game", 10_000, 10_600));
         store.sessions.push(closed("steam:730", "Other", 0, 900));
         assert_eq!(store.total_secs_for("steam:570"), 4200);
         assert_eq!(store.total_secs_for("steam:730"), 900);
@@ -430,8 +431,12 @@ mod tests {
     fn store_last_for_picks_the_most_recently_ended_session() {
         let mut store = SessionStore::default();
         // Inserted out of chronological order on purpose.
-        store.sessions.push(closed("steam:570", "Cool Game", 5_000, 5_600));
-        store.sessions.push(closed("steam:570", "Cool Game", 1_000, 4_600));
+        store
+            .sessions
+            .push(closed("steam:570", "Cool Game", 5_000, 5_600));
+        store
+            .sessions
+            .push(closed("steam:570", "Cool Game", 1_000, 4_600));
         store.sessions.push(closed("steam:730", "Other", 0, 99_999));
         let last = store.last_for("steam:570").expect("a session exists");
         assert_eq!(last.started_at_unix, 5_000);
@@ -491,7 +496,9 @@ mod tests {
         let path = dir.join("sessions.json");
 
         let mut store = SessionStore::default();
-        store.sessions.push(closed("steam:570", "Cool Game", 100, 4600));
+        store
+            .sessions
+            .push(closed("steam:570", "Cool Game", 100, 4600));
         store.begin(SessionRecord::new_open(
             "exe:c:\\games\\other\\other.exe".to_owned(),
             "Other".to_owned(),
@@ -499,7 +506,11 @@ mod tests {
         ));
         store.heartbeat(50_120);
 
-        assert_eq!(SessionStore::load(&path), SessionStore::default(), "missing -> empty");
+        assert_eq!(
+            SessionStore::load(&path),
+            SessionStore::default(),
+            "missing -> empty"
+        );
         store.save(&path).expect("store saves");
         let loaded = SessionStore::load(&path);
         assert_eq!(loaded, store);
@@ -524,7 +535,11 @@ mod tests {
     }
 
     fn exe_game() -> GameEntry {
-        GameEntry::from_exe("Other", "C:\\Games\\Other\\other.exe", GameSource::UserFolder)
+        GameEntry::from_exe(
+            "Other",
+            "C:\\Games\\Other\\other.exe",
+            GameSource::UserFolder,
+        )
     }
 
     fn process(exe_path: &str) -> ProcessSnapshotInfo {
@@ -572,10 +587,12 @@ mod tests {
         ];
         assert!(match_running_game(&processes, &library).is_none());
         assert!(match_running_game(&[], &library).is_none());
-        assert!(GameKind::Exe {
-            path: "C:\\Games\\Other\\other.exe".to_owned()
-        }
-        .executable_path()
-        .is_some());
+        assert!(
+            GameKind::Exe {
+                path: "C:\\Games\\Other\\other.exe".to_owned()
+            }
+            .executable_path()
+            .is_some()
+        );
     }
 }
