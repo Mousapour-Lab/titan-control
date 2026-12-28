@@ -266,6 +266,9 @@ fn requirements_text_to_lines(text: &str) -> Vec<String> {
                 in_tag = true;
                 // Block-ish tags become line breaks.
                 let tag: String = chars.by_ref().take_while(|c| *c != '>').collect();
+                // `take_while` consumes the closing `>` as its first
+                // failing element, so the tag is already over here.
+                in_tag = false;
                 let tag_lower = tag.to_lowercase();
                 // Only block boundaries become newlines: `<br>` and the
                 // closing list/item tags. Inline closers like
