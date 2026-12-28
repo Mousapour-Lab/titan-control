@@ -1,6 +1,8 @@
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 
 mod config;
+mod dns_bench;
+mod dns_ranking;
 mod provider;
 mod providers;
 mod scheduler;
