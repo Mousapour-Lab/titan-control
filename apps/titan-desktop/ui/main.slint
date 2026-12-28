@@ -1,4 +1,4 @@
-import { LineEdit } from "std-widgets.slint";
+import { LineEdit, ListView } from "std-widgets.slint";
 
 // TITAN Control — redesigned application shell and pages.
 //
@@ -944,7 +944,7 @@ component GamingPage inherits Rectangle {
     in property <string> suggestion-reasons: "No requirements have been loaded for this game yet.";
     in property <int> suggestion-kind: 0;
     in property <string> playtime-summary: "No play sessions recorded yet.";
-    in property <string> folder-input: "";
+    in-out property <string> folder-input: "";
     in property <[NuisanceRow]> nuisance-rows;
     in property <string> gaming-mode-summary: "Gaming mode is idle. It activates while a library game runs.";
     in property <bool> gaming-auto-close: false;
@@ -1047,7 +1047,7 @@ component GamingPage inherits Rectangle {
                             horizontal-stretch: 1;
                             height: 32px;
                             text <=> root.folder-input;
-                            placeholder-text: "C:\Games — folder to scan for executables";
+                            placeholder-text: "C:\\Games — folder to scan for executables";
                         }
                         ActionButton {
                             label: "Add folder";
@@ -2244,7 +2244,7 @@ export component MainWindow inherits Window {
                         suggestion-reasons: root.suggestion-reasons;
                         suggestion-kind: root.suggestion-kind;
                         playtime-summary: root.playtime-summary;
-                        folder-input: root.folder-input;
+                        folder-input <=> root.folder-input;
                         nuisance-rows: root.nuisance-rows;
                         gaming-mode-summary: root.gaming-mode-summary;
                         gaming-auto-close: root.gaming-auto-close;
