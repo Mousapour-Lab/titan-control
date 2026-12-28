@@ -194,8 +194,7 @@ fn main() -> Result<()> {
         let scanned = games::scan_library(&rescan_roots);
         let count = scanned.len();
         if let Some(path) = rescan_cache_path.as_deref() {
-            if let Err(error) =
-                games::save_library_cache(path, &scanned, games::now_unix_seconds())
+            if let Err(error) = games::save_library_cache(path, &scanned, games::now_unix_seconds())
             {
                 warn!(%error, "could not persist rescanned game library");
             }

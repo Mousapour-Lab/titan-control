@@ -542,7 +542,10 @@ fn executable_candidates_in(dir: &Path) -> Vec<PathBuf> {
     if let Ok(read_dir) = fs::read_dir(dir) {
         for entry in read_dir.flatten() {
             let path = entry.path();
-            if path.extension().is_some_and(|ext| ext.eq_ignore_ascii_case("exe")) {
+            if path
+                .extension()
+                .is_some_and(|ext| ext.eq_ignore_ascii_case("exe"))
+            {
                 let size = entry.metadata().map(|m| m.len()).unwrap_or(0);
                 entries.push((path.display().to_string(), size));
             }
@@ -645,7 +648,10 @@ pub fn acceptable_uninstall_entry(display_name: &str, exe_hint: &str) -> bool {
     if name.is_empty() {
         return false;
     }
-    if RUNTIME_NAME_MARKERS.iter().any(|marker| name.contains(marker)) {
+    if RUNTIME_NAME_MARKERS
+        .iter()
+        .any(|marker| name.contains(marker))
+    {
         return false;
     }
     let hint = exe_hint.trim().trim_matches('"').to_ascii_lowercase();
@@ -656,7 +662,11 @@ pub fn acceptable_uninstall_entry(display_name: &str, exe_hint: &str) -> bool {
 pub fn clean_exe_hint(raw: &str) -> String {
     let trimmed = raw.trim();
     let without_index = match trimmed.rfind(',') {
-        Some(index) if trimmed[index + 1..].chars().all(|c| c.is_ascii_digit() || c == '-') => {
+        Some(index)
+            if trimmed[index + 1..]
+                .chars()
+                .all(|c| c.is_ascii_digit() || c == '-') =>
+        {
             &trimmed[..index]
         }
         _ => trimmed,
@@ -698,9 +708,9 @@ pub fn default_scan_roots(user_folders: &[String]) -> ScanRoots {
             }
         }
         if let Some(appdata) = std::env::var_os("APPDATA") {
-            roots.start_menu_dirs.push(
-                PathBuf::from(appdata).join("Microsoft\\Windows\\Start Menu\\Programs"),
-            );
+            roots
+                .start_menu_dirs
+                .push(PathBuf::from(appdata).join("Microsoft\\Windows\\Start Menu\\Programs"));
         }
         if let Some(program_data) = std::env::var_os("ProgramData") {
             roots
@@ -745,9 +755,7 @@ fn scan_steam_install(install: &Path, games: &mut Vec<GameEntry>) {
             let is_manifest = manifest_path
                 .file_name()
                 .and_then(|name| name.to_str())
-                .is_some_and(|name| {
-                    name.starts_with("appmanifest_") && name.ends_with(".acf")
-                });
+                .is_some_and(|name| name.starts_with("appmanifest_") && name.ends_with(".acf"));
             if !is_manifest {
                 continue;
             }
@@ -758,13 +766,14 @@ fn scan_steam_install(install: &Path, games: &mut Vec<GameEntry>) {
                 debug!(manifest = %manifest_path.display(), "skipping unparsable appmanifest");
                 continue;
             };
-            let install_dir = apps_dir
-                .join("common")
-                .join(if manifest.install_dir_name.is_empty() {
-                    manifest.name.clone()
-                } else {
-                    manifest.install_dir_name
-                });
+            let install_dir =
+                apps_dir
+                    .join("common")
+                    .join(if manifest.install_dir_name.is_empty() {
+                        manifest.name.clone()
+                    } else {
+                        manifest.install_dir_name
+                    });
             let candidates = executable_candidates_in(&install_dir);
             let name = if manifest.name.is_empty() {
                 install_dir
@@ -792,7 +801,10 @@ fn scan_start_menu_dir(dir: &Path, depth: usize, games: &mut Vec<GameEntry>) {
     for path in sorted_read_dir(dir) {
         if path.is_dir() {
             scan_start_menu_dir(&path, depth + 1, games);
-        } else if path.extension().is_some_and(|ext| ext.eq_ignore_ascii_case("lnk")) {
+        } else if path
+            .extension()
+            .is_some_and(|ext| ext.eq_ignore_ascii_case("lnk"))
+        {
             let Ok(bytes) = fs::read(&path) else {
                 continue;
             };
@@ -823,7 +835,9 @@ fn scan_user_folder(folder: &Path, depth: usize, games: &mut Vec<GameEntry>) {
     for path in sorted_read_dir(folder) {
         if path.is_dir() {
             scan_user_folder(&path, depth + 1, games);
-        } else if path.extension().is_some_and(|ext| ext.eq_ignore_ascii_case("exe"))
+        } else if path
+            .extension()
+            .is_some_and(|ext| ext.eq_ignore_ascii_case("exe"))
             && !path
                 .file_stem()
                 .and_then(|stem| stem.to_str())
@@ -873,7 +887,7 @@ fn wide_null(text: &str) -> Vec<u16> {
 
 #[cfg(target_os = "windows")]
 fn reg_open(root: isize, subkey: &str) -> Option<windows_sys::Win32::Foundation::HANDLE> {
-    use windows_sys::Win32::System::Registry::{RegOpenKeyExW, KEY_READ};
+    use windows_sys::Win32::System::Registry::{KEY_READ, RegOpenKeyExW};
     let mut handle: windows_sys::Win32::Foundation::HANDLE = std::ptr::null_mut();
     let subkey_wide = wide_null(subkey);
     // SAFETY: all pointers are valid for the call duration; handle is only
@@ -891,11 +905,7 @@ fn reg_open(root: isize, subkey: &str) -> Option<windows_sys::Win32::Foundation:
 }
 
 #[cfg(target_os = "windows")]
-fn reg_read_string_value(
-    root: isize,
-    subkey: &str,
-    value_name: &str,
-) -> Option<String> {
+fn reg_read_string_value(root: isize, subkey: &str, value_name: &str) -> Option<String> {
     use windows_sys::Win32::System::Registry::{RegCloseKey, RegQueryValueExW};
     let handle = reg_open(root, subkey)?;
     let result = (|| {
@@ -947,7 +957,7 @@ fn windows_steam_path() -> Option<String> {
 #[cfg(target_os = "windows")]
 fn scan_uninstall_registry() -> Vec<GameEntry> {
     use windows_sys::Win32::System::Registry::{
-        RegCloseKey, RegEnumKeyExW, HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE,
+        HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE, RegCloseKey, RegEnumKeyExW,
     };
     const UNINSTALL_PATHS: &[(isize, &str, bool)] = &[
         (
@@ -999,9 +1009,9 @@ fn scan_uninstall_registry() -> Vec<GameEntry> {
                 continue;
             };
             // SystemComponent == 1 marks OS components, not games.
-            if reg_read_string_value(root, &full_path, "SystemComponent").is_some_and(|v| {
-                v.chars().next().is_some_and(|c| c == '\x01')
-            }) {
+            if reg_read_string_value(root, &full_path, "SystemComponent")
+                .is_some_and(|v| v.chars().next().is_some_and(|c| c == '\x01'))
+            {
                 continue;
             }
             let display_icon =
@@ -1093,10 +1103,7 @@ pub fn library_cache_path() -> Option<PathBuf> {
 
 /// Loads the cached library when present; otherwise scans, caches, and
 /// returns the fresh result. Returns `(games, from_cache)`.
-pub fn library_or_cache(
-    cache_path: Option<&Path>,
-    roots: &ScanRoots,
-) -> (Vec<GameEntry>, bool) {
+pub fn library_or_cache(cache_path: Option<&Path>, roots: &ScanRoots) -> (Vec<GameEntry>, bool) {
     if let Some(path) = cache_path {
         if let Some(cache) = load_library_cache(path) {
             debug!(
@@ -1163,10 +1170,7 @@ mod tests {
         let manifest = parse_app_manifest(APP_MANIFEST).expect("fixture must parse");
         assert_eq!(manifest.appid, 730);
         assert_eq!(manifest.name, "Counter-Strike 2");
-        assert_eq!(
-            manifest.install_dir_name,
-            "Counter-Strike Global Offensive"
-        );
+        assert_eq!(manifest.install_dir_name, "Counter-Strike Global Offensive");
     }
 
     #[test]
@@ -1272,7 +1276,11 @@ mod tests {
         assert!(plan.program.ends_with("indie.exe"));
         assert_eq!(
             plan.working_dir,
-            exe.exe_path.as_ref().unwrap().parent().map(Path::to_path_buf)
+            exe.exe_path
+                .as_ref()
+                .unwrap()
+                .parent()
+                .map(Path::to_path_buf)
         );
         assert!(!plan.via_shell_open);
 
@@ -1301,7 +1309,11 @@ mod tests {
         ];
         assert_eq!(
             rank_executable_candidates(&entries),
-            vec!["game.exe".to_owned(), "redist.exe".to_owned(), "helper.exe".to_owned()]
+            vec![
+                "game.exe".to_owned(),
+                "redist.exe".to_owned(),
+                "helper.exe".to_owned()
+            ]
         );
         assert!(executable_stem_ignored("Uninstall"));
         assert!(!executable_stem_ignored("game"));
