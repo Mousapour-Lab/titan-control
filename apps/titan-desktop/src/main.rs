@@ -1,6 +1,7 @@
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 
 mod config;
+mod gaming_mode;
 mod game_library;
 mod game_settings;
 mod json;
@@ -151,6 +152,54 @@ fn main() -> Result<()> {
             info!("open play sessions from the previous run were closed and marked recovered");
         }
     }
+
+    let gaming_enabled_state =
+        std::rc::Rc::new(std::cell::RefCell::new(config.gaming_mode_enabled));
+    let gaming_auto_state =
+        std::rc::Rc::new(std::cell::RefCell::new(config.gaming_mode_auto_close));
+    let nuisance_enabled_state = std::rc::Rc::new(std::cell::RefCell::new(
+        config.nuisance_app_enabled.clone(),
+    ));
+    let protected_apps_state = std::rc::Rc::new(std::cell::RefCell::new(
+        config
+            .gaming_mode_protected_apps
+            .clone()
+            .unwrap_or_else(|| {
+                gaming_mode::DEFAULT_PROTECTED_COMMS
+                    .iter()
+                    .map(|(exe, _)| (*exe).to_owned())
+                    .collect()
+            }),
+    ));
+    let gaming_candidates_state = std::rc::Rc::new(std::cell::RefCell::new(
+        Vec::<gaming_mode::CloseCandidate>::new(),
+    ));
+    let gaming_closed_state =
+        std::rc::Rc::new(std::cell::RefCell::new(Vec::<String>::new()));
+    let cpu_prev_state = std::rc::Rc::new(std::cell::RefCell::new(
+        std::collections::HashMap::<u32, (u64, Instant)>::new(),
+    ));
+    let logical_cores = std::thread::available_parallelism()
+        .map(|n| n.get() as u32)
+        .unwrap_or(1);
+    ui.set_gaming_enabled(config.gaming_mode_enabled);
+    ui.set_gaming_auto_close(config.gaming_mode_auto_close);
+    refresh_gaming_lists(
+        &ui,
+        &nuisance_enabled_state.borrow(),
+        &protected_apps_state.borrow(),
+    );
+    ui.set_gaming_status(
+        if config.gaming_mode_enabled {
+            "Gaming mode on — candidates appear while a game runs above thresholds."
+        } else {
+            "Gaming mode is off."
+        }
+        .into(),
+    );
+    ui.set_candidates_text(
+        "No game running — candidates appear here during gameplay.".into(),
+    );
 
     let ignored_apps_state = std::rc::Rc::new(std::cell::RefCell::new(
         config
@@ -519,6 +568,171 @@ fn main() -> Result<()> {
         }
     });
 
+    let ui_weak = ui.as_weak();
+    let gm_enabled_cb = std::rc::Rc::clone(&gaming_enabled_state);
+    let mut gm_enabled_config = config.clone();
+    let gm_enabled_path = config_path.clone();
+    ui.on_set_gaming_enabled(move |enabled| {
+        *gm_enabled_cb.borrow_mut() = enabled;
+        gm_enabled_config.gaming_mode_enabled = enabled;
+        if let Err(error) = gm_enabled_config.save_to(&gm_enabled_path) {
+            warn!(%error, "gaming-mode preference could not be persisted");
+        }
+        info!(enabled, "gaming mode preference updated");
+        if let Some(ui) = ui_weak.upgrade() {
+            ui.set_gaming_enabled(enabled);
+            ui.set_gaming_status(
+                if enabled {
+                    "Gaming mode on — candidates appear while a game runs above thresholds."
+                } else {
+                    "Gaming mode is off."
+                }
+                .into(),
+            );
+        }
+    });
+
+    let ui_weak = ui.as_weak();
+    let gm_auto_cb = std::rc::Rc::clone(&gaming_auto_state);
+    let mut gm_auto_config = config.clone();
+    let gm_auto_path = config_path.clone();
+    ui.on_set_gaming_auto_close(move |auto| {
+        *gm_auto_cb.borrow_mut() = auto;
+        gm_auto_config.gaming_mode_auto_close = auto;
+        if let Err(error) = gm_auto_config.save_to(&gm_auto_path) {
+            warn!(%error, "gaming-mode auto-close preference could not be persisted");
+        }
+        info!(auto, "gaming mode auto-close preference updated");
+        if let Some(ui) = ui_weak.upgrade() {
+            ui.set_gaming_auto_close(auto);
+        }
+    });
+
+    let ui_weak = ui.as_weak();
+    let gm_nuisance_cb = std::rc::Rc::clone(&nuisance_enabled_state);
+    let gm_nuisance_protected = std::rc::Rc::clone(&protected_apps_state);
+    let mut gm_nuisance_config = config.clone();
+    let gm_nuisance_path = config_path.clone();
+    ui.on_toggle_nuisance(move |name: slint::SharedString, enabled: bool| {
+        let key = name.trim().to_lowercase();
+        gm_nuisance_cb.borrow_mut().insert(key, enabled);
+        gm_nuisance_config.nuisance_app_enabled = gm_nuisance_cb.borrow().clone();
+        if let Err(error) = gm_nuisance_config.save_to(&gm_nuisance_path) {
+            warn!(%error, app = %name, "nuisance rule preference could not be persisted");
+        }
+        if let Some(ui) = ui_weak.upgrade() {
+            refresh_gaming_lists(
+                &ui,
+                &gm_nuisance_cb.borrow(),
+                &gm_nuisance_protected.borrow(),
+            );
+        }
+    });
+
+    let ui_weak = ui.as_weak();
+    let gm_protected_cb = std::rc::Rc::clone(&protected_apps_state);
+    let gm_protected_nuisance = std::rc::Rc::clone(&nuisance_enabled_state);
+    let mut gm_protected_config = config.clone();
+    let gm_protected_path = config_path.clone();
+    ui.on_toggle_protected(move |name: slint::SharedString, protected: bool| {
+        let key = name.trim().to_lowercase();
+        {
+            let mut list = gm_protected_cb.borrow_mut();
+            if protected {
+                if !list.contains(&key) {
+                    list.push(key.clone());
+                }
+            } else {
+                list.retain(|existing| existing != &key);
+            }
+        }
+        gm_protected_config.gaming_mode_protected_apps =
+            Some(gm_protected_cb.borrow().clone());
+        if let Err(error) = gm_protected_config.save_to(&gm_protected_path) {
+            warn!(%error, app = %name, "protected-apps preference could not be persisted");
+        }
+        if let Some(ui) = ui_weak.upgrade() {
+            refresh_gaming_lists(
+                &ui,
+                &gm_protected_nuisance.borrow(),
+                &gm_protected_cb.borrow(),
+            );
+        }
+    });
+
+    let ui_weak = ui.as_weak();
+    let close_candidates_state = std::rc::Rc::clone(&gaming_candidates_state);
+    let close_closed_state = std::rc::Rc::clone(&gaming_closed_state);
+    let close_enabled_map = std::rc::Rc::clone(&nuisance_enabled_state);
+    let close_protected = std::rc::Rc::clone(&protected_apps_state);
+    ui.on_close_candidates(move || {
+        let candidates = close_candidates_state.borrow().clone();
+        if candidates.is_empty() {
+            if let Some(ui) = ui_weak.upgrade() {
+                ui.set_candidates_text(
+                    "No candidates above the thresholds right now.".into(),
+                );
+            }
+            return;
+        }
+        // Re-validate against a fresh snapshot before acting: the
+        // process must still exist, still be the same executable, and
+        // still pass every safety check in decide_close.
+        let fresh = processes::list_running_processes();
+        let enabled = close_enabled_map.borrow().clone();
+        let protected_set: std::collections::HashSet<String> =
+            close_protected.borrow().iter().cloned().collect();
+        let thresholds = gaming_mode::Thresholds::default();
+        let self_pid = std::process::id();
+        let mut closed_names: Vec<String> = Vec::new();
+        for candidate in &candidates {
+            let Some(current) = fresh
+                .iter()
+                .find(|p| p.pid == candidate.usage.pid && p.exe_name == candidate.usage.exe_name)
+            else {
+                continue;
+            };
+            let mut usage = candidate.usage.clone();
+            usage.thread_count = current.thread_count;
+            if matches!(
+                gaming_mode::decide_close(&usage, &enabled, &protected_set, self_pid, &thresholds),
+                gaming_mode::CloseDecision::Close { .. }
+            ) && processes::terminate_process(usage.pid)
+            {
+                closed_names.push(usage.exe_name.clone());
+            }
+        }
+        close_candidates_state.borrow_mut().clear();
+        if !closed_names.is_empty() {
+            info!(closed = %closed_names.join(","), "gaming mode closed listed nuisance apps");
+            close_closed_state
+                .borrow_mut()
+                .extend(closed_names.iter().cloned());
+        }
+        if let Some(ui) = ui_weak.upgrade() {
+            ui.set_candidates_text(
+                if closed_names.is_empty() {
+                    "No listed app still qualifies — nothing was closed."
+                } else {
+                    "Closed just now (see below)."
+                }
+                .into(),
+            );
+            let closed_list = close_closed_state.borrow();
+            ui.set_closed_text(
+                if closed_list.is_empty() {
+                    String::new()
+                } else {
+                    format!(
+                        "Closed during this gaming session (not restarted automatically): {}",
+                        closed_list.join(", ")
+                    )
+                }
+                .into(),
+            );
+        }
+    });
+
     let (latest_snapshot, worker) = SamplingWorker::start(SamplingMode::Normal)
         .context("failed to start bounded telemetry worker")?;
     let worker = std::rc::Rc::new(worker);
@@ -531,6 +745,14 @@ fn main() -> Result<()> {
     let timer_scan_in_flight = std::rc::Rc::clone(&scan_in_flight);
     let timer_tracker = std::rc::Rc::clone(&tracker_state);
     let timer_suggestions = std::rc::Rc::clone(&suggestions_state);
+    let timer_gaming_enabled = std::rc::Rc::clone(&gaming_enabled_state);
+    let timer_gaming_auto = std::rc::Rc::clone(&gaming_auto_state);
+    let timer_nuisance_enabled = std::rc::Rc::clone(&nuisance_enabled_state);
+    let timer_protected_apps = std::rc::Rc::clone(&protected_apps_state);
+    let timer_gaming_candidates = std::rc::Rc::clone(&gaming_candidates_state);
+    let timer_gaming_closed = std::rc::Rc::clone(&gaming_closed_state);
+    let timer_cpu_prev = std::rc::Rc::clone(&cpu_prev_state);
+    let timer_cores = logical_cores;
     let timer_ignored_apps = std::rc::Rc::clone(&ignored_apps_state);
     let timer_network_rows = std::rc::Rc::clone(&network_rows_state);
     let timer_network_game = std::rc::Rc::clone(&network_game_state);
@@ -658,6 +880,20 @@ fn main() -> Result<()> {
                 }
                 playtime::ObserveOutcome::Unchanged | playtime::ObserveOutcome::Heartbeat => {}
             }
+            match &outcome {
+                playtime::ObserveOutcome::Started { .. }
+                | playtime::ObserveOutcome::Switched { .. } => {
+                    // A new gaming session starts with a clean closed list.
+                    timer_gaming_closed.borrow_mut().clear();
+                    timer_gaming_candidates.borrow_mut().clear();
+                    timer_cpu_prev.borrow_mut().clear();
+                }
+                playtime::ObserveOutcome::Ended { .. } => {
+                    timer_gaming_candidates.borrow_mut().clear();
+                    timer_cpu_prev.borrow_mut().clear();
+                }
+                playtime::ObserveOutcome::Unchanged | playtime::ObserveOutcome::Heartbeat => {}
+            }
             let persist_now = !matches!(
                 outcome,
                 playtime::ObserveOutcome::Unchanged | playtime::ObserveOutcome::Heartbeat
@@ -719,6 +955,145 @@ fn main() -> Result<()> {
                         timer_network_game.borrow().as_ref(),
                         &timer_ignored_apps.borrow(),
                     );
+                }
+            }
+            // Ticket 18: gaming-mode nuisance evaluation, only while
+            // a game runs (R3: list first unless auto-close is on).
+            {
+                let gaming_on = *timer_gaming_enabled.borrow();
+                let playing = timer_tracker.borrow().currently_playing().is_some();
+                if gaming_on && playing {
+                    let self_pid = std::process::id();
+                    let thresholds = gaming_mode::Thresholds::default();
+                    let mut usages: Vec<gaming_mode::ProcessUsage> = Vec::new();
+                    let mut next_prev: std::collections::HashMap<u32, (u64, Instant)> =
+                        std::collections::HashMap::new();
+                    for proc in &processes {
+                        if !gaming_mode::is_nuisance_exe(&proc.exe_name) {
+                            continue;
+                        }
+                        let ticks = processes::process_total_cpu_ticks(proc.pid);
+                        let cpu_percent = match ticks {
+                            Some(now_ticks) => {
+                                let prev = timer_cpu_prev.borrow().get(&proc.pid).cloned();
+                                match prev {
+                                    Some((prev_ticks, prev_at)) => {
+                                        gaming_mode::cpu_percent_between(
+                                            prev_ticks,
+                                            now_ticks,
+                                            prev_at.elapsed().as_secs_f64(),
+                                            timer_cores,
+                                        )
+                                    }
+                                    None => None,
+                                }
+                            }
+                            None => None,
+                        };
+                        if let Some(now_ticks) = ticks {
+                            next_prev.insert(proc.pid, (now_ticks, Instant::now()));
+                        }
+                        usages.push(gaming_mode::ProcessUsage {
+                            pid: proc.pid,
+                            exe_name: proc.exe_name.clone(),
+                            thread_count: proc.thread_count,
+                            cpu_percent,
+                        });
+                    }
+                    *timer_cpu_prev.borrow_mut() = next_prev;
+                    let enabled_map = timer_nuisance_enabled.borrow().clone();
+                    let protected_set: std::collections::HashSet<String> =
+                        timer_protected_apps.borrow().iter().cloned().collect();
+                    let mut candidates: Vec<gaming_mode::CloseCandidate> = Vec::new();
+                    for usage in &usages {
+                        if let gaming_mode::CloseDecision::Close { reason } =
+                            gaming_mode::decide_close(
+                                usage,
+                                &enabled_map,
+                                &protected_set,
+                                self_pid,
+                                &thresholds,
+                            )
+                        {
+                            candidates.push(gaming_mode::CloseCandidate {
+                                usage: usage.clone(),
+                                reason,
+                            });
+                        }
+                    }
+                    let mut candidate_lines: Vec<String> = candidates
+                        .iter()
+                        .map(|c| {
+                            format!(
+                                "{} (PID {}) — {}",
+                                c.usage.exe_name, c.usage.pid, c.reason
+                            )
+                        })
+                        .collect();
+                    if *timer_gaming_auto.borrow() && !candidates.is_empty() {
+                        let mut closed_now: Vec<String> = Vec::new();
+                        for candidate in &candidates {
+                            if processes::terminate_process(candidate.usage.pid) {
+                                closed_now.push(candidate.usage.exe_name.clone());
+                            }
+                        }
+                        if !closed_now.is_empty() {
+                            info!(closed = %closed_now.join(","), "gaming mode auto-closed nuisance apps");
+                            timer_gaming_closed
+                                .borrow_mut()
+                                .extend(closed_now.iter().cloned());
+                        }
+                        candidate_lines = vec![if closed_now.is_empty() {
+                            "Auto-close tried, but the OS refused to close the listed apps.".to_owned()
+                        } else {
+                            format!("Auto-close acted on: {}", closed_now.join(", "))
+                        }];
+                        candidates.clear();
+                    }
+                    *timer_gaming_candidates.borrow_mut() = candidates;
+                    if let Some(ui) = ui_weak.upgrade() {
+                        ui.set_gaming_status(
+                            "Gaming mode on — watching nuisance apps while you play.".into(),
+                        );
+                        ui.set_candidates_text(
+                            if candidate_lines.is_empty() {
+                                "Nothing above the CPU/thread thresholds right now.".to_owned()
+                            } else {
+                                candidate_lines.join("\n")
+                            }
+                            .into(),
+                        );
+                        let closed_list = timer_gaming_closed.borrow();
+                        ui.set_closed_text(
+                            if closed_list.is_empty() {
+                                String::new()
+                            } else {
+                                format!(
+                                    "Closed during this gaming session (not restarted automatically): {}",
+                                    closed_list.join(", ")
+                                )
+                            }
+                            .into(),
+                        );
+                    }
+                } else if let Some(ui) = ui_weak.upgrade() {
+                    ui.set_gaming_status(
+                        if gaming_on {
+                            "Gaming mode on — candidates appear while a game runs."
+                        } else {
+                            "Gaming mode is off."
+                        }
+                        .into(),
+                    );
+                    ui.set_candidates_text(
+                        if playing {
+                            "Gaming mode is off."
+                        } else {
+                            "No game running — candidates appear here during gameplay."
+                        }
+                        .into(),
+                    );
+                    timer_gaming_candidates.borrow_mut().clear();
                 }
             }
             if let Some(ui) = ui_weak.upgrade() {
@@ -1007,6 +1382,37 @@ fn format_gb_input(value: Option<f64>) -> String {
 /// Pushes the network-monitor model to the Network page. The ignore
 /// flag is recomputed from the live user list so toggles apply
 /// instantly without waiting for the next poll.
+/// Builds the nuisance/protected toggle lists for the Gaming page
+/// from the persisted maps (defaults applied for missing keys).
+fn refresh_gaming_lists(
+    ui: &MainWindow,
+    enabled: &std::collections::BTreeMap<String, bool>,
+    protected: &[String],
+) {
+    let nuisance: Vec<ToggleRow> = gaming_mode::DEFAULT_NUISANCE_RULES
+        .iter()
+        .map(|rule| ToggleRow {
+            id: rule.exe_name.into(),
+            name: rule.label.into(),
+            detail: rule.exe_name.into(),
+            checked: gaming_mode::rule_enabled(enabled, rule.exe_name),
+        })
+        .collect();
+    let protected_set: std::collections::HashSet<String> =
+        protected.iter().map(|n| n.to_lowercase()).collect();
+    let protected_rows: Vec<ToggleRow> = gaming_mode::DEFAULT_PROTECTED_COMMS
+        .iter()
+        .map(|(exe, label)| ToggleRow {
+            id: (*exe).into(),
+            name: (*label).into(),
+            detail: (*exe).into(),
+            checked: protected_set.contains(*exe),
+        })
+        .collect();
+    ui.set_nuisance_apps(slint::ModelRc::new(slint::VecModel::from(nuisance)));
+    ui.set_protected_apps(slint::ModelRc::new(slint::VecModel::from(protected_rows)));
+}
+
 fn refresh_network_ui(
     ui: &MainWindow,
     rows: &[network_monitor::VisibleApp],

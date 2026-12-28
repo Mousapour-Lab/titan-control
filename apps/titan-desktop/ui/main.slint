@@ -1016,6 +1016,57 @@ component GameRowCard inherits Surface {
     }
 }
 
+export struct ToggleRow {
+    id: string,
+    name: string,
+    detail: string,
+    checked: bool,
+}
+
+component CheckRowCard inherits Surface {
+    in property <string> row-id;
+    in property <string> name;
+    in property <string> detail;
+    in property <bool> checked: false;
+    callback toggled(string, bool);
+
+    preferred-height: 52px;
+    border-radius: ThemeTokens.radius-sm;
+
+    HorizontalLayout {
+        x: ThemeTokens.sp-md;
+        width: parent.width - 32px;
+        height: parent.height;
+        spacing: ThemeTokens.sp-sm;
+        alignment: center;
+
+        VerticalLayout {
+            vertical-stretch: 1;
+            spacing: 2px;
+
+            Text {
+                text: root.name;
+                color: ThemeTokens.text;
+                font-size: 13px;
+                font-weight: 600;
+                overflow: elide;
+            }
+
+            Text {
+                text: root.detail;
+                color: ThemeTokens.text-muted;
+                font-size: 11px;
+                overflow: elide;
+            }
+        }
+
+        ToggleSwitch {
+            checked: root.checked;
+            toggled(v) => { root.toggled(root.row-id, v); }
+        }
+    }
+}
+
 component GamingPage inherits Rectangle {
     in property <[GameRow]> games;
     in property <string> library-status: "Library not scanned yet.";
@@ -1031,6 +1082,18 @@ component GamingPage inherits Rectangle {
     callback select-game(string);
     callback suggest-game(string);
     callback save-manual-spec(string, string, string, string);
+    in-out property <bool> gaming-enabled: true;
+    in-out property <bool> gaming-auto-close: false;
+    in property <string> gaming-status: "";
+    in property <string> candidates-text: "";
+    in property <string> closed-text: "";
+    in property <[ToggleRow]> nuisance-apps;
+    in property <[ToggleRow]> protected-apps;
+    callback set-gaming-enabled(bool);
+    callback set-gaming-auto-close(bool);
+    callback toggle-nuisance(string, bool);
+    callback toggle-protected(string, bool);
+    callback close-candidates();
 
     ScrollView {
         x: 0px;
@@ -1219,6 +1282,144 @@ component GamingPage inherits Rectangle {
                         color: ThemeTokens.text-faint;
                         font-size: 11px;
                         wrap: word-wrap;
+                    }
+                }
+            }
+
+            Surface {
+                preferred-height: 302px;
+
+                VerticalLayout {
+                    x: ThemeTokens.sp-lg;
+                    y: ThemeTokens.sp-md;
+                    width: parent.width - 40px;
+                    spacing: ThemeTokens.sp-xs;
+
+                    HorizontalLayout {
+                        spacing: ThemeTokens.sp-sm;
+
+                        SectionLabel { text: "GAMING MODE"; }
+
+                        Rectangle { horizontal-stretch: 1; }
+
+                        Text {
+                            text: root.gaming-status;
+                            color: ThemeTokens.text-muted;
+                            font-size: 11px;
+                            overflow: elide;
+                        }
+                    }
+
+                    SettingRow {
+                        label: "Gaming mode";
+                        detail: "While a game runs, busy nuisance apps (browsers, OneDrive, Teams, sync tools) are listed. Windows system processes, antivirus, TITAN Control and protected chat apps are never touched.";
+                        checked: root.gaming-enabled;
+                        toggled(v) => { root.set-gaming-enabled(v); }
+                    }
+
+                    SettingRow {
+                        label: "Close automatically";
+                        detail: "Off (default): TITAN only lists offenders above the CPU/thread thresholds and waits for your click. On: they close without asking.";
+                        checked: root.gaming-auto-close;
+                        active: root.gaming-enabled;
+                        toggled(v) => { root.set-gaming-auto-close(v); }
+                    }
+
+                    HorizontalLayout {
+                        spacing: ThemeTokens.sp-sm;
+                        alignment: center;
+
+                        VerticalLayout {
+                            vertical-stretch: 1;
+                            spacing: 2px;
+
+                            SectionLabel { text: "CANDIDATES RIGHT NOW"; }
+
+                            Text {
+                                text: root.candidates-text;
+                                color: ThemeTokens.text-secondary;
+                                font-size: 12px;
+                                wrap: word-wrap;
+                                overflow: clip;
+                            }
+                        }
+
+                        SmallButton {
+                            width: 172px;
+                            label: "Close listed apps";
+                            clicked => { root.close-candidates(); }
+                        }
+                    }
+
+                    Text {
+                        text: root.closed-text;
+                        visible: root.closed-text != "";
+                        color: ThemeTokens.warning;
+                        font-size: 11px;
+                        wrap: word-wrap;
+                        overflow: clip;
+                    }
+                }
+            }
+
+            Surface {
+                preferred-height: 196px;
+
+                VerticalLayout {
+                    x: ThemeTokens.sp-lg;
+                    y: ThemeTokens.sp-md;
+                    width: parent.width - 40px;
+                    spacing: ThemeTokens.sp-xs;
+
+                    SectionLabel { text: "NUISANCE APPS (EACH CAN BE TURNED OFF)"; }
+
+                    ScrollView {
+                        width: parent.width;
+                        height: parent.height - 52px;
+
+                        VerticalLayout {
+                            width: parent.width;
+                            spacing: ThemeTokens.sp-xs;
+
+                            for app in root.nuisance-apps: CheckRowCard {
+                                row-id: app.id;
+                                name: app.name;
+                                detail: app.detail;
+                                checked: app.checked;
+                                toggled(id, v) => { root.toggle-nuisance(id, v); }
+                            }
+                        }
+                    }
+                }
+            }
+
+            Surface {
+                preferred-height: 196px;
+
+                VerticalLayout {
+                    x: ThemeTokens.sp-lg;
+                    y: ThemeTokens.sp-md;
+                    width: parent.width - 40px;
+                    spacing: ThemeTokens.sp-xs;
+
+                    SectionLabel { text: "PROTECTED COMMUNICATION APPS (NEVER CLOSED)"; }
+
+                    ScrollView {
+                        width: parent.width;
+                        height: parent.height - 52px;
+
+                        VerticalLayout {
+                            width: parent.width;
+                            spacing: ThemeTokens.sp-xs;
+
+                            for app in root.protected-apps: CheckRowCard {
+                                row-id: app.id;
+                                name: app.name;
+                                detail: app.detail;
+                                checked: app.checked;
+                                toggled(id, v) => { root.toggle-protected(id, v); }
+                            }
+                        }
                     }
                 }
             }
@@ -1992,6 +2193,13 @@ export component MainWindow inherits Window {
     in-out property <string> spec-status: "Click a game name to select it, then optionally save a manual spec for exe games.";
     in-out property <[NetworkRow]> network-apps;
     in-out property <string> network-status: "The app-traffic monitor runs only while a game is playing.";
+    in-out property <bool> gaming-enabled: true;
+    in-out property <bool> gaming-auto-close: false;
+    in-out property <string> gaming-status: "";
+    in-out property <string> candidates-text: "";
+    in-out property <string> closed-text: "";
+    in-out property <[ToggleRow]> nuisance-apps;
+    in-out property <[ToggleRow]> protected-apps;
 
     callback navigate(int);
     callback apply-theme(int);
@@ -2003,6 +2211,11 @@ export component MainWindow inherits Window {
     callback suggest-game(string);
     callback save-manual-spec(string, string, string, string);
     callback toggle-ignore(string, bool);
+    callback set-gaming-enabled(bool);
+    callback set-gaming-auto-close(bool);
+    callback toggle-nuisance(string, bool);
+    callback toggle-protected(string, bool);
+    callback close-candidates();
 
     Rectangle {
         width: parent.width;
@@ -2326,6 +2539,18 @@ export component MainWindow inherits Window {
                         select-game(id) => { root.select-game(id); }
                         suggest-game(id) => { root.suggest-game(id); }
                         save-manual-spec(cpu, ram, gpu, vram) => { root.save-manual-spec(cpu, ram, gpu, vram); }
+                        gaming-enabled <=> root.gaming-enabled;
+                        gaming-auto-close <=> root.gaming-auto-close;
+                        gaming-status: root.gaming-status;
+                        candidates-text: root.candidates-text;
+                        closed-text: root.closed-text;
+                        nuisance-apps: root.nuisance-apps;
+                        protected-apps: root.protected-apps;
+                        set-gaming-enabled(v) => { root.set-gaming-enabled(v); }
+                        set-gaming-auto-close(v) => { root.set-gaming-auto-close(v); }
+                        toggle-nuisance(id, v) => { root.toggle-nuisance(id, v); }
+                        toggle-protected(id, v) => { root.toggle-protected(id, v); }
+                        close-candidates() => { root.close-candidates(); }
                     }
 
                     PerformancePage {
