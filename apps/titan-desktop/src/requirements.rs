@@ -418,7 +418,7 @@ fn extract_gb(text: &str) -> Option<f64> {
         if bytes[index].is_ascii_digit() {
             let start = index;
             while index < bytes.len()
-                && (bytes[index].is_ascii_digit() || bytes[index] == '.' || bytes[index] == ',')
+                && (bytes[index].is_ascii_digit() || bytes[index] == b'.' || bytes[index] == b',')
             {
                 index += 1;
             }
