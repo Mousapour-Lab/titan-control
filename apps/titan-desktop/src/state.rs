@@ -55,12 +55,11 @@ impl Page {
             Self::Overview
             | Self::Hardware
             | Self::Gaming
+            | Self::Network
             | Self::CoolingGpu
             | Self::System
             | Self::Settings => false,
-            Self::Performance | Self::Network | Self::Overlay | Self::Recording | Self::History => {
-                true
-            }
+            Self::Performance | Self::Overlay | Self::Recording | Self::History => true,
         }
     }
 
@@ -159,6 +158,7 @@ mod tests {
     fn gaming_page_is_no_longer_a_placeholder() {
         // Ticket 03: the Gaming page renders the real scanned library.
         assert!(!Page::Gaming.is_placeholder());
+        assert!(!Page::Network.is_placeholder());
         assert!(!Page::Overview.is_placeholder());
         assert!(!Page::Hardware.is_placeholder());
         // Pages whose features are not built yet stay honest placeholders.

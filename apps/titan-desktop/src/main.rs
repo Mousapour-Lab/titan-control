@@ -4,6 +4,7 @@ mod config;
 mod game_library;
 mod game_settings;
 mod json;
+mod network_monitor;
 mod playtime;
 mod processes;
 mod provider;
@@ -150,6 +151,22 @@ fn main() -> Result<()> {
             info!("open play sessions from the previous run were closed and marked recovered");
         }
     }
+
+    let ignored_apps_state = std::rc::Rc::new(std::cell::RefCell::new(
+        config
+            .ignored_network_apps
+            .iter()
+            .map(|name| name.trim().to_lowercase())
+            .filter(|name| !name.is_empty())
+            .collect::<Vec<String>>(),
+    ));
+    let network_rows_state =
+        std::rc::Rc::new(std::cell::RefCell::new(Vec::<
+            network_monitor::VisibleApp,
+        >::new()));
+    let network_game_state = std::rc::Rc::new(std::cell::RefCell::new(
+        None::<game_library::GameEntry>,
+    ));
 
     let suggestions_state =
         std::rc::Rc::new(std::cell::RefCell::new(std::collections::BTreeMap::<
@@ -471,6 +488,39 @@ fn main() -> Result<()> {
         },
     );
 
+    let ui_weak = ui.as_weak();
+    let toggle_ignored = std::rc::Rc::clone(&ignored_apps_state);
+    let toggle_rows = std::rc::Rc::clone(&network_rows_state);
+    let toggle_game = std::rc::Rc::clone(&network_game_state);
+    let mut net_config = config.clone();
+    let net_config_path = config_path.clone();
+    ui.on_toggle_ignore(move |name: slint::SharedString, ignored: bool| {
+        let key = name.trim().to_lowercase();
+        {
+            let mut list = toggle_ignored.borrow_mut();
+            if ignored {
+                if !list.contains(&key) {
+                    list.push(key.clone());
+                }
+            } else {
+                list.retain(|existing| existing != &key);
+            }
+        }
+        net_config.ignored_network_apps = toggle_ignored.borrow().clone();
+        if let Err(error) = net_config.save_to(&net_config_path) {
+            warn!(%error, app = %name, "ignored-apps setting could not be persisted");
+        }
+        info!(app = %name, ignored, "network ignore preference updated");
+        if let Some(ui) = ui_weak.upgrade() {
+            refresh_network_ui(
+                &ui,
+                &toggle_rows.borrow(),
+                toggle_game.borrow().as_ref(),
+                &toggle_ignored.borrow(),
+            );
+        }
+    });
+
     let (latest_snapshot, worker) = SamplingWorker::start(SamplingMode::Normal)
         .context("failed to start bounded telemetry worker")?;
     let worker = std::rc::Rc::new(worker);
@@ -483,6 +533,9 @@ fn main() -> Result<()> {
     let timer_scan_in_flight = std::rc::Rc::clone(&scan_in_flight);
     let timer_tracker = std::rc::Rc::clone(&tracker_state);
     let timer_suggestions = std::rc::Rc::clone(&suggestions_state);
+    let timer_ignored_apps = std::rc::Rc::clone(&ignored_apps_state);
+    let timer_network_rows = std::rc::Rc::clone(&network_rows_state);
+    let timer_network_game = std::rc::Rc::clone(&network_game_state);
     let timer_hw_profile = std::rc::Rc::clone(&hw_profile_state);
     let timer_req_cache = std::rc::Rc::clone(&req_cache_state);
     let timer_manual = std::rc::Rc::clone(&manual_specs_state);
@@ -629,6 +682,45 @@ fn main() -> Result<()> {
                         current_mode = desired_mode;
                     }
                     Err(error) => warn!(%error, "could not switch sampling mode"),
+                }
+            }
+            // Ticket 15: app-traffic sampling runs only while a
+            // tracked game is playing (R4); the game is excluded (R3).
+            {
+                let current_game = {
+                    let library = timer_library.borrow();
+                    matched
+                        .as_ref()
+                        .and_then(|(id, _)| library.iter().find(|g| &g.id == id).cloned())
+                };
+                match &current_game {
+                    Some(game) => {
+                        let samples =
+                            network_monitor::list_connection_samples(&processes);
+                        let ignored_set = network_monitor::effective_ignored_set(
+                            &timer_ignored_apps.borrow(),
+                            Some(game),
+                        );
+                        let visible = network_monitor::visible_apps(
+                            &samples,
+                            &ignored_set,
+                            Some(game),
+                        );
+                        *timer_network_rows.borrow_mut() = visible;
+                        *timer_network_game.borrow_mut() = Some(game.clone());
+                    }
+                    None => {
+                        timer_network_rows.borrow_mut().clear();
+                        *timer_network_game.borrow_mut() = None;
+                    }
+                }
+                if let Some(ui) = ui_weak.upgrade() {
+                    refresh_network_ui(
+                        &ui,
+                        &timer_network_rows.borrow(),
+                        timer_network_game.borrow().as_ref(),
+                        &timer_ignored_apps.borrow(),
+                    );
                 }
             }
             if let Some(ui) = ui_weak.upgrade() {
@@ -914,6 +1006,36 @@ fn format_gb_input(value: Option<f64>) -> String {
     }
 }
 
+/// Pushes the network-monitor model to the Network page. The ignore
+/// flag is recomputed from the live user list so toggles apply
+/// instantly without waiting for the next poll.
+fn refresh_network_ui(
+    ui: &MainWindow,
+    rows: &[network_monitor::VisibleApp],
+    game: Option<&game_library::GameEntry>,
+    user_ignored: &[String],
+) {
+    let ignored_set = network_monitor::effective_ignored_set(user_ignored, game);
+    let model: Vec<NetworkRow> = rows
+        .iter()
+        .map(|app| NetworkRow {
+            name: app.row.exe_name.clone().into(),
+            detail: network_monitor::detail_text(app).into(),
+            ignored: ignored_set.contains(&app.row.exe_name.to_lowercase()),
+        })
+        .collect();
+    let status = if game.is_some() {
+        format!(
+            "Live while gaming · {} app(s) with connections · the game itself is excluded",
+            rows.len()
+        )
+    } else {
+        "The app-traffic monitor runs only while a game is playing.".to_owned()
+    };
+    ui.set_network_apps(slint::ModelRc::new(slint::VecModel::from(model)));
+    ui.set_network_status(status.into());
+}
+
 fn refresh_library_ui(
     ui: &MainWindow,
     games: &[game_library::GameEntry],
@@ -964,7 +1086,7 @@ fn page_subtitle(page: Page) -> &'static str {
             "Read-only GPU and cooling telemetry. Controls are prohibited in this stage."
         }
         Page::Network => {
-            "Network usage and DNS benchmarking are planned. No DNS changes are ever made silently."
+            "Apps with connections while you game (approximate traffic). DNS benchmarking is still planned; no DNS changes are ever made silently."
         }
         Page::Overlay => "A lightweight in-game overlay is planned. No injection is used.",
         Page::Recording => "Real recording is planned. Nothing is being captured today.",
@@ -1038,6 +1160,9 @@ fn module_notice(page: Page) -> &'static str {
         }
         Page::Gaming => {
             "The library scan is read-only. Launching opens the game via Steam or its executable; no other process is stopped or modified."
+        }
+        Page::Network => {
+            "Connection counts are approximate (the OS exposes connection tables, not per-app bytes). The monitor only runs while a game is playing."
         }
         _ => {
             "This section is reserved for a later milestone; read-only hardware sampling remains active."

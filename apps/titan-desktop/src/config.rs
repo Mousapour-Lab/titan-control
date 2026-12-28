@@ -20,6 +20,9 @@ pub struct AppConfig {
     /// containing `steamapps\` is parsed as a Steam library; otherwise its
     /// top-level `.exe` files are listed as standalone games.
     pub game_library_folders: Vec<String>,
+    /// Executable names the in-game network monitor ignores
+    /// (ticket 15), lower-cased when saved by the UI toggle.
+    pub ignored_network_apps: Vec<String>,
 }
 
 impl Default for AppConfig {
@@ -30,6 +33,7 @@ impl Default for AppConfig {
             launch_at_startup: false,
             theme: ThemeId::default().as_str().to_owned(),
             game_library_folders: Vec::new(),
+            ignored_network_apps: Vec::new(),
         }
     }
 }
@@ -153,6 +157,7 @@ mod tests {
             launch_at_startup: false,
             theme: "tactical".to_owned(),
             game_library_folders: vec!["D:\\Games".to_owned(), "E:\\SteamLibrary".to_owned()],
+            ignored_network_apps: vec!["discord.exe".to_owned()],
         };
         config.save_to(&path).expect("config should save");
         assert_eq!(

@@ -1343,7 +1343,66 @@ component CoolingGpuPage inherits Rectangle {
     }
 }
 
+export struct NetworkRow {
+    name: string,
+    detail: string,
+    ignored: bool,
+}
+
+component NetworkAppRowCard inherits Surface {
+    in property <string> app-name;
+    in property <string> detail;
+    in property <bool> ignored: false;
+    callback toggle-ignore(string, bool);
+
+    preferred-height: 52px;
+    border-radius: ThemeTokens.radius-sm;
+
+    HorizontalLayout {
+        x: ThemeTokens.sp-md;
+        width: parent.width - 32px;
+        height: parent.height;
+        spacing: ThemeTokens.sp-sm;
+        alignment: center;
+
+        VerticalLayout {
+            vertical-stretch: 1;
+            spacing: 2px;
+
+            Text {
+                text: root.app-name;
+                color: ThemeTokens.text;
+                font-size: 13px;
+                font-weight: 600;
+                overflow: elide;
+            }
+
+            Text {
+                text: root.detail;
+                color: ThemeTokens.text-muted;
+                font-size: 11px;
+                overflow: elide;
+            }
+        }
+
+        Text {
+            text: "Ignore";
+            color: root.ignored ? ThemeTokens.accent-secondary : ThemeTokens.text-muted;
+            font-size: 11px;
+            font-weight: 600;
+        }
+
+        ToggleSwitch {
+            checked: root.ignored;
+            toggled(v) => { root.toggle-ignore(root.app-name, v); }
+        }
+    }
+}
+
 component NetworkPage inherits Rectangle {
+    in property <[NetworkRow]> network-apps;
+    in property <string> network-status: "The app-traffic monitor runs only while a game is playing.";
+    callback toggle-ignore(string, bool);
     VerticalLayout {
         x: ThemeTokens.sp-xl;
         y: ThemeTokens.sp-md;
@@ -1353,9 +1412,59 @@ component NetworkPage inherits Rectangle {
 
         FeatureHero {
             title: "Network";
-            description: "Usage, connections and DNS benchmarking are planned. TITAN has no network code in this build and never changes Windows DNS settings without explicit approval.";
-            badge-text: "PLANNED";
-            badge-kind: 0;
+            description: "While a game is playing, apps with active connections are listed (approximate traffic) and can be ignored. DNS benchmarking stays planned; TITAN never changes Windows DNS settings silently.";
+            badge-text: "IN-GAME MONITOR";
+            badge-kind: 1;
+        }
+
+        Surface {
+            preferred-height: 238px;
+
+            VerticalLayout {
+                x: ThemeTokens.sp-lg;
+                y: ThemeTokens.sp-md;
+                width: parent.width - 40px;
+                spacing: ThemeTokens.sp-xs;
+
+                HorizontalLayout {
+                    spacing: ThemeTokens.sp-sm;
+
+                    SectionLabel { text: "APP TRAFFIC WHILE GAMING"; }
+
+                    Rectangle { horizontal-stretch: 1; }
+
+                    Text {
+                        text: root.network-status;
+                        color: ThemeTokens.text-muted;
+                        font-size: 11px;
+                        overflow: elide;
+                    }
+                }
+
+                ScrollView {
+                    width: parent.width;
+                    height: parent.height - 52px;
+
+                    VerticalLayout {
+                        width: parent.width;
+                        spacing: ThemeTokens.sp-xs;
+
+                        if root.network-apps.length == 0: Text {
+                            text: "No app traffic to show. The monitor is active only while a tracked game runs, and the game itself is always excluded.";
+                            color: ThemeTokens.text-muted;
+                            font-size: 12px;
+                            wrap: word-wrap;
+                        }
+
+                        for app in root.network-apps: NetworkAppRowCard {
+                            app-name: app.name;
+                            detail: app.detail;
+                            ignored: app.ignored;
+                            toggle-ignore(name, v) => { root.toggle-ignore(name, v); }
+                        }
+                    }
+                }
+            }
         }
 
         Surface {
@@ -1881,6 +1990,8 @@ export component MainWindow inherits Window {
     in-out property <string> manual-gpu: "";
     in-out property <string> manual-vram: "";
     in-out property <string> spec-status: "Click a game name to select it, then optionally save a manual spec for exe games.";
+    in-out property <[NetworkRow]> network-apps;
+    in-out property <string> network-status: "The app-traffic monitor runs only while a game is playing.";
 
     callback navigate(int);
     callback apply-theme(int);
@@ -1891,6 +2002,7 @@ export component MainWindow inherits Window {
     callback select-game(string);
     callback suggest-game(string);
     callback save-manual-spec(string, string, string, string);
+    callback toggle-ignore(string, bool);
 
     Rectangle {
         width: parent.width;
@@ -2250,6 +2362,9 @@ export component MainWindow inherits Window {
                         width: parent.width;
                         height: parent.height;
                         visible: root.active-page == 5;
+                        network-apps: root.network-apps;
+                        network-status: root.network-status;
+                        toggle-ignore(name, v) => { root.toggle-ignore(name, v); }
                     }
 
                     OverlayPage {
