@@ -289,12 +289,14 @@ fn main() -> Result<()> {
         let worker_for_overview = history_worker.clone();
         let spawned = std::thread::Builder::new()
             .name("titan-history-overview".to_owned())
-            .spawn(move || loop {
-                let state = query_history_overview(worker_for_overview.as_ref());
-                if let Ok(mut slot) = mailbox.lock() {
-                    *slot = Some(Arc::new(state));
+            .spawn(move || {
+                loop {
+                    let state = query_history_overview(worker_for_overview.as_ref());
+                    if let Ok(mut slot) = mailbox.lock() {
+                        *slot = Some(Arc::new(state));
+                    }
+                    std::thread::sleep(Duration::from_secs(5));
                 }
-                std::thread::sleep(Duration::from_secs(5));
             });
         if let Err(error) = spawned {
             warn!(%error, "history overview thread could not be started; History page shows unavailable");
@@ -2034,10 +2036,7 @@ fn format_history_counts(overview: &history::HistoryOverview) -> String {
 fn format_history_recent(overview: &history::HistoryOverview) -> String {
     let mut lines: Vec<String> = Vec::new();
     if let Some(at_ms) = overview.latest_hardware_sample_at_ms {
-        lines.push(format!(
-            "Latest telemetry — {}",
-            format_unix_ms_utc(at_ms)
-        ));
+        lines.push(format!("Latest telemetry — {}", format_unix_ms_utc(at_ms)));
     }
     if let Some(game) = &overview.latest_game_session {
         let end = match game.ended_at_ms {
@@ -3262,5 +3261,4 @@ mod tests {
         assert!(counts.contains("Telemetry samples: 0"));
         assert!(counts.contains("Recordings: 0"));
     }
-
 }

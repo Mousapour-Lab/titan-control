@@ -2638,9 +2638,7 @@ mod tests {
         );
         assert!(latest_performance.average_fps.is_none());
 
-        let latest_recording = overview
-            .latest_recording
-            .expect("latest recording present");
+        let latest_recording = overview.latest_recording.expect("latest recording present");
         assert_eq!(latest_recording.status, RecordingStatus::Completed);
         assert_eq!(latest_recording.duration_ms, Some(10_000));
     }
