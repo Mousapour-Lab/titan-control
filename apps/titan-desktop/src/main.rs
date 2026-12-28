@@ -2,6 +2,7 @@
 
 mod config;
 mod games;
+mod netmonitor;
 mod processes;
 mod provider;
 mod providers;
@@ -19,7 +20,7 @@ use scheduler::{SamplingMode, SamplingWorker};
 use sessions::{SessionTracker, SessionTransition};
 use slint::{ComponentHandle, Timer, TimerMode};
 use state::{AppEvent, AppState, Page};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime};
 use telemetry::{DeviceClass, DeviceStatus, ReadingStatus, SensorReading, TelemetrySnapshot, Unit};
@@ -114,6 +115,20 @@ fn main() -> Result<()> {
             .map(recommend::load_manual_specs)
             .unwrap_or_default(),
     ));
+    // Traffic monitor state (ticket 15): persisted ignore list plus the
+    // sampler baseline, which only lives while a game session runs.
+    let ignored_apps_state = std::rc::Rc::new(std::cell::RefCell::new(
+        config
+            .ignored_apps
+            .iter()
+            .map(|app| app.trim().to_ascii_lowercase())
+            .filter(|app| !app.is_empty())
+            .collect::<BTreeSet<String>>(),
+    ));
+    let traffic_sampler_state =
+        std::rc::Rc::new(std::cell::RefCell::new(netmonitor::TrafficSampler::new()));
+    let traffic_rates_state =
+        std::rc::Rc::new(std::cell::RefCell::new(Vec::<netmonitor::TrafficRate>::new()));
     refresh_gaming_ui(
         &ui,
         &games_state.borrow(),
@@ -152,10 +167,14 @@ fn main() -> Result<()> {
         }
     });
 
+    // One shared config object for every settings-writing callback, so a
+    // later write can never clobber an earlier one with a stale clone.
+    let config_state = std::rc::Rc::new(std::cell::RefCell::new(config.clone()));
+
     // Theme switching: apply immediately (no restart), persist to
     // settings.toml so the choice survives the next launch.
     let ui_weak = ui.as_weak();
-    let mut theme_config = config.clone();
+    let theme_config = std::rc::Rc::clone(&config_state);
     let theme_config_path = config_path.clone();
     let theme_state = std::rc::Rc::clone(&state);
     ui.on_apply_theme(move |theme_id| {
@@ -163,12 +182,14 @@ fn main() -> Result<()> {
         theme_state
             .borrow_mut()
             .dispatch(AppEvent::ApplyTheme(theme));
-        theme_config.set_theme(theme);
-        if let Err(error) = theme_config.save_to(&theme_config_path) {
+        let mut cfg = theme_config.borrow_mut();
+        cfg.set_theme(theme);
+        if let Err(error) = cfg.save_to(&theme_config_path) {
             warn!(%error, theme = theme.as_str(), "theme applied in memory but could not be persisted");
         } else {
             info!(theme = theme.as_str(), "theme applied and persisted");
         }
+        drop(cfg);
         if let Some(ui) = ui_weak.upgrade() {
             ui.set_theme_id(theme.id());
             ui.set_theme_name(theme.display_name().into());
@@ -178,11 +199,11 @@ fn main() -> Result<()> {
     // Stored preferences only: neither toggle registers anything with the
     // OS in this milestone, and the Settings page says so explicitly.
     let ui_weak = ui.as_weak();
-    let mut startup_config = config.clone();
+    let startup_config = std::rc::Rc::clone(&config_state);
     let startup_config_path = config_path.clone();
     ui.on_set_startup(move |enabled| {
-        startup_config.launch_at_startup = enabled;
-        if let Err(error) = startup_config.save_to(&startup_config_path) {
+        startup_config.borrow_mut().launch_at_startup = enabled;
+        if let Err(error) = startup_config.borrow().save_to(&startup_config_path) {
             warn!(%error, "startup preference could not be persisted");
         }
         if let Some(ui) = ui_weak.upgrade() {
@@ -191,11 +212,11 @@ fn main() -> Result<()> {
     });
 
     let ui_weak = ui.as_weak();
-    let mut minimized_config = config.clone();
+    let minimized_config = std::rc::Rc::clone(&config_state);
     let minimized_config_path = config_path.clone();
     ui.on_set_start_minimized(move |enabled| {
-        minimized_config.start_minimized = enabled;
-        if let Err(error) = minimized_config.save_to(&minimized_config_path) {
+        minimized_config.borrow_mut().start_minimized = enabled;
+        if let Err(error) = minimized_config.borrow().save_to(&minimized_config_path) {
             warn!(%error, "start-minimized preference could not be persisted");
         }
         if let Some(ui) = ui_weak.upgrade() {
@@ -261,6 +282,45 @@ fn main() -> Result<()> {
                 &collect_gaming_extras(&rescan_hardware, &rescan_requirements, &rescan_manual),
                 "Rescanned this PC just now · cache updated.",
             );
+        }
+    });
+
+    // Ignore one traffic app (ticket 15, R2): persisted in settings.toml
+    // so the choice survives restarts.
+    let ui_weak = ui.as_weak();
+    let ignore_rates = std::rc::Rc::clone(&traffic_rates_state);
+    let ignore_apps = std::rc::Rc::clone(&ignored_apps_state);
+    let ignore_config = std::rc::Rc::clone(&config_state);
+    let ignore_config_path = config_path.clone();
+    ui.on_ignore_traffic_app(move |index| {
+        let exe_name = {
+            let rates = ignore_rates.borrow();
+            usize::try_from(index)
+                .ok()
+                .and_then(|row| rates.get(row).map(|rate| rate.exe_name.clone()))
+        };
+        let Some(exe_name) = exe_name else {
+            warn!(index, "ignore requested for an unknown traffic row");
+            return;
+        };
+        ignore_apps.borrow_mut().insert(exe_name.clone());
+        {
+            let mut cfg = ignore_config.borrow_mut();
+            if !cfg.ignored_apps.contains(&exe_name) {
+                cfg.ignored_apps.push(exe_name.clone());
+                cfg.ignored_apps.sort();
+            }
+            if let Err(error) = cfg.save_to(&ignore_config_path) {
+                warn!(%error, "could not persist ignored traffic apps");
+            }
+        }
+        ignore_rates
+            .borrow_mut()
+            .retain(|rate| rate.exe_name != exe_name);
+        info!(app = %exe_name, "traffic app ignored");
+        if let Some(ui) = ui_weak.upgrade() {
+            let rates = ignore_rates.borrow();
+            refresh_traffic_ui(&ui, &rates, true);
         }
     });
 
@@ -392,6 +452,9 @@ fn main() -> Result<()> {
     let timer_hardware = std::rc::Rc::clone(&hardware_state);
     let timer_requirements = std::rc::Rc::clone(&requirements_cache_state);
     let timer_manual = std::rc::Rc::clone(&manual_specs_state);
+    let timer_traffic_sampler = std::rc::Rc::clone(&traffic_sampler_state);
+    let timer_ignored_apps = std::rc::Rc::clone(&ignored_apps_state);
+    let timer_traffic_rates = std::rc::Rc::clone(&traffic_rates_state);
     let mut last_process_poll: Option<Instant> = None;
     let ui_weak = ui.as_weak();
     let timer = Timer::default();
@@ -407,6 +470,9 @@ fn main() -> Result<()> {
             &timer_hardware,
             &timer_requirements,
             &timer_manual,
+            &timer_traffic_sampler,
+            &timer_ignored_apps,
+            &timer_traffic_rates,
             timer_sessions_path.as_deref(),
             &mut last_process_poll,
         );
@@ -676,6 +742,9 @@ fn poll_game_sessions(
     hardware_state: &std::rc::Rc<std::cell::RefCell<recommend::HardwareProfile>>,
     requirements_cache: &std::rc::Rc<std::cell::RefCell<recommend::RequirementsCache>>,
     manual_specs: &std::rc::Rc<std::cell::RefCell<recommend::ManualSpecStore>>,
+    traffic_sampler: &std::rc::Rc<std::cell::RefCell<netmonitor::TrafficSampler>>,
+    ignored_apps: &std::rc::Rc<std::cell::RefCell<BTreeSet<String>>>,
+    traffic_rates: &std::rc::Rc<std::cell::RefCell<Vec<netmonitor::TrafficRate>>>,
     sessions_path: Option<&std::path::Path>,
     last_poll: &mut Option<Instant>,
 ) {
@@ -721,7 +790,57 @@ fn poll_game_sessions(
             }
         }
     }
+    // Ticket 15: sample traffic only while a game session is active;
+    // the game's own exes are hidden by default (R3/R4).
+    let (visible_rates, in_game) = {
+        let active_key = sessions_state
+            .borrow()
+            .active()
+            .map(|session| session.game_key.clone());
+        match active_key {
+            Some(key) => {
+                let game_exe_names: std::collections::HashSet<String> = {
+                    let games = games_state.borrow();
+                    games
+                        .iter()
+                        .find(|game| sessions::game_identity_key(game) == key)
+                        .map(|game| {
+                            let mut names = std::collections::HashSet::new();
+                            if let Some(exe) = &game.exe_path {
+                                names.insert(
+                                    processes::exe_file_name(&exe.display().to_string())
+                                        .to_ascii_lowercase(),
+                                );
+                            }
+                            for exe in &game.exe_candidates {
+                                names.insert(
+                                    processes::exe_file_name(&exe.display().to_string())
+                                        .to_ascii_lowercase(),
+                                );
+                            }
+                            names
+                        })
+                        .unwrap_or_default()
+                };
+                let samples = netmonitor::collect_samples(&processes);
+                let now_secs = games::now_unix_seconds() as f64;
+                let rates = traffic_sampler.borrow_mut().sample(samples, now_secs);
+                let ignored: std::collections::HashSet<String> =
+                    ignored_apps.borrow().iter().cloned().collect();
+                let visible =
+                    netmonitor::visible_traffic(&rates, &ignored, &game_exe_names, true);
+                *traffic_rates.borrow_mut() = visible.clone();
+                (visible, true)
+            }
+            None => {
+                traffic_sampler.borrow_mut().reset();
+                traffic_rates.borrow_mut().clear();
+                (Vec::new(), false)
+            }
+        }
+    };
     if let Some(ui) = ui_weak.upgrade() {
+        refresh_traffic_ui(&ui, &visible_rates, in_game);
         if has_transition || is_active {
             let status = ui.get_games_status().to_string();
             let games = games_state.borrow();
@@ -751,6 +870,34 @@ fn update_active_game_ui(ui: &MainWindow, tracker: &SessionTracker) {
     }
 }
 
+/// Pushes the visible per-app traffic rows into the Network page models.
+fn refresh_traffic_ui(ui: &MainWindow, rates: &[netmonitor::TrafficRate], in_game: bool) {
+    let names: Vec<slint::SharedString> = rates
+        .iter()
+        .map(|rate| slint::SharedString::from(rate.display_name.as_str()))
+        .collect();
+    let details: Vec<slint::SharedString> = rates
+        .iter()
+        .map(|rate| {
+            slint::SharedString::from(format!(
+                "approx. {} · {} connection(s)",
+                netmonitor::format_rate(rate.bytes_per_sec),
+                rate.connections
+            ))
+        })
+        .collect();
+    ui.set_traffic_names(slint::ModelRc::new(slint::VecModel::from(names)));
+    ui.set_traffic_details(slint::ModelRc::new(slint::VecModel::from(details)));
+    ui.set_traffic_status(
+        if in_game {
+            "Live while playing · approximate rates"
+        } else {
+            "Only collected while a game runs"
+        }
+        .into(),
+    );
+}
+
 fn page_subtitle(page: Page) -> &'static str {
     match page {
         Page::Overview => {
@@ -765,7 +912,7 @@ fn page_subtitle(page: Page) -> &'static str {
             "Read-only GPU and cooling telemetry. Controls are prohibited in this stage."
         }
         Page::Network => {
-            "Network usage and DNS benchmarking are planned. No DNS changes are ever made silently."
+            "Per-app traffic is sampled only while a tracked game runs. DNS benchmarking stays planned; no DNS changes are ever made silently."
         }
         Page::Overlay => "A lightweight in-game overlay is planned. No injection is used.",
         Page::Recording => "Real recording is planned. Nothing is being captured today.",

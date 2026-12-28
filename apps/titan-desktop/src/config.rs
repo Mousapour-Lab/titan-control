@@ -21,6 +21,11 @@ pub struct AppConfig {
     /// load an empty list via `#[serde(default)]`.
     #[serde(default)]
     pub game_folders: Vec<String>,
+    /// Lowercased exe file names the user chose to ignore in the
+    /// network-traffic monitor (ticket 15, R2). The running game's own
+    /// exes are ignored implicitly and never stored here.
+    #[serde(default)]
+    pub ignored_apps: Vec<String>,
 }
 
 impl Default for AppConfig {
@@ -31,6 +36,7 @@ impl Default for AppConfig {
             launch_at_startup: false,
             theme: ThemeId::default().as_str().to_owned(),
             game_folders: Vec::new(),
+            ignored_apps: Vec::new(),
         }
     }
 }
@@ -154,6 +160,7 @@ mod tests {
             launch_at_startup: false,
             theme: "tactical".to_owned(),
             game_folders: vec!["D:\\Games".to_owned()],
+            ignored_apps: vec!["discord.exe".to_owned()],
         };
         config.save_to(&path).expect("config should save");
         assert_eq!(

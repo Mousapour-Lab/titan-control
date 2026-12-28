@@ -1300,7 +1300,55 @@ component CoolingGpuPage inherits Rectangle {
     }
 }
 
+component TrafficRow inherits Surface {
+    in property <string> app-name;
+    in property <string> app-detail;
+    callback ignore;
+
+    preferred-height: 48px;
+    border-radius: ThemeTokens.radius-sm;
+
+    HorizontalLayout {
+        x: ThemeTokens.sp-md;
+        width: parent.width - 32px;
+        height: parent.height;
+        spacing: ThemeTokens.sp-md;
+        alignment: center;
+
+        VerticalLayout {
+            vertical-stretch: 1;
+            spacing: 2px;
+
+            Text {
+                text: root.app-name;
+                color: ThemeTokens.text;
+                font-size: 13px;
+                font-weight: 600;
+                overflow: elide;
+            }
+
+            Text {
+                text: root.app-detail;
+                color: ThemeTokens.text-muted;
+                font-size: 11px;
+                overflow: elide;
+            }
+        }
+
+        ActionButton {
+            label: "Ignore";
+            active: true;
+            btn-width: 84px;
+            clicked => { root.ignore(); }
+        }
+    }
+}
+
 component NetworkPage inherits Rectangle {
+    in property <[string]> traffic-names;
+    in property <[string]> traffic-details;
+    in property <string> traffic-status: "Only collected while a game runs";
+    callback ignore-traffic-app(int);
     VerticalLayout {
         x: ThemeTokens.sp-xl;
         y: ThemeTokens.sp-md;
@@ -1313,6 +1361,46 @@ component NetworkPage inherits Rectangle {
             description: "Usage, connections and DNS benchmarking are planned. TITAN has no network code in this build and never changes Windows DNS settings without explicit approval.";
             badge-text: "PLANNED";
             badge-kind: 0;
+        }
+
+        Surface {
+            preferred-height: 178px;
+
+            VerticalLayout {
+                x: ThemeTokens.sp-lg;
+                y: ThemeTokens.sp-md;
+                width: parent.width - 40px;
+                spacing: ThemeTokens.sp-xs;
+
+                HorizontalLayout {
+                    spacing: ThemeTokens.sp-sm;
+
+                    SectionLabel { text: "APP TRAFFIC WHILE PLAYING (APPROXIMATE)"; }
+                    Rectangle { horizontal-stretch: 1; }
+                    StatusBadge { width: 230px; text: root.traffic-status; kind: 1; }
+                }
+
+                if root.traffic-names.length == 0 : Text {
+                    text: "Start a tracked game from the Gaming page. Other apps using the network will appear here while you play; the game itself is hidden by default.";
+                    color: ThemeTokens.text-muted;
+                    font-size: 12px;
+                    wrap: word-wrap;
+                }
+
+                if root.traffic-names.length > 0 : ScrollView {
+                    vertical-stretch: 1;
+
+                    VerticalLayout {
+                        spacing: ThemeTokens.sp-xs;
+
+                        for app-name[idx] in root.traffic-names: TrafficRow {
+                            app-name: app-name;
+                            app-detail: root.traffic-details[idx];
+                            ignore => { root.ignore-traffic-app(idx); }
+                        }
+                    }
+                }
+            }
         }
 
         Surface {
@@ -1834,6 +1922,9 @@ export component MainWindow inherits Window {
     in-out property <string> games-count: "0 games";
     in-out property <string> active-game-name: "—";
     in-out property <string> active-game-detail: "No tracked game is running right now.";
+    in-out property <[string]> traffic-names;
+    in-out property <[string]> traffic-details;
+    in-out property <string> traffic-status: "Only collected while a game runs";
     in-out property <string> games-status: "Waiting for the first library scan.";
 
     callback navigate(int);
@@ -1844,6 +1935,7 @@ export component MainWindow inherits Window {
     callback rescan-library;
     callback check-suggestions;
     callback save-manual-spec(string, string, string, string, string);
+    callback ignore-traffic-app(int);
 
     Rectangle {
         width: parent.width;
@@ -2199,6 +2291,10 @@ export component MainWindow inherits Window {
                         width: parent.width;
                         height: parent.height;
                         visible: root.active-page == 5;
+                        traffic-names: root.traffic-names;
+                        traffic-details: root.traffic-details;
+                        traffic-status: root.traffic-status;
+                        ignore-traffic-app(idx) => { root.ignore-traffic-app(idx); }
                     }
 
                     OverlayPage {
