@@ -1,6 +1,7 @@
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 
 mod config;
+mod dns;
 mod provider;
 mod providers;
 mod scheduler;
@@ -52,6 +53,38 @@ fn main() -> Result<()> {
     ui.set_startup_enabled(config.launch_at_startup);
     ui.set_start_minimized_enabled(config.start_minimized);
     ui.set_telemetry_state("Waiting".into());
+
+    // DNS benchmark (ticket 14): show the previously saved ranking
+    // immediately, then refresh it in a low-priority background thread.
+    // A missing/corrupt saved file never blocks startup.
+    let dns_report_path = match dns::default_report_path() {
+        Ok(path) => Some(path),
+        Err(error) => {
+            warn!(%error, "DNS report path unavailable; benchmark persistence disabled");
+            None
+        }
+    };
+    let saved_dns_report = match &dns_report_path {
+        Some(path) => match dns::load_report_from(path) {
+            Ok(report) => report.map(Arc::new),
+            Err(error) => {
+                warn!(%error, "saved DNS benchmark could not be loaded; starting fresh");
+                None
+            }
+        },
+        None => None,
+    };
+    let dns_worker = Arc::new(DnsBenchmarkWorker::new());
+    if let Some(report) = &saved_dns_report {
+        dns_worker.seed_latest((**report).clone());
+        apply_dns_report(&ui, report);
+    } else {
+        ui.set_dns_status("Not benchmarked yet".into());
+        ui.set_dns_current("Current system DNS: detecting in background".into());
+        ui.set_dns_ranking("Waiting for the first DNS benchmark to finish.".into());
+    }
+    ui.set_dns_running(false);
+
     let ui_weak = ui.as_weak();
     // Shared between the navigation and theme callbacks (single GUI thread).
     let state = std::rc::Rc::new(std::cell::RefCell::new(AppState::default()));
@@ -129,8 +162,48 @@ fn main() -> Result<()> {
             ui.set_start_minimized_enabled(enabled);
         }
     });
+    // Manual DNS re-run (R5): starts one more low-priority background
+    // benchmark; overlapping runs are refused by the worker.
+    let ui_weak = ui.as_weak();
+    let dns_worker_rerun = Arc::clone(&dns_worker);
+    let dns_rerun_path = dns_report_path.clone();
+    ui.on_run_dns_benchmark(move || {
+        let Some(ui) = ui_weak.upgrade() else {
+            warn!("window closed before DNS benchmark request");
+            return;
+        };
+        let Some(path) = dns_rerun_path.clone() else {
+            ui.set_dns_status("Unavailable · report directory could not be determined".into());
+            return;
+        };
+        if dns_worker_rerun.start(path, dns::BenchmarkConfig::default()) {
+            ui.set_dns_running(true);
+            ui.set_dns_status("Benchmark running in background".into());
+            info!("manual DNS benchmark started");
+        } else {
+            ui.set_dns_running(true);
+            ui.set_dns_status("Benchmark already running".into());
+        }
+    });
+
     // `config` itself is consumed by the clones above.
     let _ = &mut config;
+
+    // Benchmark every candidate DNS at startup in the background (R4).
+    // The saved ranking (if any) stays on screen until this finishes.
+    if let Some(path) = &dns_report_path {
+        if dns_worker.start(path.clone(), dns::BenchmarkConfig::default()) {
+            ui.set_dns_running(true);
+            if saved_dns_report.is_some() {
+                ui.set_dns_status("Showing saved ranking · refreshing in background".into());
+            } else {
+                ui.set_dns_status("Benchmark running in background".into());
+            }
+            info!("startup DNS benchmark started in background");
+        } else {
+            warn!("startup DNS benchmark could not be started");
+        }
+    }
 
     let (latest_snapshot, worker) = SamplingWorker::start(SamplingMode::Normal)
         .context("failed to start bounded telemetry worker")?;
@@ -178,6 +251,31 @@ fn main() -> Result<()> {
                     stale_notice_shown = true;
                 }
             }
+        }
+
+        // DNS: pick up a finished background benchmark (or the seeded
+        // saved report on the first tick) and mirror the running flag.
+        let dns_report = match dns_latest.lock() {
+            Ok(slot) => slot.as_ref().cloned(),
+            Err(_) => {
+                warn!("DNS report mailbox lock poisoned; UI update skipped");
+                None
+            }
+        };
+        if let Some(report) = dns_report {
+            let is_new_dns = match last_dns_report.as_ref() {
+                Some(previous) => !Arc::ptr_eq(previous, &report),
+                None => true,
+            };
+            if is_new_dns {
+                last_dns_report = Some(report.clone());
+                if let Some(ui) = ui_weak.upgrade() {
+                    apply_dns_report(&ui, &report);
+                }
+            }
+        }
+        if let Some(ui) = ui_weak.upgrade() {
+            ui.set_dns_running(dns_worker_timer.is_running());
         }
     });
 
@@ -366,10 +464,19 @@ fn module_notice(page: Page) -> &'static str {
         Page::Overview | Page::Hardware => {
             "Read-only provider data is provisional until compared with independent tools on the target PC."
         }
+        Page::Network => {
+            "DNS answers are measured on this network right now; re-run the benchmark after changing networks. Applying a DNS is a separate, later step."
+        }
         _ => {
             "This section is reserved for a later milestone; read-only hardware sampling remains active."
         }
     }
+}
+
+fn apply_dns_report(ui: &MainWindow, report: &dns::BenchmarkReport) {
+    ui.set_dns_ranking(dns::format_ranking(report).into());
+    ui.set_dns_current(dns::format_current_system_dns(&report.current_system_dns).into());
+    ui.set_dns_status(report.summary_line().into());
 }
 
 fn apply_snapshot(ui: &MainWindow, snapshot: &TelemetrySnapshot, is_stale: bool) {

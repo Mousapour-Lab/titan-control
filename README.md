@@ -15,6 +15,7 @@ Implemented in source:
 - CPU/GPU/RAM dashboard cards with freshness labels;
 - a Hardware Center page connected to real device inventory and sensor readings, including unavailable, error, unsupported, and stale states;
 - a central design-token system (`ThemeTokens` in `ui/main.slint`, see `docs/DESIGN_SYSTEM.md`) with three instantly switchable, persisted themes (Vice City default, Cyberpunk, Tactical) and redesigned Overview/Hardware pages plus honestly-labelled planned pages for the remaining nine sections;
+- a read-only DNS benchmark (ticket 14): at startup and on manual re-run it sends real UDP queries to the default public resolvers plus the system's current DNS from a low-priority background thread, ranks accepted servers by weighted latency/jitter/packet-loss, rejects threshold failures with reasons, and saves `dns-benchmark.toml` next to `settings.toml`; it never changes OS DNS settings (ticket 17);
 - a provider temperature of 0 °C is treated as an invalid sentinel (never displayed as a live temperature), and release builds log to `%APPDATA%\TITAN Control\logs\titan.log` with startup rotation and no console window;
 - test-only provider injection for scheduler lifecycle tests.
 
