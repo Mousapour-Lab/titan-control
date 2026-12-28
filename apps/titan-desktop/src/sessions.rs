@@ -84,7 +84,8 @@ impl SessionTracker {
     }
 
     pub fn active_key(&self) -> Option<&str> {
-        self.active_session().map(|session| session.game_key.as_str())
+        self.active_session()
+            .map(|session| session.game_key.as_str())
     }
 
     /// Loads history from `path`. A missing file is a fresh install
@@ -433,8 +434,10 @@ mod tests {
             .duration_since(std::time::SystemTime::UNIX_EPOCH)
             .expect("clock before epoch")
             .as_nanos();
-        let dir = std::env::temp_dir()
-            .join(format!("titan-sessions-test-{}-{nonce}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!(
+            "titan-sessions-test-{}-{nonce}",
+            std::process::id()
+        ));
         let path = dir.join("sessions.json");
 
         let mut tracker = SessionTracker::new();
@@ -459,8 +462,16 @@ mod tests {
     #[test]
     fn matching_by_exe_name_and_full_path() {
         let library = vec![
-            game("Dota 2", Some(r"D:\Steam\common\dota 2 beta\dota2.exe"), Some(r"D:\Steam\common\dota 2 beta")),
-            game("Cool Game", Some(r"C:\Games\Cool\coolgame.exe"), Some(r"C:\Games\Cool")),
+            game(
+                "Dota 2",
+                Some(r"D:\Steam\common\dota 2 beta\dota2.exe"),
+                Some(r"D:\Steam\common\dota 2 beta"),
+            ),
+            game(
+                "Cool Game",
+                Some(r"C:\Games\Cool\coolgame.exe"),
+                Some(r"C:\Games\Cool"),
+            ),
         ];
         // By exe file name (path unreadable e.g. protected process).
         let processes = vec![proc(7, "DOTA2.EXE", None)];
@@ -492,7 +503,10 @@ mod tests {
 
         assert_eq!(format_unix_datetime(0), "1970-01-01 00:00");
         // 2026-01-01 00:00 UTC = 1767225600; + 90 minutes.
-        assert_eq!(format_unix_datetime(1_767_225_600 + 5_400), "2026-01-01 01:30");
+        assert_eq!(
+            format_unix_datetime(1_767_225_600 + 5_400),
+            "2026-01-01 01:30"
+        );
         // Leap day: 2024-02-29 12:00 UTC = 1709208000.
         assert_eq!(format_unix_datetime(1_709_208_000), "2024-02-29 12:00");
     }

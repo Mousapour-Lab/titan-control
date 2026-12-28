@@ -97,7 +97,8 @@ impl ProcessPoller {
     pub fn poll(&mut self) -> Vec<ProcessInfo> {
         let now = SystemTime::now();
         let samples = enumerate_process_samples();
-        let mut next_previous: HashMap<u32, (u64, SystemTime)> = HashMap::with_capacity(samples.len());
+        let mut next_previous: HashMap<u32, (u64, SystemTime)> =
+            HashMap::with_capacity(samples.len());
         let mut processes = Vec::with_capacity(samples.len());
         for sample in samples {
             let cpu_percent = match self.previous.get(&sample.info.pid) {
@@ -149,8 +150,8 @@ fn logical_core_count() -> u32 {
 #[cfg(target_os = "windows")]
 fn enumerate_process_samples() -> Vec<ProcessSample> {
     use windows_sys::Win32::System::Diagnostics::ToolHelp::{
-        CreateToolhelp32Snapshot, Process32FirstW, Process32NextW, Thread32First, Thread32Next,
-        PROCESSENTRY32W, THREADENTRY32, TH32CS_SNAPPROCESS, TH32CS_SNAPTHREAD,
+        CreateToolhelp32Snapshot, PROCESSENTRY32W, Process32FirstW, Process32NextW,
+        TH32CS_SNAPPROCESS, TH32CS_SNAPTHREAD, THREADENTRY32, Thread32First, Thread32Next,
     };
 
     const INVALID_HANDLE_VALUE: isize = -1;
@@ -161,9 +162,7 @@ fn enumerate_process_samples() -> Vec<ProcessSample> {
     // below and closed before use-after-close can occur.
     unsafe {
         let thread_snapshot = CreateToolhelp32Snapshot(TH32CS_SNAPTHREAD, 0);
-        if thread_snapshot as isize != INVALID_HANDLE_VALUE
-            && !thread_snapshot.is_null()
-        {
+        if thread_snapshot as isize != INVALID_HANDLE_VALUE && !thread_snapshot.is_null() {
             let mut entry = std::mem::zeroed::<THREADENTRY32>();
             entry.dwSize = std::mem::size_of::<THREADENTRY32>() as u32;
             if Thread32First(thread_snapshot, &mut entry) != 0 {
@@ -216,7 +215,10 @@ fn enumerate_process_samples() -> Vec<ProcessSample> {
 
 #[cfg(target_os = "windows")]
 fn wide_to_string(wide: &[u16]) -> String {
-    let end = wide.iter().position(|&unit| unit == 0).unwrap_or(wide.len());
+    let end = wide
+        .iter()
+        .position(|&unit| unit == 0)
+        .unwrap_or(wide.len());
     String::from_utf16_lossy(&wide[..end])
 }
 
@@ -240,7 +242,7 @@ fn close_handle(handle: *mut core::ffi::c_void) {
 fn query_process_details(pid: u32) -> (Option<PathBuf>, u64) {
     use windows_sys::Win32::Foundation::FILETIME;
     use windows_sys::Win32::System::Threading::{
-        GetProcessTimes, OpenProcess, QueryFullProcessImageNameW, PROCESS_QUERY_INFORMATION,
+        GetProcessTimes, OpenProcess, PROCESS_QUERY_INFORMATION, QueryFullProcessImageNameW,
     };
 
     const PROCESS_QUERY_LIMITED_INFORMATION: u32 = 0x1000;
@@ -259,12 +261,7 @@ fn query_process_details(pid: u32) -> (Option<PathBuf>, u64) {
 
         let mut buffer = vec![0u16; 1024];
         let mut buffer_len = buffer.len() as u32;
-        let path_ok = QueryFullProcessImageNameW(
-            handle,
-            0,
-            buffer.as_mut_ptr(),
-            &mut buffer_len,
-        );
+        let path_ok = QueryFullProcessImageNameW(handle, 0, buffer.as_mut_ptr(), &mut buffer_len);
         let exe_path = if path_ok != 0 && buffer_len > 0 {
             let text = wide_to_string(&buffer[..buffer_len as usize]);
             if text.is_empty() {
