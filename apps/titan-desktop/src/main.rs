@@ -1,6 +1,8 @@
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 
 mod config;
+mod games;
+mod platform;
 mod provider;
 mod providers;
 mod scheduler;
@@ -52,6 +54,18 @@ fn main() -> Result<()> {
     ui.set_startup_enabled(config.launch_at_startup);
     ui.set_start_minimized_enabled(config.start_minimized);
     ui.set_telemetry_state("Waiting".into());
+    refresh_games_model(&ui, &library_state.borrow());
+    ui.set_games_scan_status(
+        if library_from_cache {
+            format!(
+                "Cached library · {} games (Rescan to refresh)",
+                library_state.borrow().len()
+            )
+        } else {
+            format!("Scanned · {} games found", library_state.borrow().len())
+        }
+        .into(),
+    );
     let ui_weak = ui.as_weak();
     // Shared between the navigation and theme callbacks (single GUI thread).
     let state = std::rc::Rc::new(std::cell::RefCell::new(AppState::default()));
@@ -127,6 +141,95 @@ fn main() -> Result<()> {
         }
         if let Some(ui) = ui_weak.upgrade() {
             ui.set_start_minimized_enabled(enabled);
+        }
+    });
+
+    // Game library actions (ticket 03). Launching happens only on an
+    // explicit click; scanning is cached and refreshed on demand.
+    let ui_weak = ui.as_weak();
+    let launch_library = std::rc::Rc::clone(&library_state);
+    ui.on_launch_game(move |key| {
+        let key_string = key.to_string();
+        let entry = launch_library
+            .borrow()
+            .iter()
+            .find(|game| game.dedup_key() == key_string)
+            .cloned();
+        let Some(entry) = entry else {
+            warn!(key = %key_string, "launch requested for an unknown game");
+            return;
+        };
+        match platform::launch_game(&entry) {
+            Ok(()) => {
+                info!(title = %entry.title, "game launch requested");
+                if let Some(ui) = ui_weak.upgrade() {
+                    ui.set_games_scan_status(format!("Launched: {}", entry.title).into());
+                }
+            }
+            Err(error) => {
+                warn!(%error, title = %entry.title, "game launch failed");
+                if let Some(ui) = ui_weak.upgrade() {
+                    ui.set_games_scan_status(format!("Launch failed: {error}").into());
+                }
+            }
+        }
+    });
+
+    let ui_weak = ui.as_weak();
+    let rescan_library = std::rc::Rc::clone(&library_state);
+    let rescan_cache_path = library_cache_path.clone();
+    let rescan_folders = config.game_folders.clone();
+    ui.on_rescan_games(move || {
+        let scanned = scan_library(&rescan_folders);
+        let count = scanned.len();
+        if let Some(path) = &rescan_cache_path {
+            if let Err(error) = games::save_library_cache(path, &scanned) {
+                warn!(%error, "game library cache could not be saved after rescan");
+            }
+        }
+        *rescan_library.borrow_mut() = scanned;
+        info!(count, "game library rescanned");
+        if let Some(ui) = ui_weak.upgrade() {
+            refresh_games_model(&ui, &rescan_library.borrow());
+            ui.set_games_scan_status(format!("{count} games found · just scanned").into());
+        }
+    });
+
+    let ui_weak = ui.as_weak();
+    let folder_library = std::rc::Rc::clone(&library_state);
+    let folder_cache_path = library_cache_path.clone();
+    let mut folder_config = config.clone();
+    let folder_config_path = config_path.clone();
+    ui.on_add_game_folder(move |path| {
+        let trimmed = path.trim().to_owned();
+        if trimmed.is_empty() {
+            return;
+        }
+        if !folder_config
+            .game_folders
+            .iter()
+            .any(|existing| existing.eq_ignore_ascii_case(&trimmed))
+        {
+            folder_config.game_folders.push(trimmed.clone());
+            if let Err(error) = folder_config.save_to(&folder_config_path) {
+                warn!(%error, "game folder preference could not be persisted");
+            }
+        }
+        let mut merged = folder_library.borrow().clone();
+        merged.extend(platform::scan_user_folder_games(std::slice::from_ref(&trimmed)));
+        let mut merged = games::dedupe_games(merged);
+        games::sort_games(&mut merged);
+        let count = merged.len();
+        if let Some(cache_path) = &folder_cache_path {
+            if let Err(error) = games::save_library_cache(cache_path, &merged) {
+                warn!(%error, "game library cache could not be saved after folder add");
+            }
+        }
+        *folder_library.borrow_mut() = merged;
+        info!(folder = %trimmed, count, "game folder added and library updated");
+        if let Some(ui) = ui_weak.upgrade() {
+            refresh_games_model(&ui, &folder_library.borrow());
+            ui.set_games_scan_status(format!("{count} games in library").into());
         }
     });
     // `config` itself is consumed by the clones above.
@@ -365,6 +468,9 @@ fn module_notice(page: Page) -> &'static str {
     match page {
         Page::Overview | Page::Hardware => {
             "Read-only provider data is provisional until compared with independent tools on the target PC."
+        }
+        Page::Gaming => {
+            "The library is cached locally after each scan; Rescan refreshes it explicitly. Steam games launch through the Steam client."
         }
         _ => {
             "This section is reserved for a later milestone; read-only hardware sampling remains active."

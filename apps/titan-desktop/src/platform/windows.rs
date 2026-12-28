@@ -1,0 +1,623 @@
+//! Windows implementations of the [`crate::platform`] facade: registry
+//! reads (Steam install path, uninstall entries), Start-menu shortcut
+//! walks and game launching via ShellExecute / `std::process`.
+
+use crate::games::{
+    GameEntry, GameKind, normalize_path_key, parse_appmanifest, parse_libraryfolders,
+    parse_lnk, steam_launch_url, title_from_exe_path,
+};
+use std::env;
+use std::ffi::OsString;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+use tracing::debug;
+use windows_sys::Win32::Foundation::WIN32_ERROR;
+use windows_sys::Win32::System::Registry::{
+    ERROR_SUCCESS, HKEY, HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE, KEY_READ, KEY_WOW64_32KEY,
+    KEY_WOW64_64KEY, REG_SZ, RegCloseKey, RegEnumKeyExW, RegOpenKeyExW, RegQueryValueExW,
+};
+use windows_sys::Win32::UI::Shell::ShellExecuteW;
+
+// ---------------------------------------------------------------------------
+// Small Win32 helpers
+// ---------------------------------------------------------------------------
+
+fn wide(value: &str) -> Vec<u16> {
+    value.encode_utf16().chain(std::iter::once(0)).collect()
+}
+
+/// Owned registry key handle; closes the key on drop.
+struct RegKey(HKEY);
+
+impl Drop for RegKey {
+    fn drop(&mut self) {
+        if !self.0.is_null() {
+            // SAFETY: self.0 is a live key returned by RegOpenKeyExW.
+            unsafe {
+                RegCloseKey(self.0);
+            }
+        }
+    }
+}
+
+fn reg_open(root: HKEY, subkey: &str, extra_flags: u32) -> Option<RegKey> {
+    let subkey_wide = wide(subkey);
+    let mut handle: HKEY = std::ptr::null_mut();
+    // SAFETY: handle receives the opened key; subkey_wide outlives the call.
+    let result = unsafe {
+        RegOpenKeyExW(
+            root,
+            subkey_wide.as_ptr(),
+            0,
+            KEY_READ | extra_flags,
+            &mut handle,
+        )
+    };
+    if result == ERROR_SUCCESS && !handle.is_null() {
+        Some(RegKey(handle))
+    } else {
+        None
+    }
+}
+
+/// Reads a REG_SZ / REG_EXPAND_SZ / REG_MULTI_SZ value as text.
+/// Multi-strings yield their first string.
+fn reg_read_string(key: HKEY, value_name: &str) -> Option<String> {
+    let name_wide = wide(value_name);
+    let mut value_type: u32 = 0;
+    let mut data_len: u32 = 0;
+    // SAFETY: null data pointer with length query is the documented pattern.
+    let result = unsafe {
+        RegQueryValueExW(
+            key,
+            name_wide.as_ptr(),
+            std::ptr::null_mut(),
+            &mut value_type,
+            std::ptr::null_mut(),
+            &mut data_len,
+        )
+    };
+    if result != ERROR_SUCCESS || data_len == 0 {
+        return None;
+    }
+    if value_type != REG_SZ && value_type != 2 /* REG_EXPAND_SZ */ && value_type != 7
+    /* REG_MULTI_SZ */
+    {
+        return None;
+    }
+    let mut buffer = vec![0u8; data_len as usize];
+    // SAFETY: buffer has exactly data_len bytes of writable storage.
+    let result = unsafe {
+        RegQueryValueExW(
+            key,
+            name_wide.as_ptr(),
+            std::ptr::null_mut(),
+            &mut value_type,
+            buffer.as_mut_ptr(),
+            &mut data_len,
+        )
+    };
+    if result != ERROR_SUCCESS {
+        return None;
+    }
+    buffer.truncate(data_len as usize);
+    let units: Vec<u16> = buffer
+        .chunks_exact(2)
+        .map(|chunk| u16::from_le_bytes([chunk[0], chunk[1]]))
+        .collect();
+    let text = String::from_utf16_lossy(&units);
+    let text = text.trim_end_matches('\0');
+    Some(
+        text.split('\0')
+            .next()
+            .unwrap_or_default()
+            .trim()
+            .to_owned(),
+    )
+}
+
+fn reg_subkey_names(key: HKEY) -> Vec<String> {
+    let mut names = Vec::new();
+    let mut buffer = vec![0u16; 256];
+    for index in 0u32.. {
+        let mut name_len = buffer.len() as u32;
+        // SAFETY: buffer is valid PWSTR storage; on success name_len holds
+        // the number of wide characters written (without the NUL).
+        let result = unsafe {
+            RegEnumKeyExW(
+                key,
+                index,
+                buffer.as_mut_ptr(),
+                &mut name_len,
+                std::ptr::null_mut(),
+                std::ptr::null_mut(),
+                std::ptr::null_mut(),
+                std::ptr::null_mut(),
+            )
+        };
+        if result != ERROR_SUCCESS {
+            break;
+        }
+        let len = (name_len as usize).min(buffer.len());
+        names.push(String::from_utf16_lossy(&buffer[..len]));
+        buffer.iter_mut().for_each(|unit| *unit = 0);
+    }
+    names
+}
+
+fn reg_read(root: HKEY, subkey: &str, value_name: &str, extra_flags: u32) -> Option<String> {
+    let key = reg_open(root, subkey, extra_flags)?;
+    reg_read_string(key.0, value_name)
+}
+
+// ---------------------------------------------------------------------------
+// Steam discovery
+// ---------------------------------------------------------------------------
+
+fn steam_install_dir_candidates() -> Vec<String> {
+    let mut candidates = Vec::new();
+    for (root, subkey, value) in [
+        (
+            HKEY_LOCAL_MACHINE,
+            "SOFTWARE\\WOW6432Node\\Valve\\Steam",
+            "InstallPath",
+        ),
+        (HKEY_LOCAL_MACHINE, "SOFTWARE\\Valve\\Steam", "InstallPath"),
+        (HKEY_CURRENT_USER, "SOFTWARE\\Valve\\Steam", "SteamPath"),
+        (HKEY_CURRENT_USER, "SOFTWARE\\Valve\\Steam", "InstallPath"),
+    ] {
+        if let Some(path) = reg_read(root, subkey, value, KEY_WOW64_64KEY) {
+            if !path.trim().is_empty() {
+                candidates.push(path);
+            }
+        }
+    }
+    // Common default locations as a last resort.
+    if let Some(program_files_x86) = env::var_os("ProgramFiles(x86)") {
+        candidates.push(
+            PathBuf::from(program_files_x86)
+                .join("Steam")
+                .to_string_lossy()
+                .into_owned(),
+        );
+    }
+    candidates
+}
+
+fn top_level_exes(dir: &Path) -> Vec<PathBuf> {
+    let mut exes = Vec::new();
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return exes;
+    };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if path.is_file()
+            && path
+                .extension()
+                .is_some_and(|ext| ext.eq_ignore_ascii_case("exe"))
+        {
+            exes.push(path);
+        }
+    }
+    exes.sort();
+    exes
+}
+
+/// Picks the most plausible primary executable inside a Steam install
+/// directory: an exe whose stem matches the install folder name or the
+/// game name (spaces removed) wins; otherwise no guess is made.
+fn primary_exe(dir: &Path, installdir: &str, title: &str) -> Option<String> {
+    let exes = top_level_exes(dir);
+    if exes.is_empty() {
+        return None;
+    }
+    let stem_of = |path: &Path| {
+        path.file_stem()
+            .map(|stem| stem.to_string_lossy().to_lowercase())
+            .unwrap_or_default()
+    };
+    let installdir_lower = installdir.trim().to_lowercase();
+    let title_compact = title.replace(' ', "").to_lowercase();
+    let pick = exes
+        .iter()
+        .find(|path| stem_of(path) == installdir_lower)
+        .or_else(|| exes.iter().find(|path| stem_of(path) == title_compact));
+    pick.map(|path| path.to_string_lossy().into_owned())
+}
+
+pub fn scan_steam_library_root(root: &str) -> Vec<GameEntry> {
+    let steamapps = Path::new(root).join("steamapps");
+    let Ok(entries) = std::fs::read_dir(&steamapps) else {
+        return Vec::new();
+    };
+
+    let mut games = Vec::new();
+    let mut manifests: Vec<PathBuf> = entries
+        .flatten()
+        .map(|entry| entry.path())
+        .filter(|path| {
+            path.extension()
+                .is_some_and(|ext| ext.eq_ignore_ascii_case("acf"))
+                && path
+                    .file_name()
+                    .and_then(|name| name.to_str())
+                    .is_some_and(|name| name.starts_with("appmanifest_"))
+        })
+        .collect();
+    manifests.sort();
+
+    for manifest_path in manifests {
+        let Ok(text) = std::fs::read_to_string(&manifest_path) else {
+            continue;
+        };
+        let Some(manifest) = parse_appmanifest(&text) else {
+            continue;
+        };
+        let install_dir = if manifest.installdir.is_empty() {
+            None
+        } else {
+            Some(
+                steamapps
+                    .join("common")
+                    .join(&manifest.installdir)
+                    .to_string_lossy()
+                    .into_owned(),
+            )
+        };
+        let mut process_names: Vec<String> = Vec::new();
+        let mut executable_path: Option<String> = None;
+        if let Some(dir) = &install_dir {
+            let dir_path = Path::new(dir);
+            for exe in top_level_exes(dir_path) {
+                if let Some(name) = exe.file_name().map(|n| n.to_string_lossy().to_lowercase()) {
+                    process_names.push(name);
+                }
+            }
+            process_names.sort();
+            process_names.dedup();
+            executable_path = primary_exe(dir_path, &manifest.installdir, &manifest.name);
+        }
+        let title = if manifest.name.trim().is_empty() {
+            format!("Steam app {}", manifest.appid)
+        } else {
+            manifest.name.clone()
+        };
+        games.push(GameEntry::steam(
+            title,
+            manifest.appid,
+            install_dir,
+            process_names,
+            executable_path,
+        ));
+    }
+    games
+}
+
+pub fn scan_steam_games() -> Vec<GameEntry> {
+    let mut library_roots: Vec<String> = Vec::new();
+    let mut seen: Vec<String> = Vec::new();
+    let mut push_root = |root: String| {
+        let key = normalize_path_key(&root);
+        if !seen.contains(&key) {
+            seen.push(key);
+            library_roots.push(root);
+        }
+    };
+
+    for install_dir in steam_install_dir_candidates() {
+        push_root(install_dir.clone());
+        // Library folders listed by the main install (additional drives).
+        let vdf_path = Path::new(&install_dir)
+            .join("steamapps")
+            .join("libraryfolders.vdf");
+        if let Ok(text) = std::fs::read_to_string(&vdf_path) {
+            for folder in parse_libraryfolders(&text) {
+                push_root(folder.path);
+            }
+        }
+    }
+
+    let mut games = Vec::new();
+    for root in library_roots {
+        let found = scan_steam_library_root(&root);
+        debug!(
+            library = %root,
+            games = found.len(),
+            "steam library scanned"
+        );
+        games.extend(found);
+    }
+    games
+}
+
+// ---------------------------------------------------------------------------
+// Uninstall registry discovery
+// ---------------------------------------------------------------------------
+
+struct UninstallCandidate {
+    title: String,
+    publisher: String,
+    display_icon: String,
+    install_location: String,
+}
+
+fn strip_icon_index(value: &str) -> String {
+    let trimmed = value.trim().trim_matches('"');
+    if let Some(comma) = trimmed.rfind(',') {
+        let suffix = &trimmed[comma + 1..];
+        if !suffix.is_empty() && suffix.bytes().all(|b| b.is_ascii_digit() || b == b'-') {
+            return trimmed[..comma].to_owned();
+        }
+    }
+    trimmed.to_owned()
+}
+
+fn resolve_uninstall_exe(candidate: &UninstallCandidate) -> Option<String> {
+    let icon_path = strip_icon_index(&candidate.display_icon);
+    if icon_path.to_lowercase().ends_with(".exe") && Path::new(&icon_path).is_file() {
+        return Some(icon_path);
+    }
+    let location = candidate.install_location.trim().trim_matches('"');
+    if !location.is_empty() {
+        let dir = Path::new(location);
+        if dir.is_dir() {
+            let exes: Vec<PathBuf> = top_level_exes(dir)
+                .into_iter()
+                .filter(|path| {
+                    path.file_name().is_some_and(|name| {
+                        !crate::games::is_helper_executable(&name.to_string_lossy())
+                    })
+                })
+                .collect();
+            if let Some(preferred) = exes.iter().find(|path| {
+                path.file_stem()
+                    .is_some_and(|stem| stem.eq_ignore_ascii_case(candidate.title.trim()))
+            }) {
+                return Some(preferred.to_string_lossy().into_owned());
+            }
+            if let Some(first) = exes.first() {
+                return Some(first.to_string_lossy().into_owned());
+            }
+        }
+    }
+    None
+}
+
+fn scan_uninstall_root(root: HKEY, subkey: &str, extra_flags: u32) -> Vec<GameEntry> {
+    let Some(key) = reg_open(root, subkey, extra_flags) else {
+        return Vec::new();
+    };
+    let current_exe_key = env::current_exe()
+        .map(|path| normalize_path_key(&path.to_string_lossy()))
+        .unwrap_or_default();
+
+    let mut games = Vec::new();
+    for entry_name in reg_subkey_names(key.0) {
+        let Some(entry_key) = reg_open(key.0, &entry_name, 0) else {
+            continue;
+        };
+        let title = reg_read_string(entry_key.0, "DisplayName").unwrap_or_default();
+        if title.trim().is_empty() {
+            continue;
+        }
+        let candidate = UninstallCandidate {
+            title: title.trim().to_owned(),
+            publisher: reg_read_string(entry_key.0, "DisplayPublisher").unwrap_or_default(),
+            display_icon: reg_read_string(entry_key.0, "DisplayIcon").unwrap_or_default(),
+            install_location: reg_read_string(entry_key.0, "InstallLocation").unwrap_or_default(),
+        };
+        let Some(exe_path) = resolve_uninstall_exe(&candidate) else {
+            continue;
+        };
+        // Never list TITAN Control itself as a discovered game.
+        if !current_exe_key.is_empty()
+            && normalize_path_key(&exe_path) == current_exe_key
+        {
+            continue;
+        }
+        if !crate::games::is_probable_game(
+            &candidate.title,
+            Some(&candidate.publisher),
+            &exe_path,
+            false,
+        ) {
+            continue;
+        }
+        games.push(GameEntry::from_exe(
+            candidate.title,
+            exe_path,
+            crate::games::GameSource::UninstallRegistry,
+        ));
+    }
+    games
+}
+
+pub fn scan_uninstall_games() -> Vec<GameEntry> {
+    let mut games = Vec::new();
+    games.extend(scan_uninstall_root(
+        HKEY_LOCAL_MACHINE,
+        "SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Uninstall",
+        KEY_WOW64_64KEY,
+    ));
+    games.extend(scan_uninstall_root(
+        HKEY_LOCAL_MACHINE,
+        "SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Uninstall",
+        KEY_WOW64_32KEY,
+    ));
+    games.extend(scan_uninstall_root(
+        HKEY_CURRENT_USER,
+        "SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Uninstall",
+        0,
+    ));
+    games
+}
+
+// ---------------------------------------------------------------------------
+// Start-menu discovery
+// ---------------------------------------------------------------------------
+
+fn start_menu_dirs() -> Vec<PathBuf> {
+    let mut dirs = Vec::new();
+    if let Some(appdata) = env::var_os("APPDATA") {
+        dirs.push(
+            PathBuf::from(appdata)
+                .join("Microsoft")
+                .join("Windows")
+                .join("Start Menu")
+                .join("Programs"),
+        );
+    }
+    if let Some(program_data) = env::var_os("ProgramData") {
+        dirs.push(
+            PathBuf::from(program_data)
+                .join("Microsoft")
+                .join("Windows")
+                .join("Start Menu")
+                .join("Programs"),
+        );
+    }
+    dirs
+}
+
+fn collect_lnks(
+    dir: &Path,
+    depth: u32,
+    in_games_folder: bool,
+    out: &mut Vec<(PathBuf, bool)>,
+) {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if path.is_dir() {
+            if depth > 0 {
+                let is_games = path
+                    .file_name()
+                    .is_some_and(|name| name.eq_ignore_ascii_case("Games"));
+                collect_lnks(&path, depth - 1, in_games_folder || is_games, out);
+            }
+        } else if path
+            .extension()
+            .is_some_and(|ext| ext.eq_ignore_ascii_case("lnk"))
+        {
+            out.push((path, in_games_folder));
+        }
+    }
+}
+
+pub fn scan_start_menu_games() -> Vec<GameEntry> {
+    let mut shortcuts: Vec<(PathBuf, bool)> = Vec::new();
+    for dir in start_menu_dirs() {
+        collect_lnks(&dir, 3, false, &mut shortcuts);
+    }
+    shortcuts.sort();
+
+    let mut games = Vec::new();
+    for (shortcut_path, in_games_folder) in shortcuts {
+        let Ok(bytes) = std::fs::read(&shortcut_path) else {
+            continue;
+        };
+        let Some(target) = parse_lnk(&bytes) else {
+            continue;
+        };
+        if !Path::new(&target.path).is_file() {
+            continue;
+        }
+        let title = shortcut_path
+            .file_stem()
+            .map(|stem| stem.to_string_lossy().into_owned())
+            .unwrap_or_else(|| title_from_exe_path(&target.path));
+        if !crate::games::is_probable_game(&title, None, &target.path, in_games_folder) {
+            continue;
+        }
+        if let Some(entry) = GameEntry::from_shortcut(title, target) {
+            games.push(entry);
+        }
+    }
+    games
+}
+
+// ---------------------------------------------------------------------------
+// Launching
+// ---------------------------------------------------------------------------
+
+fn shell_execute_open(
+    file: &str,
+    parameters: Option<&str>,
+    directory: Option<&str>,
+) -> Result<(), String> {
+    let operation = wide("open");
+    let file_wide = wide(file);
+    let parameters_wide = parameters.map(wide);
+    let directory_wide = directory.map(wide);
+    let parameters_ptr = parameters_wide
+        .as_ref()
+        .map_or(std::ptr::null(), |value| value.as_ptr());
+    let directory_ptr = directory_wide
+        .as_ref()
+        .map_or(std::ptr::null(), |value| value.as_ptr());
+    // SAFETY: all strings are NUL-terminated wide buffers that outlive the call.
+    let result = unsafe {
+        ShellExecuteW(
+            std::ptr::null_mut(),
+            operation.as_ptr(),
+            file_wide.as_ptr(),
+            parameters_ptr,
+            directory_ptr,
+            1, // SW_SHOWNORMAL
+        )
+    };
+    // Values above 32 indicate success (SE_ERR_* codes are <= 32).
+    if (result as isize) > 32 {
+        Ok(())
+    } else {
+        Err(format!(
+            "ShellExecute failed with code {} for {file}",
+            result as isize
+        ))
+    }
+}
+
+pub fn launch_game(game: &GameEntry) -> Result<(), String> {
+    match &game.kind {
+        GameKind::Steam { appid } => {
+            let url = steam_launch_url(*appid)
+                .ok_or_else(|| format!("invalid Steam appid {appid}"))?;
+            debug!(appid, url = %url, "launching steam game");
+            shell_execute_open(&url, None, None)
+        }
+        GameKind::Exe { path } => {
+            let exe = Path::new(path);
+            let mut command = Command::new(exe);
+            if let Some(dir) = exe.parent() {
+                if !dir.as_os_str().is_empty() {
+                    command.current_dir(dir);
+                }
+            }
+            command
+                .spawn()
+                .map(|_| ())
+                .map_err(|error| format!("could not launch {path}: {error}"))
+        }
+        GameKind::Shortcut {
+            target,
+            arguments,
+            working_dir,
+        } => {
+            use std::os::windows::process::CommandExt;
+            let mut command = Command::new(target);
+            if !working_dir.is_empty() {
+                command.current_dir(working_dir);
+            }
+            if !arguments.is_empty() {
+                // raw_arg preserves the shortcut's original quoting.
+                command.raw_arg(arguments);
+            }
+            command
+                .spawn()
+                .map(|_| ())
+                .map_err(|error| format!("could not launch {target}: {error}"))
+        }
+    }
+}

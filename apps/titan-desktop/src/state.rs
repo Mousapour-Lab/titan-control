@@ -138,6 +138,21 @@ mod tests {
     }
 
     #[test]
+    fn gaming_page_is_no_longer_a_placeholder() {
+        // Ticket 03: Page::Gaming must leave placeholder status and show the
+        // real (cached) game library instead of an empty state.
+        assert!(Page::Gaming.is_implemented());
+        assert!(Page::Overview.is_implemented());
+        assert!(Page::Hardware.is_implemented());
+        assert!(Page::Settings.is_implemented());
+        // Pages that are still planned must not claim to be implemented.
+        assert!(!Page::Performance.is_implemented());
+        assert!(!Page::Overlay.is_implemented());
+        assert!(!Page::Recording.is_implemented());
+        assert!(!Page::History.is_implemented());
+    }
+
+    #[test]
     fn all_navigation_ids_have_a_title() {
         for id in 0..=10 {
             let page = Page::from_id(id).expect("known page id");
