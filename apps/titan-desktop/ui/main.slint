@@ -946,9 +946,12 @@ component HardwarePage inherits Rectangle {
 component GamingPage inherits Rectangle {
     in property <[GameEntry]> games;
     in property <string> gaming-status;
+    in property <string> selected-game-name;
     callback launch-game(int);
+    callback select-game(int);
     callback rescan-games();
     callback add-game-folder(string);
+    callback save-manual-spec(string, string, string, string, string);
 
     VerticalLayout {
         x: ThemeTokens.sp-xl;
@@ -1039,9 +1042,57 @@ component GamingPage inherits Rectangle {
                         }
 
                         SmallButton {
+                            label: "Spec…";
+                            clicked => { root.select-game(index); }
+                        }
+
+                        SmallButton {
                             label: "Launch";
                             clicked => { root.launch-game(index); }
                         }
+                    }
+                }
+            }
+        }
+
+        VerticalLayout {
+            spacing: ThemeTokens.sp-xs;
+
+            Text {
+                text: "Manual spec (پیشنهاد) for standalone games — selected: " + root.selected-game-name;
+                color: ThemeTokens.text-secondary;
+                font-size: 12px;
+                overflow: elide;
+            }
+
+            HorizontalLayout {
+                spacing: ThemeTokens.sp-xs;
+                alignment: center;
+
+                min-ram-edit := LineEdit {
+                    placeholder-text: "Min RAM (GB)";
+                    horizontal-stretch: 1;
+                }
+                rec-ram-edit := LineEdit {
+                    placeholder-text: "Rec RAM (GB)";
+                    horizontal-stretch: 1;
+                }
+                min-vram-edit := LineEdit {
+                    placeholder-text: "Min VRAM (MB)";
+                    horizontal-stretch: 1;
+                }
+                rec-vram-edit := LineEdit {
+                    placeholder-text: "Rec VRAM (MB)";
+                    horizontal-stretch: 1;
+                }
+                storage-edit := LineEdit {
+                    placeholder-text: "Storage (GB)";
+                    horizontal-stretch: 1;
+                }
+                SmallButton {
+                    label: "Save spec";
+                    clicked => {
+                        root.save-manual-spec(min-ram-edit.text, rec-ram-edit.text, min-vram-edit.text, rec-vram-edit.text, storage-edit.text);
                     }
                 }
             }
@@ -1701,14 +1752,17 @@ export component MainWindow inherits Window {
     in-out property <string> gaming-status: "Library not scanned yet — open this page or press Rescan.";
     in-out property <string> active-game-name: "—";
     in-out property <string> active-game-status: "No known game is running.";
+    in-out property <string> selected-game-name: "no game selected";
 
     callback navigate(int);
     callback apply-theme(int);
     callback set-startup(bool);
     callback set-start-minimized(bool);
     callback launch-game(int);
+    callback select-game(int);
     callback rescan-games();
     callback add-game-folder(string);
+    callback save-manual-spec(string, string, string, string, string);
 
     Rectangle {
         width: parent.width;
@@ -2022,9 +2076,12 @@ export component MainWindow inherits Window {
                         visible: root.active-page == 2;
                         games: root.games;
                         gaming-status: root.gaming-status;
+                        selected-game-name: root.selected-game-name;
                         launch-game(index) => { root.launch-game(index); }
+                        select-game(index) => { root.select-game(index); }
                         rescan-games() => { root.rescan-games(); }
                         add-game-folder(folder) => { root.add-game-folder(folder); }
+                        save-manual-spec(a, b, c, d, e) => { root.save-manual-spec(a, b, c, d, e); }
                     }
 
                     PerformancePage {

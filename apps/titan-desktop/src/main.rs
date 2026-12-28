@@ -2,6 +2,7 @@
 
 mod config;
 mod game_library;
+mod game_settings;
 mod platform;
 mod playtime;
 mod processes;
@@ -90,6 +91,16 @@ fn main() -> Result<()> {
             tracker.mark_saved();
         }
     }
+    // Requirements cache (ticket 05): shared with a background refresh
+    // thread because fetching must never block the UI thread.
+    let requirements_path = library_cache_path
+        .parent()
+        .map(std::path::Path::to_path_buf)
+        .unwrap_or_default()
+        .join("game-requirements.json");
+    let requirements_cache = Arc::new(std::sync::Mutex::new(
+        game_settings::RequirementsCache::load_from(&requirements_path),
+    ));
     let gaming_shared = std::rc::Rc::new(std::cell::RefCell::new(GamingShared {
         games: cached_library
             .as_ref()
@@ -100,7 +111,18 @@ fn main() -> Result<()> {
         tracker,
         sessions_path,
         last_sessions_saved: playtime::now_epoch_secs(),
+        requirements: Arc::clone(&requirements_cache),
+        requirements_path: requirements_path.clone(),
+        hardware: game_settings::DetectedHardware::default(),
+        selected_game: None,
     }));
+    if !gaming_shared.borrow().games.is_empty() {
+        spawn_requirements_refresh(
+            gaming_shared.borrow().games.clone(),
+            requirements_cache,
+            requirements_path,
+        );
+    }
 
     let ui = MainWindow::new().context("failed to create Slint window")?;
     ui.set_module_notice("Read-only discovery is active where a platform provider is available; target-PC validation is pending.".into());
@@ -304,6 +326,113 @@ fn main() -> Result<()> {
         }
     });
 
+    // Manual requirement specs for standalone games (ticket 05 R4): the
+    // "Spec…" button selects a game, the form stores its numbers.
+    let ui_weak = ui.as_weak();
+    let select_gaming = std::rc::Rc::clone(&gaming_shared);
+    ui.on_select_game(move |index| {
+        let mut shared = select_gaming.borrow_mut();
+        match shared.games.get(index as usize) {
+            Some(game) => {
+                shared.selected_game = Some(index as usize);
+                let name = game.name.clone();
+                drop(shared);
+                if let Some(ui) = ui_weak.upgrade() {
+                    ui.set_selected_game_name(name.into());
+                }
+            }
+            None => warn!(index, "spec requested for a missing library entry"),
+        }
+    });
+
+    let ui_weak = ui.as_weak();
+    let manual_gaming = std::rc::Rc::clone(&gaming_shared);
+    ui.on_save_manual_spec(move |min_ram, rec_ram, min_vram, rec_vram, storage| {
+        let (status, refresh) = {
+            let mut shared = manual_gaming.borrow_mut();
+            match shared
+                .selected_game
+                .and_then(|index| shared.games.get(index))
+                .cloned()
+            {
+                Some(game) => {
+                    let requirements = game_settings::manual_requirements(
+                        game_settings::parse_optional_f64(&min_ram),
+                        game_settings::parse_optional_f64(&rec_ram),
+                        game_settings::parse_optional_u32(&min_vram),
+                        game_settings::parse_optional_u32(&rec_vram),
+                        game_settings::parse_optional_f64(&storage),
+                    );
+                    let has_value = requirements
+                        .minimum
+                        .as_ref()
+                        .map(|spec| {
+                            spec.ram_gb.is_some() || spec.vram_mb.is_some() || spec.storage_gb.is_some()
+                        })
+                        .unwrap_or(false)
+                        || requirements
+                            .recommended
+                            .as_ref()
+                            .map(|spec| spec.ram_gb.is_some() || spec.vram_mb.is_some())
+                            .unwrap_or(false);
+                    if !has_value {
+                        (
+                            "Enter at least one number for the manual spec.".to_owned(),
+                            false,
+                        )
+                    } else {
+                        let key = game.key();
+                        {
+                            let mut cache = lock_requirements(&shared.requirements);
+                            cache.put(
+                                key.clone(),
+                                game_settings::CachedRequirements {
+                                    fetched_at_epoch_secs: playtime::now_epoch_secs(),
+                                    manual: true,
+                                    requirements,
+                                },
+                            );
+                        }
+                        {
+                            let cache = lock_requirements(&shared.requirements);
+                            if let Err(error) = cache.save_to(&shared.requirements_path) {
+                                warn!(%error, "manual spec could not be persisted");
+                            }
+                        }
+                        let detail = {
+                            let cache = lock_requirements(&shared.requirements);
+                            game_settings::cached_recommendation(
+                                &shared.hardware,
+                                &cache,
+                                &key,
+                                game.steam_appid.is_some(),
+                            )
+                        };
+                        let reason = detail.reasons.first().cloned().unwrap_or_default();
+                        (
+                            format!(
+                                "Saved manual spec for {} — {} ({reason})",
+                                game.name,
+                                detail.suggestion_line()
+                            ),
+                            true,
+                        )
+                    }
+                }
+                None => (
+                    "Select a game with the Spec… button first.".to_owned(),
+                    false,
+                ),
+            }
+        };
+        if let Some(ui) = ui_weak.upgrade() {
+            if refresh {
+                apply_games_to_ui(&ui, &manual_gaming.borrow());
+            }
+            ui.set_gaming_status(status.into());
+        }
+    });
+
     // `config` itself is consumed by the clones above.
     let _ = &mut config;
 
@@ -343,6 +472,11 @@ fn main() -> Result<()> {
                 last_snapshot = Some(snapshot.clone());
                 if let Some(ui) = ui_weak.upgrade() {
                     apply_snapshot(&ui, snapshot.as_ref(), false);
+                }
+                // Keep the suggestion engine's hardware view current
+                // (ticket 05); best-effort, never blocks the telemetry path.
+                if let Ok(mut shared) = poll_gaming.try_borrow_mut() {
+                    shared.hardware = game_settings::DetectedHardware::from_snapshot(snapshot.as_ref());
                 }
             }
         }
@@ -480,7 +614,7 @@ fn install_panic_hook(log_path: std::path::PathBuf) {
     }));
 }
 
-/// Shared game-library state for the GUI thread (tickets 03–04).
+/// Shared game-library state for the GUI thread (tickets 03–05).
 struct GamingShared {
     games: Vec<Game>,
     cache_path: PathBuf,
@@ -488,6 +622,10 @@ struct GamingShared {
     tracker: playtime::SessionTracker,
     sessions_path: PathBuf,
     last_sessions_saved: u64,
+    requirements: Arc<std::sync::Mutex<game_settings::RequirementsCache>>,
+    requirements_path: PathBuf,
+    hardware: game_settings::DetectedHardware,
+    selected_game: Option<usize>,
 }
 
 impl GamingShared {
@@ -536,30 +674,104 @@ fn scan_and_cache(shared: &mut GamingShared, config: &AppConfig) -> String {
         warn!(%error, "game library cache could not be saved");
     }
     info!(games = count, "game library scan finished");
+    spawn_requirements_refresh(
+        shared.games.clone(),
+        Arc::clone(&shared.requirements),
+        shared.requirements_path.clone(),
+    );
     format!("Found {count} game(s). The result is cached; press Rescan to search again.")
+}
+
+/// Downloads missing/stale Steam requirements on a detached thread
+/// (ticket 05 R1: short timeout, cached, offline-safe). The UI thread only
+/// ever reads the shared cache.
+fn spawn_requirements_refresh(
+    games: Vec<Game>,
+    cache: Arc<std::sync::Mutex<game_settings::RequirementsCache>>,
+    requirements_path: PathBuf,
+) {
+    let spawned = std::thread::Builder::new()
+        .name("titan-requirements".to_owned())
+        .spawn(move || {
+            let now = playtime::now_epoch_secs();
+            let mut changed = false;
+            for game in &games {
+                let Some(appid) = game.steam_appid else {
+                    continue;
+                };
+                {
+                    let guard = lock_requirements(&cache);
+                    if guard.get_fresh(&game.key(), now).is_some() {
+                        continue;
+                    }
+                }
+                let mut guard = lock_requirements(&cache);
+                changed |= game_settings::refresh_one(
+                    &game.key(),
+                    appid,
+                    &|id| game_settings::fetch_steam_appdetails(id, game_settings::DEFAULT_FETCH_TIMEOUT),
+                    &mut guard,
+                    now,
+                );
+            }
+            if changed {
+                let guard = lock_requirements(&cache);
+                if let Err(error) = guard.save_to(&requirements_path) {
+                    warn!(%error, "requirements cache could not be saved");
+                }
+            }
+        });
+    if let Err(error) = spawned {
+        warn!(%error, "requirements refresh thread could not start");
+    }
+}
+
+fn lock_requirements(
+    cache: &Arc<std::sync::Mutex<game_settings::RequirementsCache>>,
+) -> std::sync::MutexGuard<'_, game_settings::RequirementsCache> {
+    match cache.lock() {
+        Ok(guard) => guard,
+        Err(poisoned) => poisoned.into_inner(),
+    }
 }
 
 fn apply_games_to_ui(ui: &MainWindow, shared: &GamingShared) {
     let summaries = shared.tracker.summaries();
+    let cache = lock_requirements(&shared.requirements);
     let entries: Vec<GameEntry> = shared
         .games
         .iter()
         .map(|game| {
-            let summary = summaries.get(&game.key());
+            let key = game.key();
+            let summary = summaries.get(&key);
+            let suggestion = game_settings::cached_recommendation(
+                &shared.hardware,
+                &cache,
+                &key,
+                game.steam_appid.is_some(),
+            )
+            .suggestion_line();
             GameEntry {
                 name: game.name.clone().into(),
                 source: game.source.label().into(),
-                detail: game_row_detail(game, summary, shared.tracker.is_running(&game.key()))
+                detail: game_row_detail(game, summary, shared.tracker.is_running(&key), &suggestion)
                     .into(),
             }
         })
         .collect();
+    drop(cache);
     ui.set_games(ModelRc::new(VecModel::from(entries)));
 }
 
-/// Library row detail with play-time totals (ticket 04 R4).
-fn game_row_detail(game: &Game, summary: Option<&playtime::PlaySummary>, running: bool) -> String {
-    let mut detail = game.detail();
+/// Library row detail with the setting suggestion (ticket 05) and
+/// play-time totals (ticket 04 R4).
+fn game_row_detail(
+    game: &Game,
+    summary: Option<&playtime::PlaySummary>,
+    running: bool,
+    suggestion: &str,
+) -> String {
+    let mut detail = format!("{} · {suggestion}", game.detail());
     if running {
         detail.push_str(" · Running now");
     }
