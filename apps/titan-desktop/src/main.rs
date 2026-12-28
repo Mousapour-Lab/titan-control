@@ -332,7 +332,10 @@ fn main() -> Result<()> {
     let select_gaming = std::rc::Rc::clone(&gaming_shared);
     ui.on_select_game(move |index| {
         let mut shared = select_gaming.borrow_mut();
-        let name = shared.games.get(index as usize).map(|game| game.name.clone());
+        let name = shared
+            .games
+            .get(index as usize)
+            .map(|game| game.name.clone());
         match name {
             Some(name) => {
                 shared.selected_game = Some(index as usize);
