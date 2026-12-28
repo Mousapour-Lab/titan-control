@@ -3,6 +3,8 @@
 mod config;
 mod game_library;
 mod platform;
+mod playtime;
+mod processes;
 mod provider;
 mod providers;
 mod scheduler;
@@ -62,6 +64,32 @@ fn main() -> Result<()> {
         })
         .join("game-library.json");
     let cached_library = LibrarySnapshot::load_from(&library_cache_path);
+    // Play-time sessions (ticket 04): load persisted sessions and close any
+    // session a previous run left open (crash recovery, R3).
+    let sessions_path = library_cache_path
+        .parent()
+        .map(std::path::Path::to_path_buf)
+        .unwrap_or_default()
+        .join(playtime::sessions_file_name());
+    let stored_sessions = playtime::PlaytimeStore::load_from(&sessions_path)
+        .map(|store| store.sessions)
+        .unwrap_or_default();
+    let mut tracker = playtime::SessionTracker::new(stored_sessions);
+    let recovered_sessions = tracker.recover_incomplete();
+    if recovered_sessions > 0 {
+        info!(
+            recovered = recovered_sessions,
+            "closed play-time sessions left open by a previous run"
+        );
+        let store = playtime::PlaytimeStore {
+            sessions: tracker.sessions().to_vec(),
+        };
+        if let Err(error) = store.save_to(&sessions_path) {
+            warn!(%error, "recovered sessions could not be persisted");
+        } else {
+            tracker.mark_saved();
+        }
+    }
     let gaming_shared = std::rc::Rc::new(std::cell::RefCell::new(GamingShared {
         games: cached_library
             .as_ref()
@@ -69,6 +97,9 @@ fn main() -> Result<()> {
             .unwrap_or_default(),
         cache_path: library_cache_path.clone(),
         scanned: cached_library.is_some(),
+        tracker,
+        sessions_path,
+        last_sessions_saved: playtime::now_epoch_secs(),
     }));
 
     let ui = MainWindow::new().context("failed to create Slint window")?;
@@ -82,7 +113,7 @@ fn main() -> Result<()> {
     ui.set_telemetry_state("Waiting".into());
     {
         let shared = gaming_shared.borrow();
-        apply_games_to_ui(&ui, &shared.games);
+        apply_games_to_ui(&ui, &shared);
         if shared.scanned {
             ui.set_gaming_status(
                 format!(
@@ -130,7 +161,7 @@ fn main() -> Result<()> {
             ui.set_active_page_subtitle(page_subtitle(current_page).into());
             ui.set_module_notice(module_notice(current_page).into());
             if let Some(status) = gaming_status {
-                apply_games_to_ui(&ui, &navigate_gaming.borrow().games);
+                apply_games_to_ui(&ui, &navigate_gaming.borrow());
                 ui.set_gaming_status(status.into());
             }
         } else {
@@ -198,7 +229,7 @@ fn main() -> Result<()> {
             scan_and_cache(&mut shared, &rescan_config)
         };
         if let Some(ui) = ui_weak.upgrade() {
-            apply_games_to_ui(&ui, &rescan_gaming.borrow().games);
+            apply_games_to_ui(&ui, &rescan_gaming.borrow());
             ui.set_gaming_status(status.into());
         }
     });
@@ -239,7 +270,7 @@ fn main() -> Result<()> {
             status
         };
         if let Some(ui) = ui_weak.upgrade() {
-            apply_games_to_ui(&ui, &folder_gaming.borrow().games);
+            apply_games_to_ui(&ui, &folder_gaming.borrow());
             ui.set_gaming_status(status.into());
         }
     });
@@ -278,6 +309,14 @@ fn main() -> Result<()> {
 
     let (latest_snapshot, worker) = SamplingWorker::start(SamplingMode::Normal)
         .context("failed to start bounded telemetry worker")?;
+    // Shared with the UI timer so play-time polls can switch the sampling
+    // mode while a game runs (ticket 04 R5). The worker only shuts down when
+    // the last Rc drops (after the timer is stopped below).
+    let worker = std::rc::Rc::new(worker);
+    let poll_worker = std::rc::Rc::clone(&worker);
+    let poll_gaming = std::rc::Rc::clone(&gaming_shared);
+    let mut poll_ticks: u32 = 0;
+    let mut was_gaming_active = false;
     let ui_weak = ui.as_weak();
     let timer = Timer::default();
     let mut last_snapshot: Option<Arc<TelemetrySnapshot>> = None;
@@ -308,6 +347,18 @@ fn main() -> Result<()> {
             }
         }
 
+        // Play-time poll every 4 ticks (ticket 04): process matching is
+        // cheap, but there is no need to enumerate processes every second.
+        poll_ticks += 1;
+        if poll_ticks % 4 == 1 {
+            poll_playtime(
+                &ui_weak,
+                &poll_gaming,
+                &poll_worker,
+                &mut was_gaming_active,
+            );
+        }
+
         if !received_new_snapshot && last_update.elapsed() >= SamplingMode::Normal.interval() * 3 {
             if let Some(ui) = ui_weak.upgrade() {
                 if let Some(snapshot) = last_snapshot.as_ref() {
@@ -331,6 +382,16 @@ fn main() -> Result<()> {
     );
     let result = ui.run().context("Slint event loop failed");
     timer.stop();
+    // Flush the latest play-time heartbeat; an open session is closed by
+    // crash recovery on the next start either way (ticket 04 R3).
+    {
+        let mut shared = gaming_shared.borrow_mut();
+        if shared.tracker.is_dirty() {
+            if let Err(error) = shared.save_sessions() {
+                warn!(%error, "final play-time session save failed");
+            }
+        }
+    }
     drop(worker);
     info!("application event loop ended");
     result
@@ -424,11 +485,29 @@ fn install_panic_hook(log_path: std::path::PathBuf) {
     }));
 }
 
-/// Shared game-library state for the GUI thread (ticket 03).
+/// Shared game-library state for the GUI thread (tickets 03–04).
 struct GamingShared {
     games: Vec<Game>,
     cache_path: PathBuf,
     scanned: bool,
+    tracker: playtime::SessionTracker,
+    sessions_path: PathBuf,
+    last_sessions_saved: u64,
+}
+
+impl GamingShared {
+    /// Persists sessions (ticket 04 R2) and clears the dirty flag.
+    fn save_sessions(&mut self) -> Result<(), String> {
+        let store = playtime::PlaytimeStore {
+            sessions: self.tracker.sessions().to_vec(),
+        };
+        store
+            .save_to(&self.sessions_path)
+            .map_err(|error| error.to_string())?;
+        self.tracker.mark_saved();
+        self.last_sessions_saved = playtime::now_epoch_secs();
+        Ok(())
+    }
 }
 
 fn run_library_scan(config: &AppConfig) -> Vec<Game> {
@@ -465,16 +544,120 @@ fn scan_and_cache(shared: &mut GamingShared, config: &AppConfig) -> String {
     format!("Found {count} game(s). The result is cached; press Rescan to search again.")
 }
 
-fn apply_games_to_ui(ui: &MainWindow, games: &[Game]) {
-    let entries: Vec<GameEntry> = games
+fn apply_games_to_ui(ui: &MainWindow, shared: &GamingShared) {
+    let summaries = shared.tracker.summaries();
+    let entries: Vec<GameEntry> = shared
+        .games
         .iter()
-        .map(|game| GameEntry {
-            name: game.name.clone().into(),
-            source: game.source.label().into(),
-            detail: game.detail().into(),
+        .map(|game| {
+            let summary = summaries.get(&game.key());
+            GameEntry {
+                name: game.name.clone().into(),
+                source: game.source.label().into(),
+                detail: game_row_detail(game, summary, shared.tracker.is_running(&game.key()))
+                    .into(),
+            }
         })
         .collect();
     ui.set_games(ModelRc::new(VecModel::from(entries)));
+}
+
+/// Library row detail with play-time totals (ticket 04 R4).
+fn game_row_detail(
+    game: &Game,
+    summary: Option<&playtime::PlaySummary>,
+    running: bool,
+) -> String {
+    let mut detail = game.detail();
+    if running {
+        detail.push_str(" · Running now");
+    }
+    if let Some(summary) = summary {
+        if summary.total_secs > 0 {
+            detail.push_str(&format!(
+                " · Total {}",
+                playtime::format_duration(summary.total_secs)
+            ));
+            if let Some(last_end) = summary.last_end {
+                detail.push_str(&format!(
+                    " · Last session {}",
+                    playtime::format_clock(last_end)
+                ));
+            }
+        }
+    }
+    detail
+}
+
+fn set_active_game_ui(ui: &MainWindow, active: Option<(String, u64)>) {
+    match active {
+        Some((name, started_at)) => {
+            ui.set_active_game_name(name.into());
+            ui.set_active_game_status(
+                format!(
+                    "Running since {} UTC — this session is being tracked locally.",
+                    playtime::format_clock(started_at)
+                )
+                .into(),
+            );
+        }
+        None => {
+            ui.set_active_game_name("—".into());
+            ui.set_active_game_status("No known game is running.".into());
+        }
+    }
+}
+
+/// One play-time poll (ticket 04): list processes, match library games,
+/// advance the session tracker, persist sessions (throttled heartbeats)
+/// and switch the sampling mode while a game runs (R5).
+fn poll_playtime(
+    ui_weak: &slint::Weak<MainWindow>,
+    shared: &std::rc::Rc<std::cell::RefCell<GamingShared>>,
+    worker: &SamplingWorker,
+    was_gaming_active: &mut bool,
+) {
+    let now = playtime::now_epoch_secs();
+    let processes = platform::list_processes();
+    let (changed, active_info, gaming_changed, now_active) = {
+        let mut shared = shared.borrow_mut();
+        let matched = playtime::match_running_games(&processes, &shared.games);
+        let changed = shared.tracker.observe(&matched, now);
+        let now_active = !matched.is_empty();
+        let due_to_save = changed
+            || (shared.tracker.is_dirty()
+                && now.saturating_sub(shared.last_sessions_saved) >= 30);
+        if due_to_save {
+            if let Err(error) = shared.save_sessions() {
+                warn!(%error, "play-time sessions could not be persisted");
+            }
+        }
+        let active_info = shared
+            .tracker
+            .active_session()
+            .map(|session| (session.game_name.clone(), session.started_at));
+        let gaming_changed = now_active != *was_gaming_active;
+        *was_gaming_active = now_active;
+        (changed, active_info, gaming_changed, now_active)
+    };
+    if gaming_changed {
+        let mode = if now_active {
+            SamplingMode::Gaming
+        } else {
+            SamplingMode::Normal
+        };
+        if let Err(error) = worker.set_mode(mode) {
+            warn!(%error, "could not switch sampling mode for game state");
+        } else {
+            info!(?mode, "sampling mode follows game state");
+        }
+    }
+    if changed || gaming_changed {
+        if let Some(ui) = ui_weak.upgrade() {
+            apply_games_to_ui(&ui, &shared.borrow());
+            set_active_game_ui(&ui, active_info);
+        }
+    }
 }
 
 fn page_subtitle(page: Page) -> &'static str {

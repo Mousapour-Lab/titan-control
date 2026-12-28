@@ -6,7 +6,10 @@
 //! lists, launch of a loose executable still works, everything else is an
 //! error string) — mirroring the telemetry provider fallback.
 
-use crate::game_library::{LaunchPlan, UninstallEntry, steam_rungame_url};
+use crate::{
+    game_library::{LaunchPlan, UninstallEntry, steam_rungame_url},
+    processes::ProcessInfo,
+};
 use std::path::{Path, PathBuf};
 
 /// Steam install root, when it can be located on this machine.
@@ -79,20 +82,143 @@ pub fn execute_launch(plan: &LaunchPlan) -> Result<(), String> {
     }
 }
 
+/// Snapshot of running processes (empty on non-Windows hosts). Best
+/// effort per process: a process we cannot open still appears with its
+/// executable name and thread count from the snapshot entry.
+pub fn list_processes() -> Vec<ProcessInfo> {
+    #[cfg(target_os = "windows")]
+    {
+        windows::list_processes()
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        Vec::new()
+    }
+}
+
 #[cfg(target_os = "windows")]
 mod windows {
     use super::*;
     use std::os::windows::ffi::OsStrExt;
     use windows_sys::Win32::{
-        System::Registry::{
-            HKEY, HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE, KEY_READ, RegCloseKey, RegEnumKeyExW,
-            RegOpenKeyExW, RegQueryValueExW,
+        Foundation::{CloseHandle, FILETIME, HANDLE},
+        System::{
+            Diagnostics::ToolHelp::{
+                CreateToolhelp32Snapshot, PROCESSENTRY32W, Process32FirstW, Process32NextW,
+                TH32CS_SNAPPROCESS,
+            },
+            Registry::{
+                HKEY, HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE, KEY_READ, RegCloseKey, RegEnumKeyExW,
+                RegOpenKeyExW, RegQueryValueExW,
+            },
+            Threading::{
+                GetProcessTimes, OpenProcess, QueryFullProcessImageNameW,
+                PROCESS_QUERY_INFORMATION, PROCESS_VM_READ,
+            },
         },
         UI::Shell::{SHELLEXECUTEINFOW, ShellExecuteExW},
     };
 
     fn wide(value: &str) -> Vec<u16> {
         value.encode_utf16().chain(std::iter::once(0)).collect()
+    }
+
+    pub(super) fn list_processes() -> Vec<ProcessInfo> {
+        // SAFETY: the snapshot handle is closed on every path below.
+        let snapshot: HANDLE = unsafe { CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) };
+        if snapshot.is_null() || snapshot as isize == -1 {
+            return Vec::new();
+        }
+        let mut entry: PROCESSENTRY32W = unsafe { std::mem::zeroed() };
+        entry.dwSize = std::mem::size_of::<PROCESSENTRY32W>() as u32;
+        let mut processes = Vec::new();
+        // SAFETY: entry is zero-initialized with dwSize set before each
+        // First/Next call, and outlives the snapshot handle usage.
+        let mut ok = unsafe { Process32FirstW(snapshot, &mut entry) };
+        while ok != 0 {
+            let exe_name = String::from_utf16_lossy(&entry.szExeFile)
+                .trim_end_matches('\0')
+                .to_owned();
+            let mut info = ProcessInfo {
+                pid: entry.th32ProcessID,
+                exe_name,
+                exe_path: None,
+                thread_count: entry.cntThreads,
+                cpu_time_secs: 0.0,
+            };
+            enrich_process(&mut info);
+            processes.push(info);
+            // SAFETY: dwSize must be (re)set for each Next call.
+            entry.dwSize = std::mem::size_of::<PROCESSENTRY32W>() as u32;
+            ok = unsafe { Process32NextW(snapshot, &mut entry) };
+        }
+        // SAFETY: snapshot came from CreateToolhelp32Snapshot above.
+        unsafe {
+            let _ = CloseHandle(snapshot);
+        }
+        processes
+    }
+
+    /// Best-effort CPU-time and full-path lookup for one process. Failures
+    /// leave the defaults from the snapshot entry untouched.
+    fn enrich_process(info: &mut ProcessInfo) {
+        if info.pid == 0 {
+            return;
+        }
+        // SAFETY: the handle is closed on every path in this function.
+        let handle: HANDLE = unsafe {
+            OpenProcess(
+                PROCESS_QUERY_INFORMATION | PROCESS_VM_READ,
+                0,
+                info.pid,
+            )
+        };
+        if handle.is_null() {
+            return;
+        }
+        let mut kernel_time = FILETIME::default();
+        let mut user_time = FILETIME::default();
+        // SAFETY: all time pointers refer to writable FILETIME values.
+        let times_ok = unsafe {
+            GetProcessTimes(
+                handle,
+                std::ptr::null_mut(),
+                std::ptr::null_mut(),
+                &mut kernel_time,
+                &mut user_time,
+            )
+        };
+        if times_ok != 0 {
+            info.cpu_time_secs = (filetime_units(kernel_time) + filetime_units(user_time))
+                as f64
+                / 10_000_000.0;
+        }
+        let mut wide_path = [0u16; 1024];
+        let mut path_size = wide_path.len() as u32;
+        // SAFETY: the buffer is writable and path_size reports its capacity
+        // in characters, as documented.
+        let path_ok = unsafe {
+            QueryFullProcessImageNameW(
+                handle,
+                0,
+                wide_path.as_mut_ptr(),
+                &mut path_size,
+            )
+        };
+        if path_ok != 0 {
+            let text = String::from_utf16_lossy(&wide_path[..path_size as usize]);
+            if !text.is_empty() {
+                info.exe_path = Some(text);
+            }
+        }
+        // SAFETY: handle came from OpenProcess above and is closed once.
+        unsafe {
+            let _ = CloseHandle(handle);
+        }
+    }
+
+    fn filetime_units(value: FILETIME) -> u64 {
+        (u64::from(value.dwHighDateTime) << 32) | u64::from(value.dwLowDateTime)
     }
 
     fn open_key(root: HKEY, subkey: &str) -> Option<HKEY> {

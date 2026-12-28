@@ -92,7 +92,6 @@ impl SamplingWorker {
         ))
     }
 
-    #[allow(dead_code)]
     pub fn set_mode(&self, mode: SamplingMode) -> Result<(), &'static str> {
         let Some(commands) = self.commands.as_ref() else {
             return Err("telemetry worker has stopped");
