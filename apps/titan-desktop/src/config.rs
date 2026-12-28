@@ -130,7 +130,10 @@ mod tests {
             .expect("clock before Unix epoch")
             .as_nanos();
         let sequence = COUNTER.fetch_add(1, Ordering::Relaxed);
-        let directory = format!("titan-config-test-{}-{nonce}-{sequence}", std::process::id());
+        let directory = format!(
+            "titan-config-test-{}-{nonce}-{sequence}",
+            std::process::id()
+        );
         env::temp_dir().join(directory).join("settings.toml")
     }
 
