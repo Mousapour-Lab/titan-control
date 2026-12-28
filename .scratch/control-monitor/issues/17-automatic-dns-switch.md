@@ -33,3 +33,9 @@ Blocked by: 14, 15, 16
 - Cycle: write failing test → push → read CI log → implement → push → repeat until green.
 - Do not modify docs/PRODUCT_SPEC.md or other tickets' files. Do not change the branch name; push only to arena/8816d5e4-titan-control.
 - Final report: list requirements done (R-numbers), tests added, CI run URL and conclusion, and anything that remains open. Mark Status: resolved only when CI is green.
+
+## Progress
+
+- بخش تصمیم خالص انجام شد و CI سبز است (`52333857638`): آستانه بد بودن لینک، حساسیت به ۳ نمونه پیاپی بد (هیسترزیس)، کول‌داون ۶۰ ثانیه، حداقل بهبود امتیاز، انتخاب بهترین DNS غیر فعلی، بازگشت به DNS اصلی بعد از بازی. فایل: `apps/titan-desktop/src/dns_switch.rs`.
+- باقی‌مانده: اعمال تغییر DNS روی ویندوز (netsh یا WMI، نیازمند ادمین)، اتصال به حلقه نمونه‌گیری حین بازی، و رابط خاموش/روشن. اعمال تغییر تنظیمات شبکه منوط به تأیید مالک است.
+- تا این بخش‌ها تمام نشوند، وضعیت `ready-for-agent` می‌ماند.
