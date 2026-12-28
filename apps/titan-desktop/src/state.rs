@@ -46,6 +46,16 @@ impl Page {
         }
     }
 
+    /// Pages with real content in this build. `Gaming` became implemented
+    /// with the game library (ticket 03); the remaining planned pages stay
+    /// placeholders with honestly-labelled empty states.
+    pub const fn is_implemented(self) -> bool {
+        matches!(
+            self,
+            Self::Overview | Self::Hardware | Self::Gaming | Self::Settings
+        )
+    }
+
     pub const fn from_id(id: i32) -> Option<Self> {
         match id {
             0 => Some(Self::Overview),

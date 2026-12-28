@@ -45,6 +45,39 @@ fn main() -> Result<()> {
     }
     let config_path = AppConfig::default_path().context("could not determine config path")?;
 
+    // Game library (ticket 03): reuse the cached scan when one exists so a
+    // normal start does not walk the registry and every Steam library
+    // again; scan fresh on first run and on demand via Rescan.
+    let library_cache_path = app_data_file("games-cache.json");
+    let (library, library_from_cache) =
+        match library_cache_path
+            .as_ref()
+            .and_then(|path| games::load_library_cache(path))
+        {
+            Some(cached) => {
+                info!(
+                    count = cached.len(),
+                    "game library loaded from cache (no rescan)"
+                );
+                (cached, true)
+            }
+            None => {
+                let scanned = scan_library(&config.game_folders);
+                if let Some(path) = &library_cache_path {
+                    if let Err(error) = games::save_library_cache(path, &scanned) {
+                        warn!(
+                            %error,
+                            games = scanned.len(),
+                            "game library cache could not be saved"
+                        );
+                    }
+                }
+                info!(count = scanned.len(), "game library scanned");
+                (scanned, false)
+            }
+        };
+    let library_state = std::rc::Rc::new(std::cell::RefCell::new(library));
+
     let ui = MainWindow::new().context("failed to create Slint window")?;
     ui.set_module_notice("Read-only discovery is active where a platform provider is available; target-PC validation is pending.".into());
     // Apply the persisted theme before the first frame (restart persistence).
@@ -297,6 +330,47 @@ fn main() -> Result<()> {
     result
 }
 
+/// File inside the per-user app directory (next to `settings.toml`):
+/// library cache, play-session history and requirement cache live here.
+/// `None` when the platform has no per-user directory — persistence is
+/// then skipped and features degrade to in-memory only.
+fn app_data_file(name: &str) -> Option<std::path::PathBuf> {
+    AppConfig::default_directory()
+        .ok()
+        .map(|dir| dir.join(name))
+}
+
+/// Runs a full library scan across all sources (ticket 03 R1), then
+/// de-duplicates and sorts it.
+fn scan_library(folders: &[String]) -> Vec<games::GameEntry> {
+    let mut found = Vec::new();
+    found.extend(platform::scan_steam_games());
+    found.extend(platform::scan_uninstall_games());
+    found.extend(platform::scan_start_menu_games());
+    found.extend(platform::scan_user_folder_games(folders));
+    let mut deduped = games::dedupe_games(found);
+    games::sort_games(&mut deduped);
+    deduped
+}
+
+/// Rebuilds the Gaming page model from the library. Play-time meta and
+/// hardware suggestions stay empty until tickets 04/05 fill them — the
+/// row renders empty strings as gaps, never as fabricated values.
+fn refresh_games_model(ui: &MainWindow, library: &[games::GameEntry]) {
+    let rows: Vec<GameRow> = library
+        .iter()
+        .map(|game| GameRow {
+            key: game.dedup_key().into(),
+            title: game.title.clone().into(),
+            source_label: game.source.label().into(),
+            meta: String::new().into(),
+            suggestion: String::new().into(),
+            suggestion_kind: 0,
+        })
+        .collect();
+    ui.set_games(slint::ModelRc::new(slint::VecModel::from(rows)));
+}
+
 /// Log file kept next to `settings.toml`:
 /// `%APPDATA%\TITAN Control\logs\titan.log` on Windows,
 /// `$XDG_CONFIG_HOME/TITAN Control/logs/titan.log` (or `~/.config/...`) elsewhere.
@@ -391,7 +465,9 @@ fn page_subtitle(page: Page) -> &'static str {
             "Live system snapshot from the read-only provider — nothing here is simulated."
         }
         Page::Hardware => "Discovered devices and provider-reported sensor readings.",
-        Page::Gaming => "Game detection and library are planned; no process is touched today.",
+        Page::Gaming => {
+            "Installed games from Steam, Windows and your folders. Launch runs only on click."
+        }
         Page::Performance => {
             "Frame-time analysis is planned; unsupported metrics stay unsupported."
         }

@@ -7,16 +7,16 @@ use crate::games::{
     steam_launch_url, title_from_exe_path,
 };
 use std::env;
-use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use tracing::debug;
-use windows_sys::Win32::Foundation::WIN32_ERROR;
+use windows_sys::Win32::Foundation::ERROR_SUCCESS;
 use windows_sys::Win32::System::Registry::{
-    ERROR_SUCCESS, HKEY, HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE, KEY_READ, KEY_WOW64_32KEY,
-    KEY_WOW64_64KEY, REG_SZ, RegCloseKey, RegEnumKeyExW, RegOpenKeyExW, RegQueryValueExW,
+    HKEY, HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE, KEY_READ, KEY_WOW64_32KEY, KEY_WOW64_64KEY,
+    REG_EXPAND_SZ, REG_MULTI_SZ, REG_SZ, RegCloseKey, RegEnumKeyExW, RegOpenKeyExW,
+    RegQueryValueExW,
 };
-use windows_sys::Win32::UI::Shell::ShellExecuteW;
+use windows_sys::Win32::UI::Shell::{SHELLEXECUTEINFOW, ShellExecuteExW};
 
 // ---------------------------------------------------------------------------
 // Small Win32 helpers
@@ -80,9 +80,7 @@ fn reg_read_string(key: HKEY, value_name: &str) -> Option<String> {
     if result != ERROR_SUCCESS || data_len == 0 {
         return None;
     }
-    if value_type != REG_SZ && value_type != 2 /* REG_EXPAND_SZ */ && value_type != 7
-    /* REG_MULTI_SZ */
-    {
+    if value_type != REG_SZ && value_type != REG_EXPAND_SZ && value_type != REG_MULTI_SZ {
         return None;
     }
     let mut buffer = vec![0u8; data_len as usize];
@@ -550,25 +548,20 @@ fn shell_execute_open(
     let directory_ptr = directory_wide
         .as_ref()
         .map_or(std::ptr::null(), |value| value.as_ptr());
-    // SAFETY: all strings are NUL-terminated wide buffers that outlive the call.
-    let result = unsafe {
-        ShellExecuteW(
-            std::ptr::null_mut(),
-            operation.as_ptr(),
-            file_wide.as_ptr(),
-            parameters_ptr,
-            directory_ptr,
-            1, // SW_SHOWNORMAL
-        )
-    };
-    // Values above 32 indicate success (SE_ERR_* codes are <= 32).
-    if (result as isize) > 32 {
+    let mut info: SHELLEXECUTEINFOW = unsafe { std::mem::zeroed() };
+    info.cbSize = std::mem::size_of::<SHELLEXECUTEINFOW>() as u32;
+    info.lpVerb = operation.as_ptr();
+    info.lpFile = file_wide.as_ptr();
+    info.lpParameters = parameters_ptr;
+    info.lpDirectory = directory_ptr;
+    info.nShow = 1; // SW_SHOWNORMAL
+    // SAFETY: every string buffer outlives the call; the struct is
+    // zero-initialized except for the fields set above.
+    let result = unsafe { ShellExecuteExW(&mut info) };
+    if result != 0 {
         Ok(())
     } else {
-        Err(format!(
-            "ShellExecute failed with code {} for {file}",
-            result as isize
-        ))
+        Err(format!("ShellExecuteEx failed for {file}"))
     }
 }
 

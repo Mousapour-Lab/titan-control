@@ -111,11 +111,7 @@ impl GameEntry {
 
     /// Builds a Start-menu shortcut entry. Returns `None` when the target
     /// is not an `.exe` (shortcuts to documents/URLs are not games).
-    pub fn from_shortcut(
-        title: impl Into<String>,
-        target: LnkTarget,
-        shortcut_path: &str,
-    ) -> Option<Self> {
+    pub fn from_shortcut(title: impl Into<String>, target: LnkTarget) -> Option<Self> {
         if !target.path.to_lowercase().ends_with(".exe") {
             return None;
         }
@@ -129,8 +125,8 @@ impl GameEntry {
             },
             source: GameSource::StartMenu,
             process_names: vec![exe_name],
-            executable_path: Some(target.path),
-            install_dir: Some(parent_dir(shortcut_path).to_owned()),
+            executable_path: Some(target.path.clone()),
+            install_dir: Some(parent_dir(&target.path).to_owned()),
         })
     }
 
