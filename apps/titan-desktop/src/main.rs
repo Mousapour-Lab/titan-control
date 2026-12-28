@@ -338,7 +338,7 @@ fn main() -> Result<()> {
                 )
             }
             Some(key) => {
-                let non_empty = |value: String| {
+                let non_empty = |value: slint::SharedString| {
                     let value = value.trim().to_owned();
                     (!value.is_empty()).then_some(value)
                 };
