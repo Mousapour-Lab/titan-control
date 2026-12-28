@@ -135,7 +135,9 @@ fn main() -> Result<()> {
     // Game library (ticket 03): show the cached scan immediately and
     // only rescan in a background thread when the cache is missing or
     // stale, or when the user presses Refresh (R6).
-    let library_state = std::rc::Rc::new(std::cell::RefCell::new(Vec::<game_library::GameEntry>::new()));
+    let library_state = std::rc::Rc::new(std::cell::RefCell::new(
+        Vec::<game_library::GameEntry>::new(),
+    ));
     let scan_in_flight = std::rc::Rc::new(std::cell::Cell::new(false));
     let (scan_tx, scan_rx) = std::sync::mpsc::channel::<Vec<game_library::GameEntry>>();
     let library_folders = config.game_library_folders.clone();
@@ -158,19 +160,11 @@ fn main() -> Result<()> {
                     &library_state.borrow(),
                     "Cached library is stale — rescanning in the background…",
                 );
-                start_library_scan(
-                    scan_tx.clone(),
-                    library_folders.clone(),
-                    &scan_in_flight,
-                );
+                start_library_scan(scan_tx.clone(), library_folders.clone(), &scan_in_flight);
             }
             None => {
                 ui.set_library_status("Scanning for installed games…".into());
-                start_library_scan(
-                    scan_tx.clone(),
-                    library_folders.clone(),
-                    &scan_in_flight,
-                );
+                start_library_scan(scan_tx.clone(), library_folders.clone(), &scan_in_flight);
             }
         }
     }
