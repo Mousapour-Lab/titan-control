@@ -5,6 +5,7 @@ mod games;
 mod processes;
 mod provider;
 mod providers;
+mod recommend;
 mod scheduler;
 mod sessions;
 mod state;
@@ -18,6 +19,7 @@ use scheduler::{SamplingMode, SamplingWorker};
 use sessions::{SessionTracker, SessionTransition};
 use slint::{ComponentHandle, Timer, TimerMode};
 use state::{AppEvent, AppState, Page};
+use std::collections::BTreeMap;
 use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime};
 use telemetry::{DeviceClass, DeviceStatus, ReadingStatus, SensorReading, TelemetrySnapshot, Unit};
@@ -92,10 +94,34 @@ fn main() -> Result<()> {
         }
     }
     let sessions_state = std::rc::Rc::new(std::cell::RefCell::new(initial_tracker));
+    // Suggestion inputs (ticket 05): hardware profile starts unknown and
+    // is filled from the first telemetry snapshot; Steam requirements and
+    // manual specs load from their local caches.
+    let hardware_state =
+        std::rc::Rc::new(std::cell::RefCell::new(recommend::HardwareProfile::default()));
+    let requirements_cache_file = recommend::requirements_cache_path();
+    let requirements_cache_state = std::rc::Rc::new(std::cell::RefCell::new(
+        requirements_cache_file
+            .as_deref()
+            .map(recommend::load_requirements_cache)
+            .unwrap_or_default(),
+    ));
+    let manual_specs_file = recommend::manual_specs_path();
+    let manual_specs_state = std::rc::Rc::new(std::cell::RefCell::new(
+        manual_specs_file
+            .as_deref()
+            .map(recommend::load_manual_specs)
+            .unwrap_or_default(),
+    ));
     refresh_gaming_ui(
         &ui,
         &games_state.borrow(),
         &sessions_state.borrow(),
+        &collect_gaming_extras(
+            &hardware_state,
+            &requirements_cache_state,
+            &manual_specs_state,
+        ),
         if library_from_cache {
             "Loaded from cache · Rescan library refreshes it."
         } else {
@@ -209,6 +235,9 @@ fn main() -> Result<()> {
     let ui_weak = ui.as_weak();
     let rescan_games = std::rc::Rc::clone(&games_state);
     let rescan_sessions = std::rc::Rc::clone(&sessions_state);
+    let rescan_hardware = std::rc::Rc::clone(&hardware_state);
+    let rescan_requirements = std::rc::Rc::clone(&requirements_cache_state);
+    let rescan_manual = std::rc::Rc::clone(&manual_specs_state);
     let rescan_roots = games::default_scan_roots(&config.game_folders);
     let rescan_cache_path = library_cache_path.clone();
     ui.on_rescan_library(move || {
@@ -228,8 +257,121 @@ fn main() -> Result<()> {
                 &ui,
                 &games,
                 &rescan_sessions.borrow(),
+                &collect_gaming_extras(&rescan_hardware, &rescan_requirements, &rescan_manual),
                 "Rescanned this PC just now · cache updated.",
             );
+        }
+    });
+
+    // Steam requirements (ticket 05, R1): fetch missing/stale entries
+    // with a short timeout, cache them locally for 30 days. Offline this
+    // simply keeps whatever cache exists and suggestions stay unknown.
+    let ui_weak = ui.as_weak();
+    let check_games = std::rc::Rc::clone(&games_state);
+    let check_sessions = std::rc::Rc::clone(&sessions_state);
+    let check_hardware = std::rc::Rc::clone(&hardware_state);
+    let check_requirements = std::rc::Rc::clone(&requirements_cache_state);
+    let check_manual = std::rc::Rc::clone(&manual_specs_state);
+    let check_cache_path = requirements_cache_file.clone();
+    ui.on_check_suggestions(move || {
+        let fetcher = recommend::CurlFetcher;
+        let now = recommend::now_unix();
+        let mut fetched = 0usize;
+        {
+            let games = check_games.borrow();
+            let mut cache = check_requirements.borrow_mut();
+            for game in games.iter() {
+                if let Some(appid) = game.steam_appid {
+                    let was_fresh = cache.fresh_get(appid, now).is_some();
+                    if !was_fresh
+                        && recommend::requirements_for_steam(appid, &fetcher, &mut cache, now)
+                            .is_some()
+                    {
+                        fetched += 1;
+                    }
+                }
+            }
+        }
+        if let Some(path) = check_cache_path.as_deref() {
+            recommend::warn_cache_save(path, &check_requirements.borrow());
+        }
+        info!(fetched, "steam requirements check finished");
+        if let Some(ui) = ui_weak.upgrade() {
+            let games = check_games.borrow();
+            let tracker = check_sessions.borrow();
+            let extras =
+                collect_gaming_extras(&check_hardware, &check_requirements, &check_manual);
+            refresh_gaming_ui(
+                &ui,
+                &games,
+                &tracker,
+                &extras,
+                &format!(
+                    "Checked Steam requirements · {fetched} fetched · cached locally (30 days)."
+                ),
+            );
+        }
+    });
+
+    // Manual specs for standalone exe games (ticket 05, R4): matched to a
+    // library game by its exact display name and stored locally.
+    let ui_weak = ui.as_weak();
+    let manual_games = std::rc::Rc::clone(&games_state);
+    let manual_sessions = std::rc::Rc::clone(&sessions_state);
+    let manual_hardware = std::rc::Rc::clone(&hardware_state);
+    let manual_requirements = std::rc::Rc::clone(&requirements_cache_state);
+    let manual_specs = std::rc::Rc::clone(&manual_specs_state);
+    let manual_specs_path = manual_specs_file.clone();
+    ui.on_save_manual_spec(move |name, cpu, ram, gpu, vram| {
+        let trimmed_name = name.trim();
+        let key = {
+            let games = manual_games.borrow();
+            games
+                .iter()
+                .find(|game| game.name.eq_ignore_ascii_case(trimmed_name))
+                .map(sessions::game_identity_key)
+        };
+        let status = match key {
+            None => {
+                format!("Manual spec: no library game named '{trimmed_name}' — copy its exact name.")
+            }
+            Some(key) => {
+                let non_empty = |value: String| {
+                    let value = value.trim().to_owned();
+                    (!value.is_empty()).then_some(value)
+                };
+                let spec = recommend::ManualSpec {
+                    cpu: non_empty(cpu),
+                    ram_gb: recommend::parse_gb_value(&ram),
+                    gpu: non_empty(gpu),
+                    vram_gb: recommend::parse_gb_value(&vram),
+                    storage_gb: None,
+                };
+                if spec.cpu.is_none()
+                    && spec.ram_gb.is_none()
+                    && spec.gpu.is_none()
+                    && spec.vram_gb.is_none()
+                {
+                    format!("Manual spec for '{trimmed_name}' needs at least one value.")
+                } else {
+                    manual_specs.borrow_mut().insert(key, spec);
+                    if let Some(path) = manual_specs_path.as_deref() {
+                        if let Err(error) =
+                            recommend::save_manual_specs(path, &manual_specs.borrow())
+                        {
+                            warn!(%error, "could not persist manual game specs");
+                        }
+                    }
+                    format!("Saved manual spec for '{trimmed_name}' · stored locally.")
+                }
+            }
+        };
+        if let Some(ui) = ui_weak.upgrade() {
+            let games = manual_games.borrow();
+            let tracker = manual_sessions.borrow();
+            let extras =
+                collect_gaming_extras(&manual_hardware, &manual_requirements, &manual_specs);
+            refresh_gaming_ui(&ui, &games, &tracker, &extras, &status);
         }
     });
 
@@ -245,6 +387,9 @@ fn main() -> Result<()> {
     let timer_sessions = std::rc::Rc::clone(&sessions_state);
     let timer_worker = std::rc::Rc::clone(&worker);
     let timer_sessions_path = sessions_file.clone();
+    let timer_hardware = std::rc::Rc::clone(&hardware_state);
+    let timer_requirements = std::rc::Rc::clone(&requirements_cache_state);
+    let timer_manual = std::rc::Rc::clone(&manual_specs_state);
     let mut last_process_poll: Option<Instant> = None;
     let ui_weak = ui.as_weak();
     let timer = Timer::default();
@@ -257,6 +402,9 @@ fn main() -> Result<()> {
             &timer_games,
             &timer_sessions,
             &timer_worker,
+            &timer_hardware,
+            &timer_requirements,
+            &timer_manual,
             timer_sessions_path.as_deref(),
             &mut last_process_poll,
         );
@@ -280,6 +428,21 @@ fn main() -> Result<()> {
                 last_snapshot = Some(snapshot.clone());
                 if let Some(ui) = ui_weak.upgrade() {
                     apply_snapshot(&ui, snapshot.as_ref(), false);
+                    // Ticket 05: keep the suggestion hardware profile in
+                    // sync; refresh rows once it actually changes.
+                    let new_hardware = recommend::hardware_profile(snapshot.as_ref());
+                    if *timer_hardware.borrow() != new_hardware {
+                        *timer_hardware.borrow_mut() = new_hardware;
+                        let status = ui.get_games_status().to_string();
+                        let games = timer_games.borrow();
+                        let tracker = timer_sessions.borrow();
+                        let extras = collect_gaming_extras(
+                            &timer_hardware,
+                            &timer_requirements,
+                            &timer_manual,
+                        );
+                        refresh_gaming_ui(&ui, &games, &tracker, &extras, &status);
+                    }
                 }
             }
         }
@@ -417,7 +580,38 @@ fn install_panic_hook(log_path: std::path::PathBuf) {
 
 /// Pushes the current library rows into the Gaming page models, including
 /// per-game total playtime and the running marker (ticket 04, R4).
-fn refresh_gaming_ui(ui: &MainWindow, games: &[GameEntry], tracker: &SessionTracker, status: &str) {
+/// Suggestion inputs snapshot for one refresh (ticket 05).
+#[derive(Clone, Default)]
+struct GamingExtras {
+    hardware: recommend::HardwareProfile,
+    steam_requirements: BTreeMap<u32, recommend::GameRequirements>,
+    manual_specs: recommend::ManualSpecStore,
+}
+
+fn collect_gaming_extras(
+    hardware: &std::rc::Rc<std::cell::RefCell<recommend::HardwareProfile>>,
+    cache: &std::rc::Rc<std::cell::RefCell<recommend::RequirementsCache>>,
+    manual: &std::rc::Rc<std::cell::RefCell<recommend::ManualSpecStore>>,
+) -> GamingExtras {
+    GamingExtras {
+        hardware: hardware.borrow().clone(),
+        steam_requirements: cache
+            .borrow()
+            .entries
+            .iter()
+            .map(|(appid, cached)| (*appid, cached.requirements.clone()))
+            .collect(),
+        manual_specs: manual.borrow().clone(),
+    }
+}
+
+fn refresh_gaming_ui(
+    ui: &MainWindow,
+    games: &[GameEntry],
+    tracker: &SessionTracker,
+    extras: &GamingExtras,
+    status: &str,
+) {
     let names: Vec<String> = games.iter().map(|game| game.name.clone()).collect();
     let details: Vec<String> = games
         .iter()
@@ -435,6 +629,21 @@ fn refresh_gaming_ui(ui: &MainWindow, games: &[GameEntry], tracker: &SessionTrac
             }
             if summary.session_count > 0 {
                 detail.push_str(&format!(" · {} session(s)", summary.session_count));
+            }
+            // Ticket 05: the verdict is always labelled a suggestion.
+            let suggestion = if let Some(appid) = game.steam_appid {
+                extras
+                    .steam_requirements
+                    .get(&appid)
+                    .map(|req| recommend::suggest(&extras.hardware, req))
+            } else {
+                extras
+                    .manual_specs
+                    .get(&sessions::game_identity_key(game))
+                    .map(|spec| recommend::suggest(&extras.hardware, &spec.to_requirements()))
+            };
+            if let Some(suggestion) = suggestion {
+                detail.push_str(&format!(" · {}", suggestion.label()));
             }
             detail
         })
@@ -462,6 +671,9 @@ fn poll_game_sessions(
     games_state: &std::rc::Rc<std::cell::RefCell<Vec<GameEntry>>>,
     sessions_state: &std::rc::Rc<std::cell::RefCell<SessionTracker>>,
     worker: &SamplingWorker,
+    hardware_state: &std::rc::Rc<std::cell::RefCell<recommend::HardwareProfile>>,
+    requirements_cache: &std::rc::Rc<std::cell::RefCell<recommend::RequirementsCache>>,
+    manual_specs: &std::rc::Rc<std::cell::RefCell<recommend::ManualSpecStore>>,
     sessions_path: Option<&std::path::Path>,
     last_poll: &mut Option<Instant>,
 ) {
@@ -512,7 +724,9 @@ fn poll_game_sessions(
             let status = ui.get_games_status().to_string();
             let games = games_state.borrow();
             let tracker = sessions_state.borrow();
-            refresh_gaming_ui(&ui, &games, &tracker, &status);
+            let extras =
+                collect_gaming_extras(hardware_state, requirements_cache, manual_specs);
+            refresh_gaming_ui(&ui, &games, &tracker, &extras, &status);
         }
         let tracker = sessions_state.borrow();
         update_active_game_ui(&ui, &tracker);
