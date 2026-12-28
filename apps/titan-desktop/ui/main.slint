@@ -10,6 +10,11 @@
 //     Unsupported is never rendered as a numeric zero.
 //   * Rust owns data and persistence; this file only renders and emits
 //     callbacks (navigate, apply-theme, set-startup, set-start-minimized).
+//
+// ScrollView is the only std-widget used (game library list); everything
+// else stays custom so the three themes apply uniformly.
+
+import { ScrollView } from "std-widgets.slint";
 
 export global ThemeTokens {
     // 0 = Vice City (default) · 1 = Cyberpunk · 2 = Tactical
@@ -1111,7 +1116,7 @@ component GamingPage inherits Rectangle {
                     font-size: 12px;
                     single-line: true;
                     text: root.folder-input;
-                    edited(text) => { root.folder-input = text; }
+                    edited => { root.folder-input = self.text; }
                 }
             }
 
@@ -1774,11 +1779,16 @@ export component MainWindow inherits Window {
     in-out property <string> language-value: "en";
     in-out property <bool> startup-enabled: false;
     in-out property <bool> start-minimized-enabled: false;
+    in-out property <[GameRow]> games;
+    in-out property <string> games-scan-status: "Not scanned yet";
 
     callback navigate(int);
     callback apply-theme(int);
     callback set-startup(bool);
     callback set-start-minimized(bool);
+    callback launch-game(string);
+    callback rescan-games;
+    callback add-game-folder(string);
 
     Rectangle {
         width: parent.width;
