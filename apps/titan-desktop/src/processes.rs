@@ -90,12 +90,10 @@ pub fn enumerate_processes() -> Vec<ProcessInfo> {
 fn enrich_process(info: &mut ProcessInfo) {
     use windows_sys::Win32::{
         Foundation::{CloseHandle, FILETIME},
-        System::{
-            ProcessStatus::{GetProcessIoCounters, IO_COUNTERS},
-            Threading::{
-                GetProcessTimes, OpenProcess, PROCESS_QUERY_INFORMATION,
-                PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_VM_READ, QueryFullProcessImageNameW,
-            },
+        System::Threading::{
+            GetProcessIoCounters, GetProcessTimes, IO_COUNTERS, OpenProcess,
+            PROCESS_QUERY_INFORMATION, PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_VM_READ,
+            QueryFullProcessImageNameW,
         },
     };
     // SAFETY: handles are closed exactly once; buffers outlive their calls.
