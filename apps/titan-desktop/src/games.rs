@@ -891,15 +891,7 @@ fn reg_open(
     let subkey_wide = wide_null(subkey);
     // SAFETY: all pointers are valid for the call duration; handle is only
     // used while open and always closed by the caller helpers below.
-    let status = unsafe {
-        RegOpenKeyExW(
-            root,
-            subkey_wide.as_ptr(),
-            0,
-            KEY_READ,
-            &mut handle,
-        )
-    };
+    let status = unsafe { RegOpenKeyExW(root, subkey_wide.as_ptr(), 0, KEY_READ, &mut handle) };
     (status == 0).then_some(handle)
 }
 
