@@ -194,7 +194,7 @@ mod windows {
     const AF_INET: u32 = 2;
     // TCP_TABLE_OWNER_PID_ALL / UDP_TABLE_OWNER_PID (both value 1 in
     // their respective table-class enums).
-    const TABLE_OWNER_PID: u32 = 1;
+    const TABLE_OWNER_PID: i32 = 1;
     const TCP_STATE_ESTABLISHED: u32 = 5;
     const TCP_ROW_BYTES: usize = 24;
     const UDP_ROW_BYTES: usize = 12;
