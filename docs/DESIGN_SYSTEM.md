@@ -21,7 +21,14 @@ verification states (CI vs physical hardware) live in
    `Not implemented`, `Prohibited`). Unsupported is never a numeric zero,
    and no chart is drawn without samples.
 4. **Read-only posture.** Nothing in the UI can control fans, voltage,
-   clocks, DNS or processes. Disabled controls say why they are disabled.
+   clocks or DNS. Disabled controls say why they are disabled.
+   The single, explicitly scoped exception is gaming mode: it may close
+   nuisance apps, but only apps from the known nuisance list, only above a
+   CPU/thread threshold, never Windows system processes, security software,
+   TITAN Control itself or protected communication apps, and only after the
+   list and the reasons were shown — unless the user enabled auto-close.
+   Games are only ever *started* (Steam URL or the executable itself);
+   nothing is suspended, injected into or force-terminated.
 
 ## Tokens (`ThemeTokens` global)
 
@@ -86,11 +93,18 @@ persistence lives in `src/config.rs` (`theme` key, normalised on load).
   sensor panel with the status legend, zero-sentinel footnote.
 - **Cooling & GPU:** reuses the live GPU cards (utilisation, temperature,
   VRAM, fan, power) plus prohibited-control rows.
-- **Gaming / Performance / Network / Overlay / Recording / System /
-  History:** page-specific layouts (hero, empty state, capability rows,
-  DNS candidate table, inactive overlay preview, disabled recording
-  controls, stored-preference toggles, history empty state) — every row
-  carries its real status; nothing pretends to work.
+- **Gaming:** live library list (Steam, installed apps, Start menu, added
+  folders) with per-game play time, a settings suggestion labelled
+  **پیشنهاد** (never a promise), a manual specification form for standalone
+  games and the gaming-mode nuisance list with per-app switches, the
+  review/apply pair and the auto-close toggle.
+- **Network:** per-app connections and an explicitly *approximate* traffic
+  figure, sampled only while a library game runs, with a stored per-app
+  ignore list; the DNS candidate table stays "not measured".
+- **Performance / Overlay / Recording / System / History:** page-specific
+  layouts (hero, empty state, capability rows, inactive overlay preview,
+  disabled recording controls, stored-preference toggles, history empty
+  state) — every row carries its real status; nothing pretends to work.
 - **Settings:** functional theme picker, stored-preference toggles wired
   to `settings.toml`, language value display, sampling/log/about rows.
 

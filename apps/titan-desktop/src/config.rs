@@ -6,7 +6,20 @@ use std::{
     path::{Path, PathBuf},
 };
 
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+/// User-entered hardware requirements for a standalone (non-Steam) game
+/// (ticket 05, R4). Free-text fields are parsed leniently by the
+/// recommendation matcher; empty fields mean "unknown".
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Default)]
+#[serde(default)]
+pub struct ManualGameSpec {
+    /// Deduplication key of the game (see `games::Game::dedup_key`).
+    pub game_key: String,
+    pub cpu: String,
+    pub ram_gb: Option<f64>,
+    pub gpu: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(default)]
 pub struct AppConfig {
     pub language: String,
@@ -16,6 +29,24 @@ pub struct AppConfig {
     /// Missing key (legacy files) and unknown values fall back to the safe
     /// default in [`AppConfig::load_from`] instead of failing to start.
     pub theme: String,
+    /// User-selected folders scanned for games (ticket 03, R1).
+    pub custom_game_folders: Vec<String>,
+    /// Executable names ignored by the network monitor (ticket 15, R2).
+    pub ignored_network_apps: Vec<String>,
+    /// Nuisance-app ids the user turned off (ticket 18, R1). Apps not in
+    /// this list are enabled by default.
+    pub nuisance_disabled: Vec<String>,
+    /// Close nuisance apps automatically during gaming mode without asking
+    /// first (ticket 18, R3). Default is manual (confirm first).
+    pub gaming_auto_close: bool,
+    /// Master switch for gaming-mode nuisance closing (ticket 18).
+    pub gaming_mode_enabled: bool,
+    /// Never close voice/chat apps (Discord, TeamSpeak, Zoom, …) during
+    /// gaming mode (ticket 18, R4). Off by default; when on, every known
+    /// communication app is protected.
+    pub protect_communication_apps: bool,
+    /// Manual hardware requirements for standalone games (ticket 05, R4).
+    pub manual_game_specs: Vec<ManualGameSpec>,
 }
 
 impl Default for AppConfig {
@@ -25,6 +56,13 @@ impl Default for AppConfig {
             start_minimized: false,
             launch_at_startup: false,
             theme: ThemeId::default().as_str().to_owned(),
+            custom_game_folders: Vec::new(),
+            ignored_network_apps: Vec::new(),
+            nuisance_disabled: Vec::new(),
+            gaming_auto_close: false,
+            gaming_mode_enabled: true,
+            protect_communication_apps: false,
+            manual_game_specs: Vec::new(),
         }
     }
 }
@@ -121,12 +159,20 @@ mod tests {
     use std::time::{SystemTime, UNIX_EPOCH};
 
     fn unique_test_path() -> PathBuf {
+        // The Windows system clock ticks in ~15 ms steps, so the timestamp
+        // alone can repeat between parallel tests; the atomic counter keeps
+        // every test in its own directory.
+        static COUNTER: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+        let sequence = COUNTER.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         let nonce = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .expect("clock before Unix epoch")
             .as_nanos();
         env::temp_dir()
-            .join(format!("titan-config-test-{}-{nonce}", std::process::id()))
+            .join(format!(
+                "titan-config-test-{}-{nonce}-{sequence}",
+                std::process::id()
+            ))
             .join("settings.toml")
     }
 
@@ -147,6 +193,18 @@ mod tests {
             start_minimized: true,
             launch_at_startup: false,
             theme: "tactical".to_owned(),
+            custom_game_folders: vec![r"C:\Games".to_owned()],
+            ignored_network_apps: vec!["discord.exe".to_owned()],
+            nuisance_disabled: vec!["onedrive".to_owned()],
+            gaming_auto_close: true,
+            gaming_mode_enabled: false,
+            protect_communication_apps: true,
+            manual_game_specs: vec![ManualGameSpec {
+                game_key: "exe:c:\\games\\indie\\indie.exe".to_owned(),
+                cpu: "Intel Core i5".to_owned(),
+                ram_gb: Some(8.0),
+                gpu: "GTX 1060".to_owned(),
+            }],
         };
         config.save_to(&path).expect("config should save");
         assert_eq!(
@@ -193,6 +251,27 @@ mod tests {
         let config = AppConfig::load_from(&path).expect("unknown theme should fall back");
         assert_eq!(config.theme_id(), ThemeId::default());
         assert_eq!(config.theme, ThemeId::default().as_str());
+        let _ = fs::remove_dir_all(path.parent().expect("test path parent"));
+    }
+
+    #[test]
+    fn legacy_config_without_gaming_keys_loads_gaming_defaults() {
+        // Files written before tickets 03/15/18 existed must keep loading:
+        // new keys fall back to their defaults via `#[serde(default)]`.
+        let path = unique_test_path();
+        fs::create_dir_all(path.parent().expect("test path parent"))
+            .expect("create test directory");
+        fs::write(&path, "language = \"en\"\ntheme = \"cyberpunk\"\n")
+            .expect("write legacy config");
+        let config = AppConfig::load_from(&path).expect("legacy config should load");
+        assert_eq!(config.theme_id(), ThemeId::Cyberpunk);
+        assert!(config.custom_game_folders.is_empty());
+        assert!(config.ignored_network_apps.is_empty());
+        assert!(config.nuisance_disabled.is_empty());
+        assert!(!config.gaming_auto_close);
+        assert!(config.gaming_mode_enabled);
+        assert!(!config.protect_communication_apps);
+        assert!(config.manual_game_specs.is_empty());
         let _ = fs::remove_dir_all(path.parent().expect("test path parent"));
     }
 

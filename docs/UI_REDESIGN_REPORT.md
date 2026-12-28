@@ -83,7 +83,12 @@
 
 ### Remaining pages (Phase D) — page-specific, honest
 
-- **Gaming:** hero + empty library state + detection/library/sessions rows.
+- **Gaming:** library list from real scans (Steam manifests, uninstall
+  registry, Start menu, user folders), play time per game, settings
+  suggestion labelled **پیشنهاد**, manual spec form for standalone games,
+  and the gaming-mode nuisance list with review/apply and auto-close.
+- **Network:** per-app connections plus approximate traffic while a game
+  runs, with a stored ignore list; DNS table still unmeasured.
 - **Performance:** FPS/frametime/1% lows/average tiles all Unsupported;
   PresentMon "not integrated" row; no estimated FPS anywhere.
 - **Cooling & GPU:** live GPU utilisation/temperature/VRAM/fan/power

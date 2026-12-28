@@ -62,6 +62,16 @@ impl Page {
             _ => None,
         }
     }
+
+    /// Whether the page still renders placeholder content. Overview and
+    /// Hardware show live provider data; Gaming shows the real scanned
+    /// game library (ticket 03). Everything else is still reserved.
+    pub const fn is_placeholder(self) -> bool {
+        match self {
+            Self::Overview | Self::Hardware | Self::Gaming => false,
+            _ => true,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -144,5 +154,14 @@ mod tests {
             assert!(!page.title().is_empty());
             assert_eq!(page.id(), id);
         }
+    }
+
+    #[test]
+    fn gaming_page_is_no_longer_a_placeholder() {
+        // Ticket 03 (R5): the Gaming page shows the real scanned library.
+        assert!(!Page::Gaming.is_placeholder());
+        assert!(!Page::Overview.is_placeholder());
+        assert!(!Page::Hardware.is_placeholder());
+        assert!(Page::Performance.is_placeholder());
     }
 }
