@@ -49,8 +49,9 @@ fn display_name_for(exe_name: &str, exe_path: &Option<String>) -> String {
     let source = exe_path
         .as_deref()
         .filter(|path| !path.trim().is_empty())
-        .map_or(exe_name, crate::processes::exe_file_name);
-    let file = crate::processes::exe_file_name(source);
+        .map(crate::processes::exe_file_name)
+        .unwrap_or_else(|| exe_name.to_owned());
+    let file = crate::processes::exe_file_name(&source);
     let stem = file
         .strip_suffix(".exe")
         .or_else(|| file.strip_suffix(".EXE"))
@@ -295,33 +296,30 @@ pub fn connection_counts_by_pid() -> BTreeMap<u32, u32> {
             *counts.entry(pid).or_default() += 1;
         }
     };
-    // SAFETY: buffers are owned locals for the duration of each parse.
-    unsafe {
-        // MIB_TCPROW_OWNER_PID: 6 x u32, dwOwningPid at offset 20, stride 24.
-        add(parse_owner_pids(
-            &fetch_owner_table(GetExtendedTcpTable, TCP_TABLE_OWNER_PID_ALL, 2),
-            24,
-            20,
-        ));
-        // MIB_TCP6ROW_OWNER_PID: pid at offset 52, stride 56.
-        add(parse_owner_pids(
-            &fetch_owner_table(GetExtendedTcpTable, TCP_TABLE_OWNER_PID_ALL, 23),
-            56,
-            52,
-        ));
-        // MIB_UDPROW_OWNER_PID: pid at offset 8, stride 12.
-        add(parse_owner_pids(
-            &fetch_owner_table(GetExtendedUdpTable, UDP_TABLE_OWNER_PID, 2),
-            12,
-            8,
-        ));
-        // MIB_UDP6ROW_OWNER_PID: pid at offset 24, stride 28.
-        add(parse_owner_pids(
-            &fetch_owner_table(GetExtendedUdpTable, UDP_TABLE_OWNER_PID, 23),
-            28,
-            24,
-        ));
-    }
+    // MIB_TCPROW_OWNER_PID: 6 x u32, dwOwningPid at offset 20, stride 24.
+    add(parse_owner_pids(
+        &fetch_owner_table(GetExtendedTcpTable, TCP_TABLE_OWNER_PID_ALL, 2),
+        24,
+        20,
+    ));
+    // MIB_TCP6ROW_OWNER_PID: pid at offset 52, stride 56.
+    add(parse_owner_pids(
+        &fetch_owner_table(GetExtendedTcpTable, TCP_TABLE_OWNER_PID_ALL, 23),
+        56,
+        52,
+    ));
+    // MIB_UDPROW_OWNER_PID: pid at offset 8, stride 12.
+    add(parse_owner_pids(
+        &fetch_owner_table(GetExtendedUdpTable, UDP_TABLE_OWNER_PID, 2),
+        12,
+        8,
+    ));
+    // MIB_UDP6ROW_OWNER_PID: pid at offset 24, stride 28.
+    add(parse_owner_pids(
+        &fetch_owner_table(GetExtendedUdpTable, UDP_TABLE_OWNER_PID, 23),
+        28,
+        24,
+    ));
     counts
 }
 
