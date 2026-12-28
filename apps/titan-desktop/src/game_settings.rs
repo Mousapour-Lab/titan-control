@@ -340,13 +340,14 @@ pub fn parse_requirement_block(html: &str) -> SysSpec {
         };
         if label.contains("processor") || label == "cpu" {
             spec.cpu_text = rest;
+        } else if label.contains("vram") || label.contains("video memory") {
+            // Before the RAM branch: "vram" itself contains "ram".
+            if spec.vram_mb.is_none() {
+                spec.vram_mb = find_size_gb(&rest).map(|gb| (gb * 1024.0) as u32);
+            }
         } else if label.contains("memory") || label.contains("ram") {
             if spec.ram_gb.is_none() {
                 spec.ram_gb = find_size_gb(&rest);
-            }
-        } else if label.contains("vram") || label.contains("video memory") {
-            if spec.vram_mb.is_none() {
-                spec.vram_mb = find_size_gb(&rest).map(|gb| (gb * 1024.0) as u32);
             }
         } else if label.contains("graphics") || label.contains("video") || label.contains("gpu") {
             if spec.gpu_text.is_empty() {
