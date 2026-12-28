@@ -51,26 +51,74 @@ impl Default for Thresholds {
 /// If every query was lost, the mean and jitter are `f64::INFINITY` and the
 /// loss is 100 %, so such a server can never pass.
 pub fn summarize(samples: &[Option<f64>]) -> Option<DnsMetrics> {
-    todo!("ticket 14: summarize({samples:?})")
+    if samples.is_empty() {
+        return None;
+    }
+
+    let successful: Vec<f64> = samples
+        .iter()
+        .filter_map(|sample| sample.filter(|value| value.is_finite() && *value >= 0.0))
+        .collect();
+    let loss_pct = (samples.len() - successful.len()) as f64 / samples.len() as f64 * 100.0;
+
+    if successful.is_empty() {
+        return Some(DnsMetrics {
+            mean_ms: f64::INFINITY,
+            jitter_ms: f64::INFINITY,
+            loss_pct,
+        });
+    }
+
+    let mean_ms = successful.iter().sum::<f64>() / successful.len() as f64;
+    let variance = successful
+        .iter()
+        .map(|value| {
+            let deviation = value - mean_ms;
+            deviation * deviation
+        })
+        .sum::<f64>()
+        / successful.len() as f64;
+    Some(DnsMetrics {
+        mean_ms,
+        jitter_ms: variance.sqrt(),
+        loss_pct,
+    })
 }
 
 /// Weighted score used for ranking. Lower is better.
 pub fn score(metrics: &DnsMetrics) -> f64 {
-    todo!("ticket 14: score({metrics:?})")
+    let weighted = MEAN_WEIGHT * metrics.mean_ms
+        + JITTER_WEIGHT * metrics.jitter_ms
+        + LOSS_WEIGHT * metrics.loss_pct;
+    if weighted.is_nan() {
+        f64::INFINITY
+    } else {
+        weighted
+    }
 }
 
 /// True when every metric is within its threshold.
 pub fn passes(metrics: &DnsMetrics, thresholds: &Thresholds) -> bool {
-    todo!("ticket 14: passes({metrics:?}, {thresholds:?})")
+    metrics.mean_ms <= thresholds.max_mean_ms
+        && metrics.jitter_ms <= thresholds.max_jitter_ms
+        && metrics.loss_pct <= thresholds.max_loss_pct
 }
 
 /// Keep only passing candidates and order them by ascending score.
 /// Ties are broken by name so the result is deterministic.
 pub fn rank(candidates: &[(String, DnsMetrics)], thresholds: &Thresholds) -> Vec<String> {
-    todo!(
-        "ticket 14: rank({} candidates, {thresholds:?})",
-        candidates.len()
-    )
+    let mut accepted: Vec<(String, f64)> = candidates
+        .iter()
+        .filter(|(_, metrics)| passes(metrics, thresholds))
+        .map(|(name, metrics)| (name.clone(), score(metrics)))
+        .collect();
+    accepted.sort_by(|left, right| {
+        left.1
+            .partial_cmp(&right.1)
+            .unwrap_or(std::cmp::Ordering::Equal)
+            .then_with(|| left.0.cmp(&right.0))
+    });
+    accepted.into_iter().map(|(name, _)| name).collect()
 }
 
 #[cfg(test)]
@@ -168,7 +216,7 @@ mod tests {
             ("lossy".to_string(), metrics(5.0, 1.0, 9.0)),
             ("mid".to_string(), metrics(30.0, 4.0, 0.0)),
         ];
-        assert_eq!(rank(&candidates, &LIMITS), vec!["fast", "mid", "slow"]);
+        assert_eq!(rank(&candidates, &LIMITS).join(","), "fast,mid,slow");
     }
 
     #[test]
@@ -177,7 +225,7 @@ mod tests {
             ("beta".to_string(), metrics(10.0, 1.0, 0.0)),
             ("alpha".to_string(), metrics(10.0, 1.0, 0.0)),
         ];
-        assert_eq!(rank(&candidates, &LIMITS), vec!["alpha", "beta"]);
+        assert_eq!(rank(&candidates, &LIMITS).join(","), "alpha,beta");
     }
 
     #[test]

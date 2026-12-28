@@ -66,7 +66,7 @@ persistence lives in `src/config.rs` (`theme` key, normalised on load).
 | `CapabilityRow` | Feature name + honest detail + status badge (planned pages) |
 | `FeatureHero` | Per-page title, purpose sentence and status badge |
 | `EmptyState` | Monogram disc, title, message, status badge (empty library/history) |
-| `ActionButton` | Disabled-by-default action (Recording, DNS benchmark, exports) |
+| `ActionButton` | Disabled-by-default action (Recording, exports); the DNS benchmark action is enabled unless a run is in progress |
 | `ToggleSwitch` / `SettingRow` | Stored-preference toggles; `active: false` renders dimmed and inert |
 | `ThemeCard` | Settings theme picker with per-theme swatches and ACTIVE marker |
 
@@ -88,9 +88,13 @@ persistence lives in `src/config.rs` (`theme` key, normalised on load).
   VRAM, fan, power) plus prohibited-control rows.
 - **Gaming / Performance / Network / Overlay / Recording / System /
   History:** page-specific layouts (hero, empty state, capability rows,
-  DNS candidate table, inactive overlay preview, disabled recording
-  controls, stored-preference toggles, history empty state) — every row
-  carries its real status; nothing pretends to work.
+  inactive overlay preview, disabled recording controls,
+  stored-preference toggles, history empty state) — every row carries its
+  real status; nothing pretends to work.
+- **Network:** read-only DNS benchmark UI — system DNS and candidate
+  provenance, a manual "Run DNS benchmark" action that disables itself
+  while a low-priority background run is in progress, and the ranked
+  report (accepted servers first, rejected servers listed separately).
 - **Settings:** functional theme picker, stored-preference toggles wired
   to `settings.toml`, language value display, sampling/log/about rows.
 

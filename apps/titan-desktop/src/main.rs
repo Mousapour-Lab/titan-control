@@ -131,6 +131,119 @@ fn main() -> Result<()> {
             ui.set_start_minimized_enabled(enabled);
         }
     });
+    // DNS benchmark (ticket 14). The benchmark itself runs on a low-priority
+    // worker thread; this thread only polls its channel so the event loop
+    // never blocks on network I/O.
+    let config_directory = config_path
+        .parent()
+        .context("config path has no parent directory")?
+        .to_path_buf();
+    let dns_report_path = dns_bench::report_path(&config_directory);
+    match dns_bench::load_report(&dns_report_path) {
+        Some(report) => {
+            ui.set_dns_summary(dns_bench::format_summary(&report).into());
+            ui.set_dns_rankings(dns_bench::format_report(&report).into());
+            ui.set_dns_sources(dns_bench::format_sources(&report).into());
+            info!(
+                entries = report.entries.len(),
+                path = %dns_report_path.display(),
+                "loaded the saved DNS benchmark report"
+            );
+        }
+        None => {
+            ui.set_dns_summary("No DNS benchmark has run yet.".into());
+            ui.set_dns_rankings(
+                "No local report exists yet. Run the benchmark to measure latency, jitter and packet loss for every candidate resolver.".into(),
+            );
+            ui.set_dns_sources(
+                "The current system DNS is discovered from the Windows adapter configuration when a benchmark starts.".into(),
+            );
+        }
+    }
+    ui.set_dns_running(false);
+
+    let dns_run = std::rc::Rc::new(std::cell::RefCell::new(None::<dns_bench::BenchmarkRun>));
+
+    let ui_weak = ui.as_weak();
+    let dns_run_for_click = std::rc::Rc::clone(&dns_run);
+    let dns_report_path_for_click = dns_report_path.clone();
+    ui.on_run_dns_benchmark(move || {
+        if dns_run_for_click.borrow().is_some() {
+            warn!("DNS benchmark already running; duplicate request ignored");
+            return;
+        }
+        match dns_bench::spawn_benchmark(dns_report_path_for_click.clone()) {
+            Ok(run) => {
+                *dns_run_for_click.borrow_mut() = Some(run);
+                info!("manual DNS benchmark started on a background thread");
+                if let Some(ui) = ui_weak.upgrade() {
+                    ui.set_dns_running(true);
+                    ui.set_dns_summary(
+                        "Benchmark running in the background at low priority…".into(),
+                    );
+                }
+            }
+            Err(error) => {
+                warn!(%error, "could not start the DNS benchmark");
+                if let Some(ui) = ui_weak.upgrade() {
+                    ui.set_dns_summary(format!("Could not start the benchmark: {error}").into());
+                }
+            }
+        }
+    });
+
+    let dns_timer = Timer::default();
+    let ui_weak = ui.as_weak();
+    let dns_run_for_timer = std::rc::Rc::clone(&dns_run);
+    dns_timer.start(TimerMode::Repeated, Duration::from_millis(500), move || {
+        loop {
+            let event = {
+                let slot = dns_run_for_timer.borrow();
+                let Some(run) = slot.as_ref() else {
+                    return;
+                };
+                match run.receiver.try_recv() {
+                    Ok(event) => Some(event),
+                    Err(std::sync::mpsc::TryRecvError::Empty) => None,
+                    Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+                        Some(dns_bench::BenchmarkEvent::Failed(
+                            "the benchmark worker stopped unexpectedly".to_owned(),
+                        ))
+                    }
+                }
+            };
+            let Some(event) = event else {
+                return;
+            };
+            match event {
+                dns_bench::BenchmarkEvent::Started => {}
+                dns_bench::BenchmarkEvent::Finished(report) => {
+                    *dns_run_for_timer.borrow_mut() = None;
+                    if let Some(ui) = ui_weak.upgrade() {
+                        ui.set_dns_running(false);
+                        ui.set_dns_summary(dns_bench::format_summary(&report).into());
+                        ui.set_dns_rankings(dns_bench::format_report(&report).into());
+                        ui.set_dns_sources(dns_bench::format_sources(&report).into());
+                    }
+                    info!(
+                        servers = report.entries.len(),
+                        "DNS benchmark results applied to the interface"
+                    );
+                    return;
+                }
+                dns_bench::BenchmarkEvent::Failed(error) => {
+                    *dns_run_for_timer.borrow_mut() = None;
+                    if let Some(ui) = ui_weak.upgrade() {
+                        ui.set_dns_running(false);
+                        ui.set_dns_summary(format!("Benchmark failed: {error}").into());
+                    }
+                    warn!(%error, "DNS benchmark failed");
+                    return;
+                }
+            }
+        }
+    });
+
     // `config` itself is consumed by the clones above.
     let _ = &mut config;
 
@@ -189,6 +302,7 @@ fn main() -> Result<()> {
     );
     let result = ui.run().context("Slint event loop failed");
     timer.stop();
+    dns_timer.stop();
     drop(worker);
     info!("application event loop ended");
     result
@@ -296,7 +410,7 @@ fn page_subtitle(page: Page) -> &'static str {
             "Read-only GPU and cooling telemetry. Controls are prohibited in this stage."
         }
         Page::Network => {
-            "Network usage and DNS benchmarking are planned. No DNS changes are ever made silently."
+            "Read-only DNS benchmark: mean latency, jitter (standard deviation) and packet loss. DNS settings are never changed."
         }
         Page::Overlay => "A lightweight in-game overlay is planned. No injection is used.",
         Page::Recording => "Real recording is planned. Nothing is being captured today.",
@@ -367,6 +481,9 @@ fn module_notice(page: Page) -> &'static str {
     match page {
         Page::Overview | Page::Hardware => {
             "Read-only provider data is provisional until compared with independent tools on the target PC."
+        }
+        Page::Network => {
+            "Benchmark results are local measurements from this machine; public DNS settings are never changed."
         }
         _ => {
             "This section is reserved for a later milestone; read-only hardware sampling remains active."

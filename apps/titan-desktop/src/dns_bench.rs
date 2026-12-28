@@ -16,6 +16,7 @@
 
 use crate::dns_ranking::{self, DnsMetrics, Thresholds};
 use serde::{Deserialize, Serialize};
+use std::io;
 use std::net::{IpAddr, SocketAddr, UdpSocket};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU16, Ordering};
@@ -201,29 +202,158 @@ pub struct BenchmarkRun {
 
 /// Build the DNS query packet for an A/IN question.
 pub fn build_query(id: u16, name: &str) -> Vec<u8> {
-    todo!("ticket 14: build_query({id}, {name})")
+    let mut packet = Vec::with_capacity(12 + name.len() + 5);
+    packet.extend_from_slice(&id.to_be_bytes());
+    // Standard query, recursion desired.
+    packet.extend_from_slice(&0x0100u16.to_be_bytes());
+    packet.extend_from_slice(&1u16.to_be_bytes());
+    packet.extend_from_slice(&0u16.to_be_bytes());
+    packet.extend_from_slice(&0u16.to_be_bytes());
+    packet.extend_from_slice(&0u16.to_be_bytes());
+    for label in name.split('.').filter(|label| !label.is_empty()) {
+        let bytes = label.as_bytes();
+        packet.push(bytes.len() as u8);
+        packet.extend_from_slice(bytes);
+    }
+    packet.push(0);
+    // QTYPE A, QCLASS IN.
+    packet.extend_from_slice(&1u16.to_be_bytes());
+    packet.extend_from_slice(&1u16.to_be_bytes());
+    packet
 }
 
 /// True when `response` is a reply that answers query `id` successfully.
 pub fn is_valid_response(response: &[u8], id: u16) -> bool {
-    todo!("ticket 14: is_valid_response({}, {id})", response.len())
+    if response.len() < 12 {
+        return false;
+    }
+    let response_id = u16::from_be_bytes([response[0], response[1]]);
+    let is_reply = response[2] & 0x80 != 0;
+    let rcode = response[3] & 0x0f;
+    response_id == id && is_reply && rcode == 0
 }
 
 /// Parse `nameserver` lines from a resolv.conf-style file (the non-Windows
 /// development fallback; Windows uses WMI in `system_resolver_addresses`).
 pub fn parse_resolv_conf(contents: &str) -> Vec<IpAddr> {
-    todo!("ticket 14: parse_resolv_conf({contents:?})")
+    let mut addresses = Vec::new();
+    for line in contents.lines() {
+        let mut fields = line.split_whitespace();
+        if fields.next() != Some("nameserver") {
+            continue;
+        }
+        let Some(value) = fields.next() else {
+            continue;
+        };
+        let Ok(address) = value.parse::<IpAddr>() else {
+            continue;
+        };
+        if !addresses.contains(&address) {
+            addresses.push(address);
+        }
+    }
+    addresses
 }
 
 /// DNS servers configured on this machine, in discovery order.
+#[cfg(windows)]
 pub fn system_resolver_addresses() -> Vec<IpAddr> {
-    todo!("ticket 14: system_resolver_addresses()")
+    let addresses = windows_dns_servers();
+    if addresses.is_empty() {
+        warn!("system DNS discovery returned no servers; only public candidates are benchmarked");
+    }
+    addresses
+}
+
+/// Non-Windows development fallback: the local `resolv.conf`.
+#[cfg(not(windows))]
+pub fn system_resolver_addresses() -> Vec<IpAddr> {
+    match std::fs::read_to_string("/etc/resolv.conf") {
+        Ok(contents) => parse_resolv_conf(&contents),
+        Err(error) => {
+            warn!(
+                %error,
+                "could not read /etc/resolv.conf; only public candidates are benchmarked"
+            );
+            Vec::new()
+        }
+    }
+}
+
+/// Read the DNS servers configured on the active adapters through WMI.
+/// The query is read-only and needs no elevation.
+#[cfg(windows)]
+fn windows_dns_servers() -> Vec<IpAddr> {
+    use wmi::WMIConnection;
+
+    #[derive(Debug, serde::Deserialize)]
+    #[serde(rename_all = "PascalCase")]
+    struct AdapterDnsRow {
+        #[serde(rename = "DNSServerSearchOrder")]
+        dns_server_search_order: Option<Vec<String>>,
+    }
+
+    let connection = match WMIConnection::new() {
+        Ok(connection) => connection,
+        Err(error) => {
+            warn!(%error, "could not open WMI to read the system DNS configuration");
+            return Vec::new();
+        }
+    };
+    let rows = match connection.raw_query::<AdapterDnsRow>(
+        "SELECT DNSServerSearchOrder FROM Win32_NetworkAdapterConfiguration WHERE IPEnabled = TRUE",
+    ) {
+        Ok(rows) => rows,
+        Err(error) => {
+            warn!(%error, "Win32_NetworkAdapterConfiguration DNS query failed");
+            return Vec::new();
+        }
+    };
+
+    let mut addresses = Vec::new();
+    for row in rows {
+        for value in row.dns_server_search_order.unwrap_or_default() {
+            let Ok(address) = value.trim().parse::<IpAddr>() else {
+                continue;
+            };
+            if !addresses.contains(&address) {
+                addresses.push(address);
+            }
+        }
+    }
+    addresses
 }
 
 /// System resolvers first, then the public defaults. Duplicate IPv4
 /// endpoints are only listed once.
 pub fn candidates(system: &[IpAddr]) -> Vec<ResolverCandidate> {
-    todo!("ticket 14: candidates({system:?})")
+    let mut candidates: Vec<ResolverCandidate> = Vec::new();
+    for address in system {
+        let ipv4 = address.to_string();
+        if candidates.iter().any(|candidate| candidate.ipv4 == ipv4) {
+            continue;
+        }
+        candidates.push(ResolverCandidate {
+            id: format!("system:{ipv4}"),
+            name: format!("Current system DNS ({ipv4})"),
+            ipv4,
+            ipv6: String::new(),
+            system: true,
+        });
+    }
+    for resolver in PUBLIC_RESOLVERS {
+        if candidates.iter().any(|candidate| candidate.ipv4 == resolver.ipv4) {
+            continue;
+        }
+        candidates.push(ResolverCandidate {
+            id: resolver.id.to_owned(),
+            name: resolver.name.to_owned(),
+            ipv4: resolver.ipv4.to_owned(),
+            ipv6: resolver.ipv6.to_owned(),
+            system: false,
+        });
+    }
+    candidates
 }
 
 /// Measure every candidate and score the results.
@@ -233,17 +363,179 @@ pub fn benchmark_with(
     samples: usize,
     thresholds: &Thresholds,
 ) -> DnsBenchmarkReport {
-    todo!("ticket 14: benchmark_with({}, {samples})", servers.len())
+    let samples = samples.max(1);
+    let timeout = Duration::from_millis(QUERY_TIMEOUT_MS);
+    let mut measured: Vec<(&ResolverCandidate, DnsMetrics)> = Vec::with_capacity(servers.len());
+
+    for server in servers {
+        let Some(address) = server.address() else {
+            warn!(
+                server = %server.id,
+                ipv4 = %server.ipv4,
+                "skipping a DNS candidate with an invalid IPv4 address"
+            );
+            continue;
+        };
+        let mut round_trips = Vec::with_capacity(samples);
+        for _ in 0..samples {
+            round_trips.push(probe.query(address, QUERY_NAME, timeout));
+        }
+        let metrics = dns_ranking::summarize(&round_trips).unwrap_or(DnsMetrics {
+            mean_ms: f64::INFINITY,
+            jitter_ms: f64::INFINITY,
+            loss_pct: 100.0,
+        });
+        measured.push((server, metrics));
+    }
+
+    let ranked = dns_ranking::rank(
+        &measured
+            .iter()
+            .map(|(server, metrics)| (server.id.clone(), *metrics))
+            .collect::<Vec<_>>(),
+        thresholds,
+    );
+    let entries = measured
+        .iter()
+        .map(|(server, metrics)| DnsReportEntry {
+            rank: ranked
+                .iter()
+                .position(|id| id == &server.id)
+                .map(|index| index as u32 + 1),
+            id: server.id.clone(),
+            name: server.name.clone(),
+            address: server.ipv4.clone(),
+            ipv6: server.ipv6.clone(),
+            system: server.system,
+            mean_ms: finite(metrics.mean_ms),
+            jitter_ms: finite(metrics.jitter_ms),
+            loss_pct: metrics.loss_pct,
+            score: finite(dns_ranking::score(metrics)),
+            accepted: ranked.iter().any(|id| id == &server.id),
+        })
+        .collect();
+
+    DnsBenchmarkReport {
+        schema_version: 1,
+        completed_at_unix_seconds: SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map(|elapsed| elapsed.as_secs())
+            .unwrap_or(0),
+        samples_per_server: samples as u32,
+        query_name: QUERY_NAME.to_owned(),
+        system_resolvers: servers
+            .iter()
+            .filter(|server| server.system)
+            .map(|server| server.ipv4.clone())
+            .collect(),
+        entries,
+    }
+}
+
+/// `Some` only for finite values; TOML cannot represent infinities.
+fn finite(value: f64) -> Option<f64> {
+    value.is_finite().then_some(value)
 }
 
 /// Run a full benchmark on the current thread (the caller picks the thread).
 pub fn run_benchmark(thresholds: &Thresholds) -> DnsBenchmarkReport {
-    todo!("ticket 14: run_benchmark({thresholds:?})")
+    let system = system_resolver_addresses();
+    let servers = candidates(&system);
+    info!(
+        system_resolvers = system.len(),
+        candidates = servers.len(),
+        "starting the DNS benchmark"
+    );
+    benchmark_with(&UdpDnsProbe::default(), &servers, SAMPLE_COUNT, thresholds)
 }
+
+impl UdpDnsProbe {
+    fn next_query_id(&self) -> u16 {
+        // Query ids only need to be unique while a reply is outstanding.
+        self.next_id.fetch_add(1, Ordering::Relaxed).max(1)
+    }
+}
+
+impl QueryProbe for UdpDnsProbe {
+    fn query(&self, server: SocketAddr, name: &str, timeout: Duration) -> Option<f64> {
+        let bind_address = if server.is_ipv4() {
+            SocketAddr::from(([0, 0, 0, 0], 0))
+        } else {
+            SocketAddr::new(IpAddr::V6(std::net::Ipv6Addr::UNSPECIFIED), 0)
+        };
+        let socket = UdpSocket::bind(bind_address).ok()?;
+        socket.set_read_timeout(Some(timeout)).ok()?;
+        let id = self.next_query_id();
+        let packet = build_query(id, name);
+        let started = Instant::now();
+        socket.send_to(&packet, server).ok()?;
+
+        let mut buffer = [0u8; 1500];
+        // A stray or malformed datagram must not be mistaken for the answer;
+        // one retry keeps the wait bounded by two read timeouts.
+        for _ in 0..2 {
+            let (length, _) = socket.recv_from(&mut buffer).ok()?;
+            if is_valid_response(&buffer[..length], id) {
+                return Some(started.elapsed().as_secs_f64() * 1000.0);
+            }
+        }
+        None
+    }
+}
+
+/// Lower the calling thread below normal priority where the OS supports it,
+/// so a full benchmark never competes with the game or the telemetry worker.
+#[cfg(windows)]
+fn lower_thread_priority() {
+    use windows_sys::Win32::System::Threading::{
+        GetCurrentThread, SetThreadPriority, THREAD_PRIORITY_BELOW_NORMAL,
+    };
+
+    // SAFETY: both calls only affect the calling thread. The handle returned
+    // by GetCurrentThread is a pseudo handle that must not be closed.
+    let lowered = unsafe { SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_BELOW_NORMAL) };
+    if lowered == 0 {
+        warn!("could not lower the DNS benchmark thread priority");
+    }
+}
+
+#[cfg(not(windows))]
+fn lower_thread_priority() {}
 
 /// Start the benchmark on a low-priority background thread.
 pub fn spawn_benchmark(report_path: PathBuf) -> Result<BenchmarkRun, String> {
-    todo!("ticket 14: spawn_benchmark({})", report_path.display())
+    let (sender, receiver) = mpsc::channel();
+    std::thread::Builder::new()
+        .name("dns-benchmark".to_owned())
+        .spawn(move || {
+            lower_thread_priority();
+            let _ = sender.send(BenchmarkEvent::Started);
+            let report = run_benchmark(&Thresholds::default());
+            let accepted = report.entries.iter().filter(|entry| entry.accepted).count();
+            match save_report(&report_path, &report) {
+                Ok(()) => {
+                    info!(
+                        servers = report.entries.len(),
+                        accepted,
+                        path = %report_path.display(),
+                        "DNS benchmark finished and the report was saved"
+                    );
+                    let _ = sender.send(BenchmarkEvent::Finished(Box::new(report)));
+                }
+                Err(error) => {
+                    warn!(
+                        %error,
+                        path = %report_path.display(),
+                        "DNS benchmark finished but the report could not be saved"
+                    );
+                    let _ = sender.send(BenchmarkEvent::Failed(format!(
+                        "results were measured but could not be saved: {error}"
+                    )));
+                }
+            }
+        })
+        .map_err(|error| format!("could not start the benchmark thread: {error}"))?;
+    Ok(BenchmarkRun { receiver })
 }
 
 /// Report location inside the per-user configuration directory.
@@ -252,40 +544,209 @@ pub fn report_path(config_directory: &Path) -> PathBuf {
 }
 
 /// Persist `report` as TOML, replacing an older report atomically.
-pub fn save_report(path: &Path, report: &DnsBenchmarkReport) -> std::io::Result<()> {
-    todo!("ticket 14: save_report({}, ...)", path.display())
+pub fn save_report(path: &Path, report: &DnsBenchmarkReport) -> io::Result<()> {
+    let contents = toml::to_string_pretty(report)
+        .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error.to_string()))?;
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent)?;
+    }
+    let temporary = temporary_path(path);
+    std::fs::write(&temporary, contents)?;
+    std::fs::rename(&temporary, path)?;
+    Ok(())
+}
+
+fn temporary_path(path: &Path) -> PathBuf {
+    let mut name = path.as_os_str().to_owned();
+    name.push(format!(".{}.tmp", std::process::id()));
+    PathBuf::from(name)
 }
 
 /// Load a previously saved report. Missing, unreadable or incompatible
 /// reports return `None` (the caller shows an empty state).
 pub fn load_report(path: &Path) -> Option<DnsBenchmarkReport> {
-    todo!("ticket 14: load_report({})", path.display())
+    let contents = match std::fs::read_to_string(path) {
+        Ok(contents) => contents,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return None,
+        Err(error) => {
+            warn!(%error, path = %path.display(), "could not read the saved DNS benchmark report");
+            return None;
+        }
+    };
+    match toml::from_str::<DnsBenchmarkReport>(&contents) {
+        Ok(report) if report.schema_version == 1 => Some(report),
+        Ok(report) => {
+            warn!(
+                schema_version = report.schema_version,
+                "ignoring an incompatible DNS benchmark report"
+            );
+            None
+        }
+        Err(error) => {
+            warn!(%error, path = %path.display(), "could not parse the saved DNS benchmark report");
+            None
+        }
+    }
 }
 
 /// One-line status for the header ("Last run …, 6 queries/server, …").
 pub fn format_summary(report: &DnsBenchmarkReport) -> String {
-    todo!("ticket 14: format_summary({} entries)", report.entries.len())
+    let accepted = report.entries.iter().filter(|entry| entry.accepted).count();
+    format!(
+        "Last run {} · {} queries per server · {} servers · {} accepted · stored locally as {}",
+        format_utc_timestamp(report.completed_at_unix_seconds),
+        report.samples_per_server,
+        report.entries.len(),
+        accepted,
+        REPORT_FILE_NAME
+    )
 }
 
 /// Multi-line ranking body for the Network page.
 pub fn format_report(report: &DnsBenchmarkReport) -> String {
-    todo!("ticket 14: format_report({} entries)", report.entries.len())
+    if report.entries.is_empty() {
+        return "No resolver has been measured yet.".to_owned();
+    }
+
+    let mut accepted: Vec<&DnsReportEntry> = report
+        .entries
+        .iter()
+        .filter(|entry| entry.accepted)
+        .collect();
+    accepted.sort_by_key(|entry| entry.rank.unwrap_or(u32::MAX));
+    let rejected: Vec<&DnsReportEntry> = report
+        .entries
+        .iter()
+        .filter(|entry| !entry.accepted)
+        .collect();
+
+    let mut lines: Vec<String> = Vec::new();
+    if accepted.is_empty() {
+        lines.push("No resolver passed the threshold. Check connectivity and rerun.".to_owned());
+    } else {
+        for entry in accepted {
+            lines.push(format!(
+                "#{} {} · {} · {}",
+                entry.rank.unwrap_or(0),
+                entry.name,
+                entry.address,
+                metrics_text(entry)
+            ));
+        }
+    }
+
+    if !rejected.is_empty() {
+        lines.push(String::new());
+        lines.push("Rejected by thresholds".to_owned());
+        for entry in rejected {
+            lines.push(format!(
+                "— {} · {} · {}",
+                entry.name,
+                entry.address,
+                metrics_text(entry)
+            ));
+        }
+    }
+    lines.join("\n")
+}
+
+fn metrics_text(entry: &DnsReportEntry) -> String {
+    let mean = entry
+        .mean_ms
+        .map(|value| format!("{value:.1} ms"))
+        .unwrap_or_else(|| "no reply".to_owned());
+    let jitter = entry
+        .jitter_ms
+        .map(|value| format!("{value:.1} ms"))
+        .unwrap_or_else(|| "—".to_owned());
+    let score = entry
+        .score
+        .map(|value| format!("{value:.1}"))
+        .unwrap_or_else(|| "—".to_owned());
+    format!(
+        "mean {mean} · jitter σ {jitter} · loss {:.1}% · score {score}",
+        entry.loss_pct
+    )
 }
 
 /// System DNS and candidate provenance line.
 pub fn format_sources(report: &DnsBenchmarkReport) -> String {
-    todo!("ticket 14: format_sources({} entries)", report.entries.len())
+    let system = if report.system_resolvers.is_empty() {
+        "System DNS: not detected — only the public candidates were benchmarked".to_owned()
+    } else {
+        format!("System DNS: {}", report.system_resolvers.join(", "))
+    };
+    let public = PUBLIC_RESOLVERS
+        .iter()
+        .map(|resolver| format!("{} ({})", resolver.name, resolver.ipv4))
+        .collect::<Vec<_>>()
+        .join(", ");
+    format!("{system} · Public candidates: {public} · IPv4 probes only")
 }
 
 /// Format Unix seconds as `YYYY-MM-DD HH:MM UTC` without a date crate.
 pub fn format_utc_timestamp(unix_seconds: u64) -> String {
-    todo!("ticket 14: format_utc_timestamp({unix_seconds})")
+    let days = (unix_seconds / 86_400) as i64;
+    let seconds_of_day = unix_seconds % 86_400;
+    let (year, month, day) = civil_from_days(days);
+    format!(
+        "{year:04}-{month:02}-{day:02} {:02}:{:02} UTC",
+        seconds_of_day / 3_600,
+        (seconds_of_day % 3_600) / 60
+    )
+}
+
+/// Convert days since the Unix epoch to a Gregorian date with simple
+/// arithmetic loops, so no date crate is needed.
+fn civil_from_days(days_since_epoch: i64) -> (i64, i64, i64) {
+    const MONTH_LENGTHS: [i64; 12] = [31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
+
+    let mut year = 1970;
+    let mut remaining = days_since_epoch;
+    loop {
+        let mut year_length = 365;
+        if is_leap_year(year) {
+            year_length = 366;
+        }
+        if remaining >= year_length {
+            remaining -= year_length;
+            year += 1;
+        } else if remaining < 0 {
+            year -= 1;
+            let mut previous_length = 365;
+            if is_leap_year(year) {
+                previous_length = 366;
+            }
+            remaining += previous_length;
+        } else {
+            break;
+        }
+    }
+
+    let mut month = 0usize;
+    while month < 12 {
+        let mut length = MONTH_LENGTHS[month];
+        if month == 1 && is_leap_year(year) {
+            length = 29;
+        }
+        if remaining < length {
+            break;
+        }
+        remaining -= length;
+        month += 1;
+    }
+
+    (year, month as i64 + 1, remaining + 1)
+}
+
+fn is_leap_year(year: i64) -> bool {
+    (year % 4 == 0 && year % 100 != 0) || year % 400 == 0
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::dns_ranking::{DnsMetrics, Thresholds};
+    use crate::dns_ranking::{self, DnsMetrics, Thresholds};
 
     /// Probe that answers every query with a fixed round-trip time, or drops
     /// every query when built with `None` (simulated offline machine).
@@ -319,23 +780,20 @@ mod tests {
             .duration_since(UNIX_EPOCH)
             .expect("clock")
             .as_nanos();
-        std::env::temp_dir()
-            .join(format!(
-                "titan-dns-benchmark-test-{}-{nonce}",
-                std::process::id()
-            ))
-            .join(REPORT_FILE_NAME)
+        let directory = format!("titan-dns-benchmark-test-{}-{nonce}", std::process::id());
+        std::env::temp_dir().join(directory).join(REPORT_FILE_NAME)
     }
 
     #[test]
     fn parse_resolv_conf_extracts_unique_nameservers() {
-        let contents = "# comment\nnameserver 1.1.1.1\nsearch lan\nnameserver 9.9.9.9\nnameserver 1.1.1.1\n";
+        let contents = concat!(
+            "# comment\nnameserver 1.1.1.1\n",
+            "search lan\nnameserver 9.9.9.9\n",
+            "nameserver 1.1.1.1\n",
+        );
         assert_eq!(
             parse_resolv_conf(contents),
-            vec![
-                IpAddr::from([1, 1, 1, 1]),
-                IpAddr::from([9, 9, 9, 9])
-            ]
+            vec![IpAddr::from([1, 1, 1, 1]), IpAddr::from([9, 9, 9, 9])]
         );
     }
 
@@ -382,10 +840,10 @@ mod tests {
         assert!(candidates[0].system);
         assert_eq!(candidates[0].ipv4, "1.1.1.1");
         assert_eq!(candidates[1].ipv4, "9.9.9.9");
-        let public: Vec<String> = candidates
+        let public: Vec<&str> = candidates
             .iter()
             .filter(|candidate| !candidate.system)
-            .map(|candidate| candidate.id.clone())
+            .map(|candidate| candidate.id.as_str())
             .collect();
         assert_eq!(public, vec!["google", "opendns", "adguard"]);
     }
@@ -402,10 +860,7 @@ mod tests {
                 ipv6: resolver.ipv6.to_owned(),
                 system: false,
             };
-            assert_eq!(
-                candidate.address().map(|address| address.port()),
-                Some(53)
-            );
+            assert_eq!(candidate.address().map(|address| address.port()), Some(53));
         }
     }
 
@@ -585,8 +1040,7 @@ mod tests {
             SAMPLE_COUNT,
             &Thresholds::default(),
         );
-        let expected =
-            dns_ranking::summarize(&[Some(20.0); SAMPLE_COUNT]).expect("metrics");
+        let expected = dns_ranking::summarize(&[Some(20.0); SAMPLE_COUNT]).expect("metrics");
         let entry = &report.entries[0];
         assert_eq!(entry.mean_ms, Some(expected.mean_ms));
         assert_eq!(entry.loss_pct, expected.loss_pct);
