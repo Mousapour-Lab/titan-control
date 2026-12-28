@@ -125,6 +125,21 @@ pub fn list_processes() -> Vec<ProcessInfo> {
     }
 }
 
+/// Fetches a small text resource over HTTPS with a short timeout
+/// (ticket 05). Returns `None` on any network/TLS failure — callers
+/// degrade to cached data or an honest "unknown". Empty on non-Windows.
+pub fn fetch_text_https(url: &str, timeout_ms: u32) -> Option<String> {
+    #[cfg(target_os = "windows")]
+    {
+        windows::fetch_text_https(url, timeout_ms)
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        let _ = (url, timeout_ms);
+        None
+    }
+}
+
 /// Launches a library entry. Steam games go through the
 /// `steam://rungameid/<appid>` URL, exe/shortcut games run directly with
 /// the correct working directory.

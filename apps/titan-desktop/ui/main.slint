@@ -85,6 +85,12 @@ export struct GameRow {
     meta: string,
     suggestion: string,
     suggestion-kind: int,
+    suggestion-reasons: string,
+    manual: bool,
+    manual-min-ram: string,
+    manual-min-vram: string,
+    manual-rec-ram: string,
+    manual-rec-vram: string,
 }
 
 // ---------------------------------------------------------------------------
@@ -954,7 +960,9 @@ component GameLibraryRow inherits Surface {
     in property <string> meta;
     in property <string> suggestion;
     in property <int> suggestion-kind: 0;
+    in property <bool> expanded: false;
     callback launch(string);
+    callback toggle-details;
 
     preferred-height: 64px;
     border-radius: ThemeTokens.radius-sm;
@@ -989,7 +997,7 @@ component GameLibraryRow inherits Surface {
             Text {
                 visible: root.suggestion != "";
                 text: root.suggestion;
-                color: root.suggestion-kind == 1 ? ThemeTokens.success : root.suggestion-kind == 2 ? ThemeTokens.danger : ThemeTokens.warning;
+                color: root.suggestion-kind == 1 ? ThemeTokens.success : root.suggestion-kind == 3 ? ThemeTokens.danger : ThemeTokens.warning;
                 font-size: 11px;
                 overflow: elide;
             }
@@ -1006,6 +1014,13 @@ component GameLibraryRow inherits Surface {
         }
 
         MiniButton {
+            width: 76px;
+            label: root.expanded ? "Hide" : "Details";
+            active: true;
+            clicked => { root.toggle-details(); }
+        }
+
+        MiniButton {
             width: 88px;
             label: "Launch";
             active: true;
@@ -1014,14 +1029,180 @@ component GameLibraryRow inherits Surface {
     }
 }
 
+component GameDetailsPanel inherits Surface {
+    in property <string> reasons;
+    in property <int> kind: 0;
+    in property <bool> manual: false;
+    in property <string> prefill-min-ram: "";
+    in property <string> prefill-min-vram: "";
+    in property <string> prefill-rec-ram: "";
+    in property <string> prefill-rec-vram: "";
+    in property <string> specs-status: "";
+    callback save-specs(string, string, string, string);
+
+    border-radius: ThemeTokens.radius-sm;
+
+    VerticalLayout {
+        width: parent.width;
+        padding-left: ThemeTokens.sp-md;
+        padding-right: ThemeTokens.sp-md;
+        padding-top: ThemeTokens.sp-sm;
+        padding-bottom: ThemeTokens.sp-sm;
+        spacing: ThemeTokens.sp-sm;
+
+        if root.reasons == "" && !root.manual: Text {
+            text: "No requirement data for this game yet. Suggestions appear once Steam data is fetched or specs are entered below.";
+            color: ThemeTokens.text-3;
+            font-size: 11px;
+            wrap: word-wrap;
+        }
+
+        if root.reasons != "": VerticalLayout {
+            spacing: 2px;
+
+            Text {
+                text: "Suggested settings (پیشنهاد)";
+                color: ThemeTokens.text-2;
+                font-size: 11px;
+                font-weight: 600;
+            }
+
+            for reason in root.reasons.split("\n"): Text {
+                text: reason;
+                color: ThemeTokens.text-3;
+                font-size: 11px;
+                wrap: word-wrap;
+            }
+        }
+
+        if root.reasons != "" || root.manual: HorizontalLayout {
+            spacing: ThemeTokens.sp-sm;
+
+            StatusBadge {
+                width: 150px;
+                text: root.kind == 1 ? "LIKELY SMOOTH" : root.kind == 3 ? "LIKELY ROUGH" : "UNKNOWN";
+                kind: root.kind;
+            }
+        }
+
+        if root.manual: VerticalLayout {
+            spacing: ThemeTokens.sp-sm;
+
+            Text {
+                text: "Your specs for this game (GB):";
+                color: ThemeTokens.text-2;
+                font-size: 11px;
+                font-weight: 600;
+            }
+
+            HorizontalLayout {
+                spacing: ThemeTokens.sp-sm;
+
+                Text {
+                    text: "Min RAM";
+                    color: ThemeTokens.text-3;
+                    font-size: 11px;
+                    width: 52px;
+                    height: 28px;
+                    vertical-alignment: center;
+                }
+
+                TextInput {
+                    input-min-ram;
+                    width: 52px;
+                    height: 28px;
+                    text: root.prefill-min-ram;
+                }
+
+                Text {
+                    text: "Min VRAM";
+                    color: ThemeTokens.text-3;
+                    font-size: 11px;
+                    width: 56px;
+                    height: 28px;
+                    vertical-alignment: center;
+                }
+
+                TextInput {
+                    input-min-vram;
+                    width: 52px;
+                    height: 28px;
+                    text: root.prefill-min-vram;
+                }
+
+                Text {
+                    text: "Rec RAM";
+                    color: ThemeTokens.text-3;
+                    font-size: 11px;
+                    width: 56px;
+                    height: 28px;
+                    vertical-alignment: center;
+                }
+
+                TextInput {
+                    input-rec-ram;
+                    width: 52px;
+                    height: 28px;
+                    text: root.prefill-rec-ram;
+                }
+
+                Text {
+                    text: "Rec VRAM";
+                    color: ThemeTokens.text-3;
+                    font-size: 11px;
+                    width: 56px;
+                    height: 28px;
+                    vertical-alignment: center;
+                }
+
+                TextInput {
+                    input-rec-vram;
+                    width: 52px;
+                    height: 28px;
+                    text: root.prefill-rec-vram;
+                }
+
+                MiniButton {
+                    label: "Save specs";
+                    active: true;
+                    clicked => {
+                        root.save-specs(
+                            input-min-ram.text,
+                            input-min-vram.text,
+                            input-rec-ram.text,
+                            input-rec-vram.text);
+                    }
+                }
+            }
+
+            if root.specs-status != "": Text {
+                text: root.specs-status;
+                color: ThemeTokens.text-3;
+                font-size: 11px;
+            }
+        }
+    }
+}
+
 component GamingPage inherits Rectangle {
     in-out property <[GameRow]> games;
     in property <string> scan-status;
     in property <string> now-playing;
+    in property <[string]> expanded-games;
+    in property <string> manual-specs-status: "";
     in-out property <string> folder-input: "";
+
+    function is-expanded(key: string) -> bool {
+        for g in root.expanded-games {
+            if g == key { return true; }
+        }
+        return false;
+    }
     callback launch-game(string);
     callback rescan-games;
     callback add-game-folder(string);
+    callback toggle-game-details(string, bool);
+    callback save-manual-requirements(string, string, string, string, string);
 
     VerticalLayout {
         x: ThemeTokens.sp-xl;
@@ -1102,14 +1283,32 @@ component GamingPage inherits Rectangle {
                     badge-text: "LIBRARY EMPTY";
                 }
 
-                for game in root.games: GameLibraryRow {
-                    game-key: game.key;
-                    title: game.title;
-                    source-label: game.source-label;
-                    meta: game.meta;
-                    suggestion: game.suggestion;
-                    suggestion-kind: game.suggestion-kind;
-                    launch(k) => { root.launch-game(k); }
+                for game in root.games: VerticalLayout {
+                    spacing: ThemeTokens.sp-xs;
+
+                    GameLibraryRow {
+                        game-key: game.key;
+                        title: game.title;
+                        source-label: game.source-label;
+                        meta: game.meta;
+                        suggestion: game.suggestion;
+                        suggestion-kind: game.suggestion-kind;
+                        expanded: root.is-expanded(game.key);
+                        launch(k) => { root.launch-game(k); }
+                        toggle-details => { root.toggle-game-details(game.key, root.is-expanded(game.key)); }
+                    }
+
+                    if root.is-expanded(game.key): GameDetailsPanel {
+                        reasons: game.suggestion-reasons;
+                        kind: game.suggestion-kind;
+                        manual: game.manual;
+                        prefill-min-ram: game.manual-min-ram;
+                        prefill-min-vram: game.manual-min-vram;
+                        prefill-rec-ram: game.manual-rec-ram;
+                        prefill-rec-vram: game.manual-rec-vram;
+                        specs-status: root.manual-specs-status;
+                        save-specs(a, b, c, d) => { root.save-manual-requirements(game.key, a, b, c, d); }
+                    }
                 }
             }
         }
@@ -1811,6 +2010,8 @@ export component MainWindow inherits Window {
     in-out property <[GameRow]> games;
     in-out property <string> games-scan-status: "Not scanned yet";
     in-out property <string> now-playing: "";
+    in-out property <[string]> expanded-games;
+    in-out property <string> manual-specs-status: "";
 
     callback navigate(int);
     callback apply-theme(int);
@@ -1819,6 +2020,8 @@ export component MainWindow inherits Window {
     callback launch-game(string);
     callback rescan-games;
     callback add-game-folder(string);
+    callback toggle-game-details(string, bool);
+    callback save-manual-requirements(string, string, string, string, string);
 
     Rectangle {
         width: parent.width;
@@ -2131,9 +2334,13 @@ export component MainWindow inherits Window {
                         games: root.games;
                         scan-status: root.games-scan-status;
                         now-playing: root.now-playing;
+                        expanded-games: root.expanded-games;
+                        manual-specs-status: root.manual-specs-status;
                         launch-game(k) => { root.launch-game(k); }
                         rescan-games => { root.rescan-games(); }
                         add-game-folder(p) => { root.add-game-folder(p); }
+                        toggle-game-details(key, expanded) => { root.toggle-game-details(key, expanded); }
+                        save-manual-requirements(key, min-ram, min-vram, rec-ram, rec-vram) => { root.save-manual-requirements(key, min-ram, min-vram, rec-ram, rec-vram); }
                     }
 
                     PerformancePage {

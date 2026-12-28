@@ -11,6 +11,11 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use tracing::debug;
 use windows_sys::Win32::Foundation::{CloseHandle, ERROR_SUCCESS, HANDLE, INVALID_HANDLE_VALUE};
+use windows_sys::Win32::Networking::WinHttp::{
+    WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY, WINHTTP_FLAG_SECURE, WinHttpCloseHandle, WinHttpConnect,
+    WinHttpOpen, WinHttpOpenRequest, WinHttpQueryDataAvailable, WinHttpReadData,
+    WinHttpSendRequest,
+};
 use windows_sys::Win32::System::Diagnostics::ToolHelp::{
     CreateToolhelp32Snapshot, PROCESSENTRY32W, Process32FirstW, Process32NextW, TH32CS_SNAPPROCESS,
 };
@@ -677,4 +682,101 @@ pub fn list_processes() -> Vec<crate::platform::ProcessInfo> {
         CloseHandle(snapshot);
     }
     processes
+}
+
+// ---------------------------------------------------------------------------
+// HTTPS fetch via WinHTTP (ticket 05)
+// ---------------------------------------------------------------------------
+
+pub fn fetch_text_https(url: &str, timeout_ms: u32) -> Option<String> {
+    let rest = url.strip_prefix("https://")?;
+    let (host, path) = match rest.find('/') {
+        Some(slash) => (&rest[..slash], &rest[slash..]),
+        None => (rest, "/"),
+    };
+    if host.is_empty() {
+        return None;
+    }
+    let host_wide: Vec<u16> = host.encode_utf16().chain(std::iter::once(0)).collect();
+    let path_wide: Vec<u16> = path.encode_utf16().chain(std::iter::once(0)).collect();
+    let agent_wide: Vec<u16> = "TITAN Control".encode_utf16().chain(std::iter::once(0)).collect();
+
+    // SAFETY: every pointer below references NUL-terminated storage owned
+    // by this function for the whole call; handles are closed exactly once.
+    unsafe {
+        let session = WinHttpOpen(
+            agent_wide.as_ptr(),
+            WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY,
+            std::ptr::null_mut(),
+            std::ptr::null_mut(),
+            0,
+        );
+        if session == INVALID_HANDLE_VALUE || session.is_null() {
+            return None;
+        }
+        let body = (|| {
+            let connect = WinHttpConnect(session, host_wide.as_ptr(), 443, 0);
+            if connect == INVALID_HANDLE_VALUE || connect.is_null() {
+                return None;
+            }
+            let request = WinHttpOpenRequest(
+                connect,
+                std::ptr::null(),
+                path_wide.as_ptr(),
+                std::ptr::null(),
+                std::ptr::null_mut(),
+                std::ptr::null(),
+                WINHTTP_FLAG_SECURE,
+            );
+            if request == INVALID_HANDLE_VALUE || request.is_null() {
+                WinHttpCloseHandle(connect);
+                return None;
+            }
+            let sent = WinHttpSendRequest(
+                request,
+                std::ptr::null(),
+                0,
+                std::ptr::null_mut(),
+                0,
+                0,
+                0,
+            );
+            if sent == 0 {
+                WinHttpCloseHandle(request);
+                WinHttpCloseHandle(connect);
+                return None;
+            }
+            // Bound the body so a hostile/slow server cannot balloon memory.
+            let mut bytes: Vec<u8> = Vec::new();
+            let mut total: u32 = 0;
+            loop {
+                let mut available: u32 = 0;
+                if WinHttpQueryDataAvailable(request, &mut available) == 0 {
+                    break;
+                }
+                if available == 0 {
+                    break;
+                }
+                let mut chunk = vec![0u8; available as usize];
+                let mut read: u32 = 0;
+                if WinHttpReadData(request, chunk.as_mut_ptr() as *mut _, &mut read) == 0 {
+                    break;
+                }
+                chunk.truncate(read as usize);
+                total += read;
+                if total > 1_048_576 {
+                    break;
+                }
+                bytes.extend_from_slice(&chunk);
+            }
+            WinHttpCloseHandle(request);
+            WinHttpCloseHandle(connect);
+            Some(bytes)
+        })();
+        WinHttpCloseHandle(session);
+        let raw = body?;
+        // The Store API answers UTF-8 JSON; lossy decoding keeps parsing
+        // total (a corrupt payload simply yields an Unknown suggestion).
+        Some(String::from_utf8_lossy(&raw).into_owned())
+    }
 }

@@ -5,6 +5,7 @@ mod games;
 mod platform;
 mod provider;
 mod providers;
+mod requirements;
 mod scheduler;
 mod sessions;
 mod state;
@@ -101,6 +102,25 @@ fn main() -> Result<()> {
         gaming_mode_active: false,
     }));
 
+    // Requirements/suggestions state (ticket 05): Steam API cache loaded
+    // from disk, manual specs from settings, detected hardware filled in
+    // by the telemetry timer, and a background-fetch result slot drained
+    // by the game watcher on the UI thread.
+    let requirements_cache_path = app_data_file("requirements-cache.json");
+    let requirements_state = std::rc::Rc::new(std::cell::RefCell::new(RequirementsState {
+        cache: requirements_cache_path
+            .as_ref()
+            .map(|path| requirements::load_requirements_cache(path))
+            .unwrap_or_default(),
+        cache_path: requirements_cache_path.clone(),
+        manual: config.manual_requirements.clone(),
+        expanded: Vec::new(),
+        hardware: requirements::DetectedHardware::default(),
+        fetch_in_flight: false,
+        last_fetch_attempt_unix: 0,
+        pending_fetch: Arc::new(std::sync::Mutex::new(None)),
+    }));
+
     let ui = MainWindow::new().context("failed to create Slint window")?;
     ui.set_module_notice("Read-only discovery is active where a platform provider is available; target-PC validation is pending.".into());
     // Apply the persisted theme before the first frame (restart persistence).
@@ -114,6 +134,11 @@ fn main() -> Result<()> {
         &ui,
         &library_state.borrow(),
         &session_runtime.borrow().store,
+        &requirements_state.borrow(),
+    );
+    kick_requirements_fetch(
+        &library_state.borrow(),
+        &mut *requirements_state.borrow_mut(),
     );
     ui.set_games_scan_status(
         if library_from_cache {
@@ -158,6 +183,7 @@ fn main() -> Result<()> {
     let ui_weak = ui.as_weak();
     let mut theme_config = config.clone();
     let theme_config_path = config_path.clone();
+    let theme_requirements = std::rc::Rc::clone(&requirements_state);
     let theme_state = std::rc::Rc::clone(&state);
     ui.on_apply_theme(move |theme_id| {
         let theme = ThemeId::from_id(theme_id);
@@ -165,6 +191,7 @@ fn main() -> Result<()> {
             .borrow_mut()
             .dispatch(AppEvent::ApplyTheme(theme));
         theme_config.set_theme(theme);
+        theme_config.manual_requirements = theme_requirements.borrow().manual.clone();
         if let Err(error) = theme_config.save_to(&theme_config_path) {
             warn!(%error, theme = theme.as_str(), "theme applied in memory but could not be persisted");
         } else {
@@ -181,8 +208,10 @@ fn main() -> Result<()> {
     let ui_weak = ui.as_weak();
     let mut startup_config = config.clone();
     let startup_config_path = config_path.clone();
+    let startup_requirements = std::rc::Rc::clone(&requirements_state);
     ui.on_set_startup(move |enabled| {
         startup_config.launch_at_startup = enabled;
+        startup_config.manual_requirements = startup_requirements.borrow().manual.clone();
         if let Err(error) = startup_config.save_to(&startup_config_path) {
             warn!(%error, "startup preference could not be persisted");
         }
@@ -194,8 +223,10 @@ fn main() -> Result<()> {
     let ui_weak = ui.as_weak();
     let mut minimized_config = config.clone();
     let minimized_config_path = config_path.clone();
+    let minimized_requirements = std::rc::Rc::clone(&requirements_state);
     ui.on_set_start_minimized(move |enabled| {
         minimized_config.start_minimized = enabled;
+        minimized_config.manual_requirements = minimized_requirements.borrow().manual.clone();
         if let Err(error) = minimized_config.save_to(&minimized_config_path) {
             warn!(%error, "start-minimized preference could not be persisted");
         }
@@ -238,6 +269,7 @@ fn main() -> Result<()> {
     let ui_weak = ui.as_weak();
     let rescan_library = std::rc::Rc::clone(&library_state);
     let rescan_runtime = std::rc::Rc::clone(&session_runtime);
+    let rescan_requirements = std::rc::Rc::clone(&requirements_state);
     let rescan_cache_path = library_cache_path.clone();
     let rescan_folders = config.game_folders.clone();
     ui.on_rescan_games(move || {
@@ -255,6 +287,11 @@ fn main() -> Result<()> {
                 &ui,
                 &rescan_library.borrow(),
                 &rescan_runtime.borrow().store,
+                &rescan_requirements.borrow(),
+            );
+            kick_requirements_fetch(
+                &rescan_library.borrow(),
+                &mut *rescan_requirements.borrow_mut(),
             );
             ui.set_games_scan_status(format!("{count} games found · just scanned").into());
         }
@@ -263,6 +300,7 @@ fn main() -> Result<()> {
     let ui_weak = ui.as_weak();
     let folder_library = std::rc::Rc::clone(&library_state);
     let folder_runtime = std::rc::Rc::clone(&session_runtime);
+    let folder_requirements = std::rc::Rc::clone(&requirements_state);
     let folder_cache_path = library_cache_path.clone();
     let mut folder_config = config.clone();
     let folder_config_path = config_path.clone();
@@ -277,6 +315,7 @@ fn main() -> Result<()> {
             .any(|existing| existing.eq_ignore_ascii_case(&trimmed))
         {
             folder_config.game_folders.push(trimmed.clone());
+            folder_config.manual_requirements = folder_requirements.borrow().manual.clone();
             if let Err(error) = folder_config.save_to(&folder_config_path) {
                 warn!(%error, "game folder preference could not be persisted");
             }
@@ -300,16 +339,108 @@ fn main() -> Result<()> {
                 &ui,
                 &folder_library.borrow(),
                 &folder_runtime.borrow().store,
+                &folder_requirements.borrow(),
+            );
+            kick_requirements_fetch(
+                &folder_library.borrow(),
+                &mut *folder_requirements.borrow_mut(),
             );
             ui.set_games_scan_status(format!("{count} games in library").into());
         }
     });
+    // Requirement detail expansion + manual specs (ticket 05). Expansion
+    // state lives here and is mirrored into the `expanded-games` model.
+    let toggle_ui_weak = ui.as_weak();
+    let toggle_requirements = std::rc::Rc::clone(&requirements_state);
+    ui.on_toggle_game_details(move |key, currently_expanded| {
+        let key = key.to_string();
+        let expanded_now = {
+            let mut req = toggle_requirements.borrow_mut();
+            if currently_expanded {
+                req.expanded.retain(|existing| existing != &key);
+            } else if !req.expanded.contains(&key) {
+                req.expanded.push(key.clone());
+            }
+            req.expanded
+                .iter()
+                .map(|entry| slint::SharedString::from(entry.as_str()))
+                .collect::<Vec<_>>()
+        };
+        if let Some(ui) = toggle_ui_weak.upgrade() {
+            ui.set_expanded_games(slint::ModelRc::new(slint::VecModel::from(expanded_now)));
+        }
+    });
+
+    let save_ui_weak = ui.as_weak();
+    let save_library = std::rc::Rc::clone(&library_state);
+    let save_runtime = std::rc::Rc::clone(&session_runtime);
+    let save_requirements = std::rc::Rc::clone(&requirements_state);
+    let save_config_path = config_path.clone();
+    ui.on_save_manual_requirements(move |key, min_ram, min_vram, rec_ram, rec_vram| {
+        let key = key.to_string();
+        let fields = [
+            ("Min RAM", min_ram.as_ref()),
+            ("Min VRAM", min_vram.as_ref()),
+            ("Rec RAM", rec_ram.as_ref()),
+            ("Rec VRAM", rec_vram.as_ref()),
+        ];
+        let mut parsed = [None, None, None, None];
+        for (index, (label, text)) in fields.iter().enumerate() {
+            match parse_gb_input(text) {
+                Ok(value) => parsed[index] = value,
+                Err(()) => {
+                    if let Some(ui) = save_ui_weak.upgrade() {
+                        ui.set_manual_specs_status(
+                            format!("{label}: use a number like 8 or 16 (GB), or leave empty.")
+                                .into(),
+                        );
+                    }
+                    return;
+                }
+            }
+        }
+        let entry = requirements::ManualRequirements {
+            minimum: requirements::SpecTier {
+                ram_gb: parsed[0],
+                vram_gb: parsed[1],
+                ..requirements::SpecTier::default()
+            },
+            recommended: requirements::SpecTier {
+                ram_gb: parsed[2],
+                vram_gb: parsed[3],
+                ..requirements::SpecTier::default()
+            },
+        };
+        let manual_snapshot = {
+            let mut req = save_requirements.borrow_mut();
+            if entry.is_empty() {
+                req.manual.remove(&key);
+            } else {
+                req.manual.insert(key.clone(), entry);
+            }
+            req.manual.clone()
+        };
+        persist_manual_requirements(&save_config_path, &manual_snapshot);
+        if let Some(ui) = save_ui_weak.upgrade() {
+            ui.set_manual_specs_status("Specs saved — suggestion updated.".into());
+            refresh_games_model(
+                &ui,
+                &save_library.borrow(),
+                &save_runtime.borrow().store,
+                &save_requirements.borrow(),
+            );
+        }
+    });
+
     // `config` itself is consumed by the clones above.
     let _ = &mut config;
 
     let (latest_snapshot, worker) = SamplingWorker::start(SamplingMode::Normal)
         .context("failed to start bounded telemetry worker")?;
     let ui_weak = ui.as_weak();
+    let hw_requirements_state = std::rc::Rc::clone(&requirements_state);
+    let hw_library = std::rc::Rc::clone(&library_state);
+    let hw_session_runtime = std::rc::Rc::clone(&session_runtime);
     let timer = Timer::default();
     let mut last_snapshot: Option<Arc<TelemetrySnapshot>> = None;
     let mut last_update = Instant::now();
@@ -335,6 +466,23 @@ fn main() -> Result<()> {
                 last_snapshot = Some(snapshot.clone());
                 if let Some(ui) = ui_weak.upgrade() {
                     apply_snapshot(&ui, snapshot.as_ref(), false);
+                }
+                let detected = detect_hardware(snapshot.as_ref());
+                let hardware_changed = {
+                    let mut req = hw_requirements_state.borrow_mut();
+                    let changed = req.hardware != detected;
+                    req.hardware = detected;
+                    changed
+                };
+                if hardware_changed {
+                    if let Some(ui) = ui_weak.upgrade() {
+                        refresh_games_model(
+                            &ui,
+                            &hw_library.borrow(),
+                            &hw_session_runtime.borrow().store,
+                            &hw_requirements_state.borrow(),
+                        );
+                    }
                 }
             }
         }
@@ -363,6 +511,7 @@ fn main() -> Result<()> {
     let watcher_ui_weak = ui.as_weak();
     let watcher_library = std::rc::Rc::clone(&library_state);
     let watcher_runtime = std::rc::Rc::clone(&session_runtime);
+    let watcher_requirements = std::rc::Rc::clone(&requirements_state);
     let watcher_timer = Timer::default();
     watcher_timer.start(TimerMode::Repeated, Duration::from_secs(2), move || {
         let now_unix = unix_now();
@@ -380,13 +529,44 @@ fn main() -> Result<()> {
         let outcome = watcher_runtime
             .borrow_mut()
             .tick(matched, now_unix, &worker);
+        // Drain background Steam requirements fetches (ticket 05): the
+        // fetch thread only hands results over; cache merge + model
+        // refresh happen here on the UI thread.
+        let fetched = {
+            let mut req = watcher_requirements.borrow_mut();
+            let taken = req.pending_fetch.lock().ok().and_then(|mut slot| slot.take());
+            match taken {
+                Some(entries) => {
+                    req.fetch_in_flight = false;
+                    for (appid_key, cached) in entries {
+                        req.cache.insert(appid_key, cached);
+                    }
+                    let cache_path = req.cache_path.clone();
+                    if let Some(path) = &cache_path {
+                        if let Err(error) =
+                            requirements::save_requirements_cache(path, &req.cache)
+                        {
+                            warn!(%error, "requirements cache could not be saved");
+                        }
+                    }
+                    true
+                }
+                None => false,
+            }
+        };
+        {
+            let library = watcher_library.borrow();
+            let mut req = watcher_requirements.borrow_mut();
+            kick_requirements_fetch(&library, &mut req);
+        }
         if let Some(ui) = watcher_ui_weak.upgrade() {
-            let meta_dirty = outcome.meta_dirty;
+            let meta_dirty = outcome.meta_dirty || fetched;
             ui.set_now_playing(outcome.now_playing.into());
             if meta_dirty {
                 let library = watcher_library.borrow();
                 let runtime = watcher_runtime.borrow();
-                refresh_games_model(&ui, &library, &runtime.store);
+                let req = watcher_requirements.borrow();
+                refresh_games_model(&ui, &library, &runtime.store, &req);
             }
         }
     });
@@ -439,16 +619,57 @@ fn refresh_games_model(
     ui: &MainWindow,
     library: &[games::GameEntry],
     store: &sessions::SessionStore,
+    req: &RequirementsState,
 ) {
+    fn gb_prefill(value: Option<f64>) -> String {
+        match value {
+            Some(value) if value.fract() == 0.0 => format!("{}", value as i64),
+            Some(value) => format!("{value}"),
+            None => String::new(),
+        }
+    }
     let rows: Vec<GameRow> = library
         .iter()
-        .map(|game| GameRow {
-            key: game.dedup_key().into(),
-            title: game.title.clone().into(),
-            source_label: game.source.label().into(),
-            meta: game_meta(store, game).into(),
-            suggestion: String::new().into(),
-            suggestion_kind: 0,
+        .map(|game| {
+            let key = game.dedup_key();
+            let cached = match &game.kind {
+                games::GameKind::Steam { appid } => req.cache.get(&appid.to_string()),
+                _ => None,
+            };
+            let manual_entry = req.manual.get(&key);
+            let report =
+                requirements::suggestion_for_game(game, cached, manual_entry, &req.hardware);
+            let (suggestion, suggestion_kind, reasons) = match &report {
+                Some(report) => (
+                    report.level.headline().to_owned(),
+                    report.level.row_kind(),
+                    report.reasons.join("\n"),
+                ),
+                None => (String::new(), 0, String::new()),
+            };
+            let (min_ram, min_vram, rec_ram, rec_vram) = match manual_entry {
+                Some(entry) => (
+                    gb_prefill(entry.minimum.ram_gb),
+                    gb_prefill(entry.minimum.vram_gb),
+                    gb_prefill(entry.recommended.ram_gb),
+                    gb_prefill(entry.recommended.vram_gb),
+                ),
+                None => (String::new(), String::new(), String::new(), String::new()),
+            };
+            GameRow {
+                key: key.into(),
+                title: game.title.clone().into(),
+                source_label: game.source.label().into(),
+                meta: game_meta(store, game).into(),
+                suggestion: suggestion.into(),
+                suggestion_kind,
+                suggestion_reasons: reasons.into(),
+                manual: !matches!(game.kind, games::GameKind::Steam { .. }),
+                manual_min_ram: min_ram.into(),
+                manual_min_vram: min_vram.into(),
+                manual_rec_ram: rec_ram.into(),
+                manual_rec_vram: rec_vram.into(),
+            }
         })
         .collect();
     ui.set_games(slint::ModelRc::new(slint::VecModel::from(rows)));
@@ -706,6 +927,142 @@ fn game_meta(store: &sessions::SessionStore, game: &games::GameEntry) -> String 
         ),
         None if total > 0 => format!("Total {}", format_duration(total)),
         None => String::new(),
+    }
+}
+
+/// Requirements/suggestion runtime state (ticket 05). Owned behind an
+/// `Rc<RefCell<..>>` like the session watcher state; the background fetch
+/// thread only fills `pending_fetch`, the UI thread drains it.
+struct RequirementsState {
+    cache: std::collections::BTreeMap<String, requirements::CachedRequirements>,
+    cache_path: Option<std::path::PathBuf>,
+    manual: std::collections::BTreeMap<String, requirements::ManualRequirements>,
+    expanded: Vec<String>,
+    hardware: requirements::DetectedHardware,
+    fetch_in_flight: bool,
+    last_fetch_attempt_unix: i64,
+    pending_fetch: Arc<std::sync::Mutex<Option<Vec<(String, requirements::CachedRequirements)>>>>,
+}
+
+/// Starts a background fetch for Steam games without cached requirements
+/// (ticket 05 R1). No-op while a fetch is in flight or within an hour of
+/// the last attempt, so being offline never turns into a retry storm.
+/// All network failures simply leave the cache untouched.
+fn kick_requirements_fetch(library: &[games::GameEntry], state: &mut RequirementsState) {
+    if state.fetch_in_flight {
+        return;
+    }
+    let now_unix = unix_now();
+    if state.last_fetch_attempt_unix > 0 && now_unix - state.last_fetch_attempt_unix < 3600 {
+        return;
+    }
+    let missing: Vec<u32> = library
+        .iter()
+        .filter_map(|game| match &game.kind {
+            games::GameKind::Steam { appid } => Some(*appid),
+            _ => None,
+        })
+        .filter(|appid| !state.cache.contains_key(&appid.to_string()))
+        .collect();
+    if missing.is_empty() {
+        return;
+    }
+    state.fetch_in_flight = true;
+    state.last_fetch_attempt_unix = now_unix;
+    let pending = Arc::clone(&state.pending_fetch);
+    std::thread::spawn(move || {
+        let mut fetched = Vec::new();
+        for appid in missing {
+            let Some(url) = requirements::steam_store_api_url(appid) else {
+                continue;
+            };
+            let Some(text) = platform::fetch_text_https(&url, 5000) else {
+                continue;
+            };
+            if let Some((minimum_html, recommended_html)) =
+                requirements::steam_store_requirements(&text, appid)
+            {
+                fetched.push((
+                    appid.to_string(),
+                    requirements::CachedRequirements {
+                        fetched_at_unix: unix_now(),
+                        minimum_html,
+                        recommended_html,
+                    },
+                ));
+            }
+        }
+        if let Ok(mut slot) = pending.lock() {
+            *slot = Some(fetched);
+        }
+    });
+}
+
+/// Reduces a telemetry snapshot to the hardware numbers the suggestion
+/// engine can compare (ticket 05 R3). Byte counts become GiB; anything
+/// the provider did not report stays `None` (→ Unknown, never guessed).
+fn detect_hardware(snapshot: &TelemetrySnapshot) -> requirements::DetectedHardware {
+    let device_name = |class: DeviceClass| {
+        snapshot
+            .devices
+            .iter()
+            .find(|device| device.class == class)
+            .map(|device| device.name.clone())
+            .unwrap_or_default()
+    };
+    let gib = |reading: Option<&SensorReading>| {
+        reading
+            .and_then(|reading| reading.value)
+            .filter(|bytes| bytes.is_finite() && *bytes > 0.0)
+            .map(|bytes| bytes / 1_073_741_824.0)
+    };
+    let vram_total = snapshot.readings.iter().find(|reading| {
+        reading.device_id.starts_with("gpu:") && reading.display_name == "GPU memory total"
+    });
+    requirements::DetectedHardware {
+        cpu_name: device_name(DeviceClass::Cpu),
+        gpu_name: device_name(DeviceClass::Gpu),
+        ram_gb: gib(snapshot.reading("memory.physical_total")),
+        vram_gb: gib(vram_total),
+    }
+}
+
+/// Parses one manual-spec input ("8", "16 GB", "1.5", "1,5") into GB.
+/// Empty input is `Ok(None)` (field unset); junk is `Err(())`.
+fn parse_gb_input(text: &str) -> Result<Option<f64>, ()> {
+    let trimmed = text.trim();
+    if trimmed.is_empty() {
+        return Ok(None);
+    }
+    let without_unit = trimmed
+        .strip_suffix("GB")
+        .or_else(|| trimmed.strip_suffix("gb"))
+        .or_else(|| trimmed.strip_suffix("Gb"))
+        .unwrap_or(trimmed)
+        .trim();
+    let normalized = without_unit.replace(',', ".");
+    match normalized.parse::<f64>() {
+        Ok(value) if value.is_finite() && value > 0.0 => Ok(Some(value)),
+        _ => Err(()),
+    }
+}
+
+/// Persists the manual-requirements map into settings.toml (load-modify-
+/// save so unrelated preferences written by other callbacks survive).
+fn persist_manual_requirements(
+    path: &std::path::Path,
+    manual: &std::collections::BTreeMap<String, requirements::ManualRequirements>,
+) {
+    match AppConfig::load_from(path) {
+        Ok(mut config) => {
+            config.manual_requirements = manual.clone();
+            if let Err(error) = config.save_to(path) {
+                warn!(%error, "manual game specs could not be persisted");
+            }
+        }
+        Err(error) => {
+            warn!(%error, "settings could not be loaded to persist manual game specs");
+        }
     }
 }
 
@@ -1572,6 +1929,19 @@ mod tests {
             "2025-01-02 01:01"
         );
         assert_eq!(format_unix_utc(1_735_689_600 - 60), "2024-12-31 23:59");
+    }
+
+    #[test]
+    fn gb_input_parses_numbers_and_rejects_junk() {
+        assert_eq!(parse_gb_input(""), Ok(None));
+        assert_eq!(parse_gb_input("   "), Ok(None));
+        assert_eq!(parse_gb_input("8"), Ok(Some(8.0)));
+        assert_eq!(parse_gb_input("16 GB"), Ok(Some(16.0)));
+        assert_eq!(parse_gb_input("1.5gb"), Ok(Some(1.5)));
+        assert_eq!(parse_gb_input("1,5"), Ok(Some(1.5)));
+        assert_eq!(parse_gb_input("abc"), Err(()));
+        assert_eq!(parse_gb_input("-4"), Err(()));
+        assert_eq!(parse_gb_input("0"), Err(()));
     }
 
     #[test]
