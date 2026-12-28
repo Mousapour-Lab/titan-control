@@ -11,6 +11,8 @@
 //   * Rust owns data and persistence; this file only renders and emits
 //     callbacks (navigate, apply-theme, set-startup, set-start-minimized).
 
+import { ScrollView } from "std-widgets.slint";
+
 export global ThemeTokens {
     // 0 = Vice City (default) · 1 = Cyberpunk · 2 = Tactical
     in-out property <int> theme-id: 0;
