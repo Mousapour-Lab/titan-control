@@ -196,6 +196,17 @@ jobs:
           Write-Output "::notice title=release-executable::$summary"
           Add-Content -Path $env:GITHUB_STEP_SUMMARY -Value $summary
 
+      # Cargo.lock is committed and CI runs with --locked. Publish
+      # the resolved direct-dependency versions as annotations so the exact
+      # versions can be recorded in THIRD_PARTY_NOTICES.md.
+      - name: Publish resolved dependency versions
+        if: success() && steps.build.outcome == 'success'
+        shell: pwsh
+        run: |
+          cargo tree --workspace --depth 1 --prefix none | ForEach-Object {
+            if ($_ -match '\S') { Write-Output "::notice title=dep::$_" }
+          }
+
       - name: Upload release executable
         id: upload
         if: success() && steps.build.outcome == 'success'
@@ -205,3 +216,5 @@ jobs:
           path: target/x86_64-pc-windows-msvc/release/titan-desktop.exe
           if-no-files-found: error
           retention-days: 7
+
+

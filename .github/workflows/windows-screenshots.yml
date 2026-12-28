@@ -8,6 +8,7 @@ on:
     branches:
       - arena/ec306f22-titan-control
       - arena/ea5eeea9-titan-control
+      - arena/48c56110-titan-control
     paths:
       - .github/workflows/windows-screenshots.yml
       - apps/titan-desktop/ui/main.slint
