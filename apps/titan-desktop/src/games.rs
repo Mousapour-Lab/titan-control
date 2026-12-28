@@ -877,12 +877,16 @@ HKEY_LOCAL_MACHINE\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\Foo
     }
 
     fn temp_dir(tag: &str) -> PathBuf {
+        static COUNTER: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+        let sequence = COUNTER.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         let nonce = SystemTime::now()
             .duration_since(SystemTime::UNIX_EPOCH)
             .expect("clock")
             .as_nanos();
-        let dir =
-            std::env::temp_dir().join(format!("titan-games-{tag}-{}-{nonce}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!(
+            "titan-games-{tag}-{}-{nonce}-{sequence}",
+            std::process::id()
+        ));
         std::fs::create_dir_all(&dir).expect("create temp dir");
         dir
     }
