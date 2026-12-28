@@ -342,7 +342,10 @@ pub fn candidates(system: &[IpAddr]) -> Vec<ResolverCandidate> {
         });
     }
     for resolver in PUBLIC_RESOLVERS {
-        if candidates.iter().any(|candidate| candidate.ipv4 == resolver.ipv4) {
+        if candidates
+            .iter()
+            .any(|candidate| candidate.ipv4 == resolver.ipv4)
+        {
             continue;
         }
         candidates.push(ResolverCandidate {
