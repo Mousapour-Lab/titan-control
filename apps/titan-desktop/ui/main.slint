@@ -1031,9 +1031,6 @@ component GamingPage inherits Rectangle {
     callback select-game(string);
     callback suggest-game(string);
     callback save-manual-spec(string, string, string, string);
-    callback select-game(string);
-    callback suggest-game(string);
-    callback save-manual-spec(string, string, string, string);
 
     ScrollView {
         x: 0px;
@@ -1891,6 +1888,9 @@ export component MainWindow inherits Window {
     callback set-start-minimized(bool);
     callback launch-game(string);
     callback refresh-library();
+    callback select-game(string);
+    callback suggest-game(string);
+    callback save-manual-spec(string, string, string, string);
 
     Rectangle {
         width: parent.width;
