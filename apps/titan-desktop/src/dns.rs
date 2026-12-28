@@ -308,6 +308,7 @@ pub fn evaluate_server(
     let rejection_reason = config.thresholds.rejection_reason(&stats);
     DnsBenchmarkResult {
         server: server.clone(),
+        stats,
         accepted: rejection_reason.is_none(),
         rejection_reason,
         score,

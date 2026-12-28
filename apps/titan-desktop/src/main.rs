@@ -11,6 +11,7 @@ mod theme;
 
 use anyhow::{Context, Result};
 use config::AppConfig;
+use dns::DnsBenchmarkWorker;
 use scheduler::{SamplingMode, SamplingWorker};
 use slint::{ComponentHandle, Timer, TimerMode};
 use state::{AppEvent, AppState, Page};
@@ -212,6 +213,9 @@ fn main() -> Result<()> {
     let mut last_snapshot: Option<Arc<TelemetrySnapshot>> = None;
     let mut last_update = Instant::now();
     let mut stale_notice_shown = false;
+    let dns_latest = dns_worker.latest();
+    let dns_worker_timer = Arc::clone(&dns_worker);
+    let mut last_dns_report: Option<Arc<dns::BenchmarkReport>> = None;
     timer.start(TimerMode::Repeated, Duration::from_secs(1), move || {
         let snapshot = match latest_snapshot.lock() {
             Ok(slot) => slot.as_ref().cloned(),
