@@ -228,3 +228,26 @@ jobs:
           path: Cargo.lock
           if-no-files-found: error
           retention-days: 7
+
+      # Temporary harvest (Stabilization 2b): emit the resolved lockfile
+      # as gzip+base64 log annotations so it can be retrieved through the
+      # GitHub API. Removed together with the step above once --locked is
+      # restored with the committed Cargo.lock.
+      - name: Emit resolved Cargo.lock for harvest
+        if: success()
+        shell: pwsh
+        run: |
+          $bytes = [System.IO.File]::ReadAllBytes("Cargo.lock")
+          $memory = [System.IO.MemoryStream]::new()
+          $gzip = [System.IO.Compression.GzipStream]::new($memory, [System.IO.Compression.CompressionMode]::Compress)
+          $gzip.Write($bytes, 0, $bytes.Length)
+          $gzip.Dispose()
+          $encoded = [Convert]::ToBase64String($memory.ToArray())
+          $chunkSize = 3500
+          $total = [int][Math]::Max(1, [Math]::Ceiling($encoded.Length / $chunkSize))
+          for ($index = 0; $index -lt $total; $index++) {
+            $offset = $index * $chunkSize
+            $length = [Math]::Min($chunkSize, $encoded.Length - $offset)
+            $chunk = if ($length -gt 0) { $encoded.Substring($offset, $length) } else { '' }
+            Write-Output "::error title=cargo-lock-part$index-of$total::TITAN_LOG_GZIP_CHUNK:$chunk"
+          }
