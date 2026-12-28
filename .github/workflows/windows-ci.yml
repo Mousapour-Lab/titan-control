@@ -243,7 +243,7 @@ jobs:
           $gzip.Write($bytes, 0, $bytes.Length)
           $gzip.Dispose()
           $encoded = [Convert]::ToBase64String($memory.ToArray())
-          $chunkSize = 3500
+          $chunkSize = 7000
           $total = [int][Math]::Max(1, [Math]::Ceiling($encoded.Length / $chunkSize))
           for ($index = 0; $index -lt $total; $index++) {
             $offset = $index * $chunkSize
