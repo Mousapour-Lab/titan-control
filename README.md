@@ -15,6 +15,7 @@ Implemented in source:
 - CPU/GPU/RAM dashboard cards with freshness labels;
 - a Hardware Center page connected to real device inventory and sensor readings, including unavailable, error, unsupported, and stale states;
 - a central design-token system (`ThemeTokens` in `ui/main.slint`, see `docs/DESIGN_SYSTEM.md`) with three instantly switchable, persisted themes (Vice City default, Cyberpunk, Tactical) and redesigned Overview/Hardware pages plus honestly-labelled planned pages for the remaining nine sections;
+- a read-only DNS benchmark (ticket 14) that runs at launch and on demand: six IPv4 queries are sent to the current system DNS (read from the Windows adapter configuration) and to five default public resolvers, then mean latency, jitter (standard deviation) and packet loss are scored against documented thresholds (`mean ≤ 120 ms`, `jitter σ ≤ 30 ms`, `loss ≤ 5 %`, `score = mean + 2 × jitter + 5 × loss`); failing resolvers are rejected, the rest are ranked, the report is stored as `dns-benchmark.toml` next to `settings.toml`, and the full run happens on a low-priority background thread that the user can re-trigger from the Network page. DNS settings are never modified;
 - a provider temperature of 0 °C is treated as an invalid sentinel (never displayed as a live temperature), and release builds log to `%APPDATA%\TITAN Control\logs\titan.log` with startup rotation and no console window;
 - test-only provider injection for scheduler lifecycle tests.
 
@@ -60,5 +61,6 @@ The product direction is control and analysis, decided in `docs/ADR/0005-control
 - Planned capabilities: fan control with automatic policy for non-protected case fans, RGB/ARGB effects, a game launcher with play-time tracking, an FPS overlay, a DNS benchmark with automatic switching during games, and a gaming mode that closes selected nuisance applications.
 - Not yet implemented: fan and RGB control, launcher, overlay, DNS switching and gaming mode. Their status is tracked in `.scratch/control-monitor/map.md`.
 - Anti-cheat protected games never receive injected code.
+- The DNS benchmark is user-triggered and never changes resolver settings; automatic switching is ticket 17.
 - No capability is claimed as verified until tested on the exact Windows 11 target and compared with an independent tool.
 

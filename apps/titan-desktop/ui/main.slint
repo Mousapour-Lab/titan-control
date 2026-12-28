@@ -9,7 +9,8 @@
 //     explicit Unavailable / Unsupported / Planned / Not implemented state.
 //     Unsupported is never rendered as a numeric zero.
 //   * Rust owns data and persistence; this file only renders and emits
-//     callbacks (navigate, apply-theme, set-startup, set-start-minimized).
+//     callbacks (navigate, apply-theme, set-startup, set-start-minimized,
+//     run-dns-benchmark).
 
 export global ThemeTokens {
     // 0 = Vice City (default) · 1 = Cyberpunk · 2 = Tactical
@@ -1058,6 +1059,12 @@ component CoolingGpuPage inherits Rectangle {
 }
 
 component NetworkPage inherits Rectangle {
+    in property <string> dns-summary;
+    in property <string> dns-rankings;
+    in property <string> dns-sources;
+    in property <bool> dns-running: false;
+    callback run-dns-benchmark;
+
     VerticalLayout {
         x: ThemeTokens.sp-xl;
         y: ThemeTokens.sp-md;
@@ -1067,82 +1074,40 @@ component NetworkPage inherits Rectangle {
 
         FeatureHero {
             title: "Network";
-            description: "Usage, connections and DNS benchmarking are planned. TITAN has no network code in this build and never changes Windows DNS settings without explicit approval.";
-            badge-text: "PLANNED";
-            badge-kind: 0;
+            description: "Read-only DNS benchmark: mean latency, jitter (standard deviation) and packet loss for the current system DNS and the default public resolvers. TITAN ranks and stores the result; it never changes DNS settings.";
+            badge-text: "READ-ONLY";
+            badge-kind: 1;
         }
 
         Surface {
-            preferred-height: 196px;
+            preferred-height: 96px;
 
-            VerticalLayout {
+            HorizontalLayout {
                 x: ThemeTokens.sp-lg;
-                y: ThemeTokens.sp-md;
                 width: parent.width - 40px;
-                spacing: ThemeTokens.sp-xs;
+                height: parent.height;
+                spacing: ThemeTokens.sp-lg;
+                alignment: center;
 
-                HorizontalLayout {
-                    spacing: ThemeTokens.sp-sm;
+                VerticalLayout {
+                    vertical-stretch: 1;
+                    spacing: ThemeTokens.sp-xxs;
 
-                    SectionLabel { text: "PUBLIC DNS CANDIDATES"; }
-                    Rectangle { horizontal-stretch: 1; }
-                    StatusBadge { width: 180px; text: "NOT BENCHMARKED"; kind: 2; }
+                    SectionLabel { text: "SYSTEM DNS & CANDIDATES"; }
+
+                    Text {
+                        text: root.dns-sources;
+                        color: ThemeTokens.text-secondary;
+                        font-size: 12px;
+                        wrap: word-wrap;
+                        overflow: clip;
+                    }
                 }
 
-                HorizontalLayout {
-                    spacing: ThemeTokens.sp-sm;
-                    preferred-height: 20px;
-
-                    Text { width: 150px; text: "Provider"; color: ThemeTokens.text-faint; font-size: 11px; font-weight: 600; }
-                    Text { width: 130px; text: "IPv4"; color: ThemeTokens.text-faint; font-size: 11px; font-weight: 600; }
-                    Text { width: 240px; text: "IPv6"; color: ThemeTokens.text-faint; font-size: 11px; font-weight: 600; }
-                    Text { horizontal-stretch: 1; text: "Privacy · Security · Family · Docs"; color: ThemeTokens.text-faint; font-size: 11px; font-weight: 600; }
-                    Text { width: 140px; text: "Status"; color: ThemeTokens.text-faint; font-size: 11px; font-weight: 600; }
-                }
-
-                Rectangle { preferred-height: 1px; background: ThemeTokens.border; }
-
-                HorizontalLayout {
-                    spacing: ThemeTokens.sp-sm;
-                    preferred-height: 22px;
-                    alignment: center;
-
-                    Text { width: 150px; text: "Cloudflare"; color: ThemeTokens.text; font-size: 12px; }
-                    Text { width: 130px; text: "1.1.1.1"; color: ThemeTokens.text-secondary; font-size: 12px; }
-                    Text { width: 240px; text: "2606:4700:4700::1111"; color: ThemeTokens.text-secondary; font-size: 12px; }
-                    Text { horizontal-stretch: 1; text: "Pending validation"; color: ThemeTokens.text-muted; font-size: 12px; }
-                    Text { width: 140px; text: "Not measured"; color: ThemeTokens.warning; font-size: 12px; }
-                }
-                HorizontalLayout {
-                    spacing: ThemeTokens.sp-sm;
-                    preferred-height: 22px;
-                    alignment: center;
-
-                    Text { width: 150px; text: "Google Public DNS"; color: ThemeTokens.text; font-size: 12px; }
-                    Text { width: 130px; text: "8.8.8.8"; color: ThemeTokens.text-secondary; font-size: 12px; }
-                    Text { width: 240px; text: "2001:4860:4860::8888"; color: ThemeTokens.text-secondary; font-size: 12px; }
-                    Text { horizontal-stretch: 1; text: "Pending validation"; color: ThemeTokens.text-muted; font-size: 12px; }
-                    Text { width: 140px; text: "Not measured"; color: ThemeTokens.warning; font-size: 12px; }
-                }
-                HorizontalLayout {
-                    spacing: ThemeTokens.sp-sm;
-                    preferred-height: 22px;
-                    alignment: center;
-
-                    Text { width: 150px; text: "Quad9"; color: ThemeTokens.text; font-size: 12px; }
-                    Text { width: 130px; text: "9.9.9.9"; color: ThemeTokens.text-secondary; font-size: 12px; }
-                    Text { width: 240px; text: "2620:fe::fe"; color: ThemeTokens.text-secondary; font-size: 12px; }
-                    Text { horizontal-stretch: 1; text: "Pending validation"; color: ThemeTokens.text-muted; font-size: 12px; }
-                    Text { width: 140px; text: "Not measured"; color: ThemeTokens.warning; font-size: 12px; }
-                }
-
-                Rectangle { vertical-stretch: 1; }
-
-                Text {
-                    text: "Candidate addresses are listed for the planned benchmark only. Average / median / p95 latency, timeout and success rates are not measured yet.";
-                    color: ThemeTokens.text-faint;
-                    font-size: 11px;
-                    wrap: word-wrap;
+                StatusBadge {
+                    width: 190px;
+                    text: root.dns-running ? "BENCHMARKING" : "READ-ONLY";
+                    kind: root.dns-running ? 2 : 0;
                 }
             }
         }
@@ -1151,28 +1116,51 @@ component NetworkPage inherits Rectangle {
             spacing: ThemeTokens.sp-sm;
             alignment: center;
 
-            ActionButton { label: "Run DNS benchmark"; active: false; }
+            ActionButton {
+                label: root.dns-running ? "Benchmarking…" : "Run DNS benchmark";
+                active: !root.dns-running;
+                clicked => { root.run-dns-benchmark(); }
+            }
+
             Text {
-                text: "Disabled — benchmark backend is not implemented.";
-                color: ThemeTokens.text-faint;
+                text: root.dns-summary;
+                color: ThemeTokens.text-secondary;
                 font-size: 12px;
+                wrap: word-wrap;
+                overflow: clip;
+                horizontal-stretch: 1;
             }
         }
 
-        CapabilityRow {
-            name: "Network usage & per-process usage";
-            detail: "No network counters are collected in this build";
-            badge-text: "Planned";
-            badge-kind: 0;
-        }
-        CapabilityRow {
-            name: "Latency & packet-loss measurement";
-            detail: "Requires the planned network provider; nothing is measured today";
-            badge-text: "Planned";
-            badge-kind: 0;
+        Surface {
+            vertical-stretch: 1;
+
+            VerticalLayout {
+                x: ThemeTokens.sp-lg;
+                y: ThemeTokens.sp-md;
+                width: parent.width - 40px;
+                height: parent.height - 32px;
+                spacing: ThemeTokens.sp-sm;
+
+                SectionLabel { text: "RANKING — ACCEPTED SERVERS FIRST, LOWEST SCORE FIRST"; }
+
+                Text {
+                    text: root.dns-rankings;
+                    color: ThemeTokens.text;
+                    font-size: 12px;
+                    wrap: word-wrap;
+                    overflow: clip;
+                    vertical-stretch: 1;
+                }
+            }
         }
 
-        Rectangle { vertical-stretch: 1; }
+        Text {
+            text: "Thresholds: mean ≤ 120 ms, jitter σ ≤ 30 ms, loss ≤ 5 %. Score = mean + 2 × jitter + 5 × loss (lower is better). Six IPv4 queries per resolver; the last report is stored locally as dns-benchmark.toml.";
+            color: ThemeTokens.text-faint;
+            font-size: 11px;
+            wrap: word-wrap;
+        }
     }
 }
 
@@ -1586,11 +1574,16 @@ export component MainWindow inherits Window {
     in-out property <string> language-value: "en";
     in-out property <bool> startup-enabled: false;
     in-out property <bool> start-minimized-enabled: false;
+    in-out property <string> dns-summary: "No DNS benchmark has run yet.";
+    in-out property <string> dns-rankings: "No local report exists yet. Run the benchmark to measure latency, jitter and packet loss for every candidate resolver.";
+    in-out property <string> dns-sources: "The current system DNS is discovered from the Windows adapter configuration when a benchmark starts.";
+    in-out property <bool> dns-running: false;
 
     callback navigate(int);
     callback apply-theme(int);
     callback set-startup(bool);
     callback set-start-minimized(bool);
+    callback run-dns-benchmark;
 
     Rectangle {
         width: parent.width;
@@ -1936,6 +1929,11 @@ export component MainWindow inherits Window {
                         width: parent.width;
                         height: parent.height;
                         visible: root.active-page == 5;
+                        dns-summary: root.dns-summary;
+                        dns-rankings: root.dns-rankings;
+                        dns-sources: root.dns-sources;
+                        dns-running: root.dns-running;
+                        run-dns-benchmark => { root.run-dns-benchmark(); }
                     }
 
                     OverlayPage {

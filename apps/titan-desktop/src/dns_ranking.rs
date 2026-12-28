@@ -4,13 +4,25 @@
 //! runner feeds per-query round-trip results (`None` = lost query) into
 //! these functions, which turn them into metrics, pass/fail decisions and a
 //! deterministic ranking.
+//!
+//! Jitter is the population standard deviation of the successful round-trip
+//! times (the ticket defines jitter as the standard deviation). Lost queries
+//! are never treated as a zero millisecond reply; they only raise the loss
+//! rate.
+
+/// Weight applied to the mean round-trip time in [`score`].
+pub const MEAN_WEIGHT: f64 = 1.0;
+/// Weight applied to the jitter (standard deviation) in [`score`].
+pub const JITTER_WEIGHT: f64 = 2.0;
+/// Weight applied to the packet-loss percentage in [`score`].
+pub const LOSS_WEIGHT: f64 = 5.0;
 
 /// Aggregated metrics for one DNS server.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct DnsMetrics {
     /// Mean round-trip time of successful queries, in milliseconds.
     pub mean_ms: f64,
-    /// Mean absolute difference between consecutive successful RTTs, in ms.
+    /// Population standard deviation of successful round-trip times, in ms.
     pub jitter_ms: f64,
     /// Percentage of queries that got no answer (0.0 ..= 100.0).
     pub loss_pct: f64,
@@ -24,6 +36,16 @@ pub struct Thresholds {
     pub max_loss_pct: f64,
 }
 
+impl Default for Thresholds {
+    fn default() -> Self {
+        Self {
+            max_mean_ms: 120.0,
+            max_jitter_ms: 30.0,
+            max_loss_pct: 5.0,
+        }
+    }
+}
+
 /// Summarise raw query results. Returns `None` when there were no queries.
 ///
 /// If every query was lost, the mean and jitter are `f64::INFINITY` and the
@@ -32,33 +54,47 @@ pub fn summarize(samples: &[Option<f64>]) -> Option<DnsMetrics> {
     if samples.is_empty() {
         return None;
     }
-    let successes: Vec<f64> = samples.iter().flatten().copied().collect();
-    let lost = samples.len() - successes.len();
-    let loss_pct = lost as f64 * 100.0 / samples.len() as f64;
-    if successes.is_empty() {
+
+    let successful: Vec<f64> = samples
+        .iter()
+        .filter_map(|sample| sample.filter(|value| value.is_finite() && *value >= 0.0))
+        .collect();
+    let loss_pct = (samples.len() - successful.len()) as f64 / samples.len() as f64 * 100.0;
+
+    if successful.is_empty() {
         return Some(DnsMetrics {
             mean_ms: f64::INFINITY,
             jitter_ms: f64::INFINITY,
             loss_pct,
         });
     }
-    let mean_ms = successes.iter().sum::<f64>() / successes.len() as f64;
-    let jitter_ms = if successes.len() < 2 {
-        0.0
-    } else {
-        let diffs: f64 = successes.windows(2).map(|w| (w[1] - w[0]).abs()).sum();
-        diffs / (successes.len() - 1) as f64
-    };
+
+    let mean_ms = successful.iter().sum::<f64>() / successful.len() as f64;
+    let variance = successful
+        .iter()
+        .map(|value| {
+            let deviation = value - mean_ms;
+            deviation * deviation
+        })
+        .sum::<f64>()
+        / successful.len() as f64;
     Some(DnsMetrics {
         mean_ms,
-        jitter_ms,
+        jitter_ms: variance.sqrt(),
         loss_pct,
     })
 }
 
 /// Weighted score used for ranking. Lower is better.
 pub fn score(metrics: &DnsMetrics) -> f64 {
-    metrics.mean_ms + 2.0 * metrics.jitter_ms + 5.0 * metrics.loss_pct
+    let weighted = MEAN_WEIGHT * metrics.mean_ms
+        + JITTER_WEIGHT * metrics.jitter_ms
+        + LOSS_WEIGHT * metrics.loss_pct;
+    if weighted.is_nan() {
+        f64::INFINITY
+    } else {
+        weighted
+    }
 }
 
 /// True when every metric is within its threshold.
@@ -71,13 +107,18 @@ pub fn passes(metrics: &DnsMetrics, thresholds: &Thresholds) -> bool {
 /// Keep only passing candidates and order them by ascending score.
 /// Ties are broken by name so the result is deterministic.
 pub fn rank(candidates: &[(String, DnsMetrics)], thresholds: &Thresholds) -> Vec<String> {
-    let mut passing: Vec<(f64, &String)> = candidates
+    let mut accepted: Vec<(String, f64)> = candidates
         .iter()
-        .filter(|(_, m)| passes(m, thresholds))
-        .map(|(name, m)| (score(m), name))
+        .filter(|(_, metrics)| passes(metrics, thresholds))
+        .map(|(name, metrics)| (name.clone(), score(metrics)))
         .collect();
-    passing.sort_by(|a, b| a.0.total_cmp(&b.0).then_with(|| a.1.cmp(b.1)));
-    passing.into_iter().map(|(_, name)| name.clone()).collect()
+    accepted.sort_by(|left, right| {
+        left.1
+            .partial_cmp(&right.1)
+            .unwrap_or(std::cmp::Ordering::Equal)
+            .then_with(|| left.0.cmp(&right.0))
+    });
+    accepted.into_iter().map(|(name, _)| name).collect()
 }
 
 #[cfg(test)]
@@ -110,17 +151,19 @@ mod tests {
     }
 
     #[test]
-    fn summarize_computes_jitter_between_consecutive_successes() {
-        // Diffs: |20-10| = 10, |10-20| = 10 -> mean 10.
-        let m = summarize(&[Some(10.0), Some(20.0), Some(10.0)]).expect("samples");
-        assert!((m.jitter_ms - 10.0).abs() < 1e-9);
+    fn summarize_computes_jitter_as_standard_deviation() {
+        // Mean 20 ms; population variance (100 + 0 + 100) / 3.
+        let m = summarize(&[Some(10.0), Some(20.0), Some(30.0)]).expect("samples");
+        let expected = (200.0f64 / 3.0).sqrt();
+        assert!((m.jitter_ms - expected).abs() < 1e-9);
     }
 
     #[test]
     fn summarize_skips_lost_queries_when_computing_jitter() {
-        // Successes 10 and 30 are consecutive once the loss is skipped: diff 20.
+        // Successes 10 and 30 are the only replies: mean 20, std 10.
         let m = summarize(&[Some(10.0), None, Some(30.0)]).expect("samples");
-        assert!((m.jitter_ms - 20.0).abs() < 1e-9);
+        assert!((m.mean_ms - 20.0).abs() < 1e-9);
+        assert!((m.jitter_ms - 10.0).abs() < 1e-9);
     }
 
     #[test]
@@ -173,7 +216,7 @@ mod tests {
             ("lossy".to_string(), metrics(5.0, 1.0, 9.0)),
             ("mid".to_string(), metrics(30.0, 4.0, 0.0)),
         ];
-        assert_eq!(rank(&candidates, &LIMITS), vec!["fast", "mid", "slow"]);
+        assert_eq!(rank(&candidates, &LIMITS).join(","), "fast,mid,slow");
     }
 
     #[test]
@@ -182,7 +225,7 @@ mod tests {
             ("beta".to_string(), metrics(10.0, 1.0, 0.0)),
             ("alpha".to_string(), metrics(10.0, 1.0, 0.0)),
         ];
-        assert_eq!(rank(&candidates, &LIMITS), vec!["alpha", "beta"]);
+        assert_eq!(rank(&candidates, &LIMITS).join(","), "alpha,beta");
     }
 
     #[test]
