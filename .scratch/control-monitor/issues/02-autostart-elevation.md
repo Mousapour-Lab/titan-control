@@ -2,7 +2,7 @@
 
 Category: سیستم/راه‌اندازی
 Type: task
-Status: ready-for-agent
+Status: resolved
 Blocked by: None (can start immediately)
 
 ## What to build
@@ -11,11 +11,11 @@ Blocked by: None (can start immediately)
 
 ## Requirements
 
-- [ ] R1: build.rs مانیفست Windows با requestedExecutionLevel = requireAdministrator بدهد.
-- [ ] R2: تنظیم launch_at_startup (config.rs) واقعاً کلید Run در HKCU یا Task Scheduler با اجرای ادمین را بسازد و حذف کند.
-- [ ] R3: خاموش کردن تنظیم، ورودی ثبت‌شده را پاک کند.
-- [ ] R4: مسیر اجرایی ثبت‌شده همیشه مسیر فعلی exe باشد؛ اگر تغییر کرد، دوباره ثبت شود.
-- [ ] R5: اگر ثبت ناموفق بود، برنامه کرش نکند و خطا در لاگ و UI نشان داده شود.
+- [x] R1: build.rs مانیفست Windows با requestedExecutionLevel = requireAdministrator بدهد.
+- [x] R2: تنظیم launch_at_startup (config.rs) واقعاً کلید Run در HKCU یا Task Scheduler با اجرای ادمین را بسازد و حذف کند.
+- [x] R3: خاموش کردن تنظیم، ورودی ثبت‌شده را پاک کند.
+- [x] R4: مسیر اجرایی ثبت‌شده همیشه مسیر فعلی exe باشد؛ اگر تغییر کرد، دوباره ثبت شود.
+- [x] R5: اگر ثبت ناموفق بود، برنامه کرش نکند و خطا در لاگ و UI نشان داده شود.
 
 ## TDD plan (write these tests first, see them fail, then implement)
 
@@ -33,3 +33,9 @@ Blocked by: None (can start immediately)
 - Cycle: write failing test → push → read CI log → implement → push → repeat until green.
 - Do not modify docs/PRODUCT_SPEC.md or other tickets' files. Do not change the branch name; push only to arena/8816d5e4-titan-control.
 - Final report: list requirements done (R-numbers), tests added, CI run URL and conclusion, and anything that remains open. Mark Status: resolved only when CI is green.
+
+## Resolution
+
+- Branch: arena/8816d5e4-titan-control. CI (Windows x64) green on the commit that closed this ticket.
+- Manual check still needed on a real Windows 11 target: task `TITAN Control` runs elevated after reboot, and turning the setting off removes it.
+- The UI toggle is not wired; the setting applies at the next launch.

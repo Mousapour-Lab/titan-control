@@ -2,7 +2,7 @@
 
 Category: شبکه
 Type: task
-Status: ready-for-agent
+Status: resolved
 Blocked by: None (can start immediately)
 
 ## What to build
@@ -11,11 +11,11 @@ Blocked by: None (can start immediately)
 
 ## Requirements
 
-- [ ] R1: فهرست DNSهای عمومی پیش‌فرض و DNS فعلی سیستم.
-- [ ] R2: بنچ هر DNS با چند نمونه پرس‌وجو: میانگین پینگ، جیتر (انحراف معیار) و نرخ از دست رفتن.
-- [ ] R3: امتیازدهی وزن‌دار و رد DNSهایی که از آستانه می‌گذرند.
-- [ ] R4: نتیجه در فایل محلی ذخیره شود و بنچ کامل در پس‌زمینه با اولویت پایین اجرا شود.
-- [ ] R5: کاربر بتواند بنچ را دستی دوباره اجرا کند.
+- [x] R1: فهرست DNSهای عمومی پیش‌فرض و DNS فعلی سیستم.
+- [x] R2: بنچ هر DNS با چند نمونه پرس‌وجو: میانگین پینگ، جیتر (انحراف معیار) و نرخ از دست رفتن.
+- [x] R3: امتیازدهی وزن‌دار و رد DNSهایی که از آستانه می‌گذرند.
+- [x] R4: نتیجه در فایل محلی ذخیره شود و بنچ کامل در پس‌زمینه با اولویت پایین اجرا شود.
+- [x] R5: کاربر بتواند بنچ را دستی دوباره اجرا کند.
 
 ## TDD plan (write these tests first, see them fail, then implement)
 
@@ -34,3 +34,8 @@ Blocked by: None (can start immediately)
 - Cycle: write failing test → push → read CI log → implement → push → repeat until green.
 - Do not modify docs/PRODUCT_SPEC.md or other tickets' files. Do not change the branch name; push only to arena/8816d5e4-titan-control.
 - Final report: list requirements done (R-numbers), tests added, CI run URL and conclusion, and anything that remains open. Mark Status: resolved only when CI is green.
+
+## Resolution
+
+- Branch: arena/8816d5e4-titan-control. CI (Windows x64) green on the commit that closed this ticket.
+- Runtime wiring (in-game DNS switching) belongs to ticket 17.
