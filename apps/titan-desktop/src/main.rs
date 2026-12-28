@@ -916,6 +916,18 @@ fn main() -> Result<()> {
         let _ = handle.join();
     }
     // Stop the overlay window thread before the process exits.
+    // Drain the history queue (last telemetry batches, session ends,
+    // recording metadata) and checkpoint WAL before exiting. Bounded:
+    // shutdown detaches the worker if it cannot finish within the
+    // deadline, so exit is never blocked indefinitely.
+    if let Some(history_worker) = &history_worker {
+        let mut worker = history_worker
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        if let Err(error) = worker.shutdown(Duration::from_secs(5)) {
+            warn!(%error, "history worker did not shut down cleanly; detached");
+        }
+    }
     if let Some(mut runtime) = overlay_runtime.take() {
         runtime.shutdown();
     }
