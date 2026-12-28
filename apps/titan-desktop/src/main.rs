@@ -367,7 +367,9 @@ fn main() -> Result<()> {
                         .minimum
                         .as_ref()
                         .map(|spec| {
-                            spec.ram_gb.is_some() || spec.vram_mb.is_some() || spec.storage_gb.is_some()
+                            spec.ram_gb.is_some()
+                                || spec.vram_mb.is_some()
+                                || spec.storage_gb.is_some()
                         })
                         .unwrap_or(false)
                         || requirements
@@ -476,7 +478,8 @@ fn main() -> Result<()> {
                 // Keep the suggestion engine's hardware view current
                 // (ticket 05); best-effort, never blocks the telemetry path.
                 if let Ok(mut shared) = poll_gaming.try_borrow_mut() {
-                    shared.hardware = game_settings::DetectedHardware::from_snapshot(snapshot.as_ref());
+                    shared.hardware =
+                        game_settings::DetectedHardware::from_snapshot(snapshot.as_ref());
                 }
             }
         }
@@ -709,7 +712,12 @@ fn spawn_requirements_refresh(
                 changed |= game_settings::refresh_one(
                     &game.key(),
                     appid,
-                    &|id| game_settings::fetch_steam_appdetails(id, game_settings::DEFAULT_FETCH_TIMEOUT),
+                    &|id| {
+                        game_settings::fetch_steam_appdetails(
+                            id,
+                            game_settings::DEFAULT_FETCH_TIMEOUT,
+                        )
+                    },
                     &mut guard,
                     now,
                 );
@@ -754,8 +762,13 @@ fn apply_games_to_ui(ui: &MainWindow, shared: &GamingShared) {
             GameEntry {
                 name: game.name.clone().into(),
                 source: game.source.label().into(),
-                detail: game_row_detail(game, summary, shared.tracker.is_running(&key), &suggestion)
-                    .into(),
+                detail: game_row_detail(
+                    game,
+                    summary,
+                    shared.tracker.is_running(&key),
+                    &suggestion,
+                )
+                .into(),
             }
         })
         .collect();

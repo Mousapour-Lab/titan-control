@@ -38,12 +38,16 @@ impl DetectedHardware {
         let cpu_name = snapshot
             .devices
             .iter()
-            .find(|device| device.class == DeviceClass::Cpu && device.status == DeviceStatus::Available)
+            .find(|device| {
+                device.class == DeviceClass::Cpu && device.status == DeviceStatus::Available
+            })
             .map(|device| device.name.clone());
         let gpu_name = snapshot
             .devices
             .iter()
-            .find(|device| device.class == DeviceClass::Gpu && device.status == DeviceStatus::Available)
+            .find(|device| {
+                device.class == DeviceClass::Gpu && device.status == DeviceStatus::Available
+            })
             .map(|device| device.name.clone());
         let ram_gb = snapshot
             .reading("memory.physical_total")
@@ -54,8 +58,7 @@ impl DetectedHardware {
             .readings
             .iter()
             .find(|reading| {
-                reading.device_id.starts_with("gpu:")
-                    && reading.display_name == "GPU memory total"
+                reading.device_id.starts_with("gpu:") && reading.display_name == "GPU memory total"
             })
             .and_then(|reading| reading.value)
             .filter(|value| value.is_finite() && *value > 0.0)
@@ -168,7 +171,10 @@ pub fn recommend(hardware: &DetectedHardware, requirements: &Requirements) -> Re
     for dim in &dims {
         let (Some(hw_value), Some(min_value)) = (dim.hardware, dim.minimum) else {
             if dim.hardware.is_some() {
-                reasons.push(format!("{}: detected, but no minimum is published.", dim.name));
+                reasons.push(format!(
+                    "{}: detected, but no minimum is published.",
+                    dim.name
+                ));
             } else if dim.minimum.is_some() || dim.recommended.is_some() {
                 reasons.push(format!("{}: not reported by the provider.", dim.name));
             }
@@ -215,7 +221,9 @@ pub fn recommend(hardware: &DetectedHardware, requirements: &Requirements) -> Re
     }
     match (&hardware.gpu_name, &minimum) {
         (Some(_), Some(spec)) if !spec.gpu_text.is_empty() => {
-            reasons.push("GPU model text is published; an exact model tier is not inferred.".to_owned());
+            reasons.push(
+                "GPU model text is published; an exact model tier is not inferred.".to_owned(),
+            );
         }
         _ => {}
     }
@@ -357,7 +365,10 @@ pub fn parse_requirement_block(html: &str) -> SysSpec {
 }
 
 fn html_to_lines(html: &str) -> Vec<String> {
-    let lowered_br = html.replace("<br />", "\n").replace("<br/>", "\n").replace("<br>", "\n");
+    let lowered_br = html
+        .replace("<br />", "\n")
+        .replace("<br/>", "\n")
+        .replace("<br>", "\n");
     let mut text = String::with_capacity(lowered_br.len());
     let mut in_tag = false;
     for ch in lowered_br.chars() {
@@ -424,7 +435,8 @@ pub fn find_size_gb(text: &str) -> Option<f64> {
             continue;
         }
         let start = i;
-        while i < bytes.len() && (bytes[i].is_ascii_digit() || bytes[i] == b'.' || bytes[i] == b',') {
+        while i < bytes.len() && (bytes[i].is_ascii_digit() || bytes[i] == b'.' || bytes[i] == b',')
+        {
             i += 1;
         }
         let number: f64 = match text[start..i].replace(',', ".").parse() {
@@ -588,10 +600,20 @@ pub fn cached_recommendation(
 /// stack has no TLS, so an https-only response degrades to `None`
 /// (Unknown) instead of failing loudly — see the ticket report.
 pub fn fetch_steam_appdetails(appid: u32, timeout: Duration) -> Option<String> {
-    fetch_http_path("store.steampowered.com", &format!("/api/appdetails?appids={appid}&cc=US&l=en"), timeout, 1)
+    fetch_http_path(
+        "store.steampowered.com",
+        &format!("/api/appdetails?appids={appid}&cc=US&l=en"),
+        timeout,
+        1,
+    )
 }
 
-fn fetch_http_path(host: &str, path: &str, timeout: Duration, redirects_left: u8) -> Option<String> {
+fn fetch_http_path(
+    host: &str,
+    path: &str,
+    timeout: Duration,
+    redirects_left: u8,
+) -> Option<String> {
     let address = (host, 80).to_socket_addrs().ok()?.next()?;
     let mut stream = TcpStream::connect_timeout(&address, timeout).ok()?;
     stream.set_read_timeout(Some(timeout)).ok()?;
@@ -701,8 +723,8 @@ mod tests {
 
     #[test]
     fn parses_steam_store_fixture_to_min_and_recommended_specs() {
-        let requirements = parse_steam_requirements(APPDETAILS_FIXTURE, 570)
-            .expect("fixture requirements parse");
+        let requirements =
+            parse_steam_requirements(APPDETAILS_FIXTURE, 570).expect("fixture requirements parse");
         let minimum = requirements.minimum.expect("minimum block");
         assert_eq!(minimum.ram_gb, Some(8.0));
         assert_eq!(minimum.vram_mb, Some(6 * 1024));
@@ -794,7 +816,8 @@ mod tests {
         let offline = |_: u32| None;
         assert!(!refresh_one("steam:570", 570, &offline, &mut cache, 1_000));
         assert!(cache.get("steam:570").is_none());
-        let detail = cached_recommendation(&hardware(Some(32.0), Some(8192)), &cache, "steam:570", true);
+        let detail =
+            cached_recommendation(&hardware(Some(32.0), Some(8192)), &cache, "steam:570", true);
         assert_eq!(detail.level, Level::Unknown);
 
         // A later successful fetch populates the cache; a subsequent
@@ -806,7 +829,11 @@ mod tests {
         assert!(!refresh_one("steam:570", 570, &offline, &mut cache, 4_000));
         assert!(cache.get("steam:570").is_some());
         // Stale after the TTL.
-        assert!(cache.get_fresh("steam:570", 2_000 + REQUIREMENTS_TTL_SECS + 1).is_none());
+        assert!(
+            cache
+                .get_fresh("steam:570", 2_000 + REQUIREMENTS_TTL_SECS + 1)
+                .is_none()
+        );
     }
 
     #[test]
@@ -822,8 +849,20 @@ mod tests {
             },
         );
         let online = |_: u32| Some(APPDETAILS_FIXTURE.to_owned());
-        assert!(!refresh_one("exe:c:/games/indie/indie.exe", 570, &online, &mut cache, 20));
-        assert_eq!(cache.get("exe:c:/games/indie/indie.exe").unwrap().requirements, manual);
+        assert!(!refresh_one(
+            "exe:c:/games/indie/indie.exe",
+            570,
+            &online,
+            &mut cache,
+            20
+        ));
+        assert_eq!(
+            cache
+                .get("exe:c:/games/indie/indie.exe")
+                .unwrap()
+                .requirements,
+            manual
+        );
         // And it drives a verdict: 16 GB / 8 GB VRAM meets the manual bar.
         let detail = cached_recommendation(
             &hardware(Some(16.0), Some(8192)),
@@ -883,7 +922,14 @@ mod tests {
         let loaded = RequirementsCache::load_from(&path);
         assert_eq!(loaded.entries.len(), 1);
         assert_eq!(
-            loaded.get("steam:570").unwrap().requirements.minimum.as_ref().unwrap().ram_gb,
+            loaded
+                .get("steam:570")
+                .unwrap()
+                .requirements
+                .minimum
+                .as_ref()
+                .unwrap()
+                .ram_gb,
             Some(8.0)
         );
         let _ = fs::remove_dir_all(&dir);
