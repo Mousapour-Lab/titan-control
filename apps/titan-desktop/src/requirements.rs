@@ -271,8 +271,7 @@ fn requirements_text_to_lines(text: &str) -> Vec<String> {
                 // closing list/item tags. Inline closers like
                 // `</strong>` must stay glued (`Memory:</strong> 8 GB`
                 // is one label/value line, not two).
-                if tag_lower.starts_with('b')
-                    || matches!(tag_lower.as_str(), "/li" | "/ul" | "/p")
+                if tag_lower.starts_with('b') || matches!(tag_lower.as_str(), "/li" | "/ul" | "/p")
                 {
                     cleaned.push('\n');
                 }
