@@ -168,7 +168,11 @@ fn main() -> Result<()> {
     let dns_run_for_click = std::rc::Rc::clone(&dns_run);
     let dns_report_path_for_click = dns_report_path.clone();
     ui.on_run_dns_benchmark(move || {
-        start_dns_benchmark(&ui_weak, &dns_run_for_click, dns_report_path_for_click.clone());
+        start_dns_benchmark(
+            &ui_weak,
+            &dns_run_for_click,
+            dns_report_path_for_click.clone(),
+        );
     });
 
     // The benchmark also runs at launch (R4: full run in the background at low
