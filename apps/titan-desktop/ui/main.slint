@@ -12,6 +12,8 @@
 //     callbacks (navigate, apply-theme, set-startup, set-start-minimized,
 //     run-dns-benchmark).
 
+import { ScrollView } from "std-widgets.slint";
+
 export global ThemeTokens {
     // 0 = Vice City (default) · 1 = Cyberpunk · 2 = Tactical
     in-out property <int> theme-id: 0;
@@ -903,48 +905,533 @@ component HardwarePage inherits Rectangle {
     }
 }
 
-component GamingPage inherits Rectangle {
-    VerticalLayout {
-        x: ThemeTokens.sp-xl;
-        y: ThemeTokens.sp-md;
-        width: parent.width - 48px;
-        height: parent.height - 32px;
+export struct GameRow {
+    id: string,
+    name: string,
+    detail: string,
+    source: string,
+    suggestion: string,
+}
+
+component SmallButton inherits Rectangle {
+    in property <string> label;
+    callback clicked;
+
+    width: 92px;
+    height: 30px;
+    border-radius: ThemeTokens.radius-sm;
+    background: ThemeTokens.card-hover;
+    border-width: 1px;
+    border-color: ThemeTokens.border-strong;
+
+    Text {
+        width: parent.width;
+        height: parent.height;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+        text: root.label;
+        color: ThemeTokens.text;
+        font-size: 12px;
+        font-weight: 600;
+    }
+
+    TouchArea {
+        clicked => { root.clicked(); }
+    }
+}
+
+component GameRowCard inherits Surface {
+    in property <string> game-id;
+    in property <string> name;
+    in property <string> detail;
+    in property <string> source;
+    in property <string> suggestion: "";
+    callback launch(string);
+    callback select(string);
+    callback suggest(string);
+
+    preferred-height: 68px;
+    border-radius: ThemeTokens.radius-sm;
+
+    HorizontalLayout {
+        x: ThemeTokens.sp-md;
+        width: parent.width - 32px;
+        height: parent.height;
         spacing: ThemeTokens.sp-sm;
+        alignment: center;
 
-        FeatureHero {
-            title: "Gaming";
-            description: "Detect running games, build a library and track sessions — planned for a later milestone. TITAN does not stop, suspend or modify unrelated processes.";
-            badge-text: "PLANNED";
-            badge-kind: 0;
+        VerticalLayout {
+            vertical-stretch: 1;
+            spacing: 2px;
+
+            Rectangle {
+                height: 18px;
+
+                Text {
+                    width: parent.width;
+                    height: parent.height;
+                    text: root.name;
+                    color: ThemeTokens.text;
+                    font-size: 13px;
+                    font-weight: 600;
+                    overflow: elide;
+                }
+
+                TouchArea {
+                    clicked => { root.select(root.game-id); }
+                }
+            }
+
+            Text {
+                text: root.detail;
+                color: ThemeTokens.text-muted;
+                font-size: 11px;
+                overflow: elide;
+            }
+
+            Text {
+                text: root.suggestion;
+                visible: root.suggestion != "";
+                color: ThemeTokens.accent-secondary;
+                font-size: 11px;
+                wrap: word-wrap;
+                overflow: clip;
+            }
         }
 
-        EmptyState {
-            glyph: "GM";
-            title: "No game has been detected";
-            message: "Game detection is not implemented in this build, so the library is intentionally empty. No process list is inspected today.";
-            badge-text: "DETECTION NOT IMPLEMENTED";
+        StatusBadge {
+            width: 116px;
+            text: root.source;
+            kind: 1;
         }
 
-        CapabilityRow {
-            name: "Game detection";
-            detail: "Verified window/process detection method still to be integrated and validated";
-            badge-text: "Planned";
-            badge-kind: 0;
-        }
-        CapabilityRow {
-            name: "Game library & profiles";
-            detail: "Per-game profiles require detection and a local store first";
-            badge-text: "Not implemented";
-            badge-kind: 2;
-        }
-        CapabilityRow {
-            name: "Playtime & sessions";
-            detail: "Requires detection plus persistent history (SQLite roadmap)";
-            badge-text: "Not implemented";
-            badge-kind: 2;
+        SmallButton {
+            label: "Launch";
+            clicked => { root.launch(root.game-id); }
         }
 
-        Rectangle { vertical-stretch: 1; }
+        SmallButton {
+            label: "Suggest";
+            clicked => { root.suggest(root.game-id); }
+        }
+    }
+}
+
+export struct ToggleRow {
+    id: string,
+    name: string,
+    detail: string,
+    checked: bool,
+}
+
+component CheckRowCard inherits Surface {
+    in property <string> row-id;
+    in property <string> name;
+    in property <string> detail;
+    in property <bool> checked: false;
+    callback toggled(string, bool);
+
+    preferred-height: 52px;
+    border-radius: ThemeTokens.radius-sm;
+
+    HorizontalLayout {
+        x: ThemeTokens.sp-md;
+        width: parent.width - 32px;
+        height: parent.height;
+        spacing: ThemeTokens.sp-sm;
+        alignment: center;
+
+        VerticalLayout {
+            vertical-stretch: 1;
+            spacing: 2px;
+
+            Text {
+                text: root.name;
+                color: ThemeTokens.text;
+                font-size: 13px;
+                font-weight: 600;
+                overflow: elide;
+            }
+
+            Text {
+                text: root.detail;
+                color: ThemeTokens.text-muted;
+                font-size: 11px;
+                overflow: elide;
+            }
+        }
+
+        ToggleSwitch {
+            checked: root.checked;
+            toggled(v) => { root.toggled(root.row-id, v); }
+        }
+    }
+}
+
+component GamingPage inherits Rectangle {
+    in property <[GameRow]> games;
+    in property <string> library-status: "Library not scanned yet.";
+    in property <string> now-playing: "";
+    in-out property <string> selected-game: "";
+    in-out property <string> manual-cpu: "";
+    in-out property <string> manual-ram: "";
+    in-out property <string> manual-gpu: "";
+    in-out property <string> manual-vram: "";
+    in property <string> spec-status: "Click a game name to select it, then optionally save a manual spec for exe games.";
+    callback launch-game(string);
+    callback refresh-library();
+    callback select-game(string);
+    callback suggest-game(string);
+    callback save-manual-spec(string, string, string, string);
+    in-out property <bool> gaming-enabled: true;
+    in-out property <bool> gaming-auto-close: false;
+    in property <string> gaming-status: "";
+    in property <string> candidates-text: "";
+    in property <string> closed-text: "";
+    in property <[ToggleRow]> nuisance-apps;
+    in property <[ToggleRow]> protected-apps;
+    callback set-gaming-enabled(bool);
+    callback set-gaming-auto-close(bool);
+    callback toggle-nuisance(string, bool);
+    callback toggle-protected(string, bool);
+    callback close-candidates();
+
+    ScrollView {
+        x: 0px;
+        y: 0px;
+        width: parent.width;
+        height: parent.height;
+
+        page_layout := VerticalLayout {
+            x: ThemeTokens.sp-xl;
+            y: ThemeTokens.sp-md;
+            width: parent.width - 48px;
+            spacing: ThemeTokens.sp-sm;
+
+            FeatureHero {
+                title: "Gaming";
+                description: "Installed games found on this PC. Launching starts the game through Steam or its own executable — TITAN never modifies the game.";
+                badge-text: "LIBRARY";
+                badge-kind: 1;
+            }
+
+            Surface {
+                preferred-height: 62px;
+                border-radius: ThemeTokens.radius-sm;
+
+                HorizontalLayout {
+                    x: ThemeTokens.sp-md;
+                    width: parent.width - 32px;
+                    height: parent.height;
+                    spacing: ThemeTokens.sp-sm;
+                    alignment: center;
+
+                    VerticalLayout {
+                        vertical-stretch: 1;
+                        spacing: 2px;
+
+                        SectionLabel { text: "GAME LIBRARY"; }
+
+                        Text {
+                            text: root.library-status;
+                            color: ThemeTokens.text-secondary;
+                            font-size: 12px;
+                            wrap: word-wrap;
+                            overflow: clip;
+                        }
+                    }
+
+                    ActionButton {
+                        label: "Refresh library";
+                        active: true;
+                        clicked => { root.refresh-library(); }
+                    }
+                }
+            }
+
+            Text {
+                text: root.now-playing;
+                visible: root.now-playing != "";
+                color: ThemeTokens.success;
+                font-size: 12px;
+                font-weight: 600;
+            }
+
+            Surface {
+                preferred-height: 330px;
+
+                ScrollView {
+                    x: ThemeTokens.sp-md;
+                    y: ThemeTokens.sp-md;
+                    width: parent.width - 32px;
+                    height: parent.height - 32px;
+
+                    rows_layout := VerticalLayout {
+                        width: parent.width;
+                        spacing: ThemeTokens.sp-xs;
+
+                        if root.games.length == 0: Text {
+                            text: "No games found yet. Press Refresh library to scan Steam, installed apps, the Start menu and folders listed in settings.toml (game_library_folders).";
+                            color: ThemeTokens.text-muted;
+                            font-size: 12px;
+                            wrap: word-wrap;
+                        }
+
+                        for game in root.games: GameRowCard {
+                            game-id: game.id;
+                            name: game.name;
+                            detail: game.detail;
+                            source: game.source;
+                            suggestion: game.suggestion;
+                            launch(id) => { root.launch-game(id); }
+                            select(id) => { root.select-game(id); }
+                            suggest(id) => { root.suggest-game(id); }
+                        }
+                    }
+                }
+            }
+
+            Surface {
+                preferred-height: 150px;
+
+                VerticalLayout {
+                    x: ThemeTokens.sp-lg;
+                    y: ThemeTokens.sp-md;
+                    width: parent.width - 40px;
+                    spacing: ThemeTokens.sp-xs;
+
+                    HorizontalLayout {
+                        spacing: ThemeTokens.sp-sm;
+
+                        SectionLabel { text: "MANUAL SPEC (FOR EXE GAMES)"; }
+
+                        Rectangle { horizontal-stretch: 1; }
+
+                        Text {
+                            text: root.selected-game == "" ? "No game selected" : "Selected: " + root.selected-game;
+                            color: ThemeTokens.text-secondary;
+                            font-size: 12px;
+                            font-weight: 600;
+                            overflow: elide;
+                        }
+                    }
+
+                    HorizontalLayout {
+                        spacing: ThemeTokens.sp-sm;
+
+                        VerticalLayout {
+                            horizontal-stretch: 2;
+                            spacing: 2px;
+                            SectionLabel { text: "CPU (e.g. Intel Core i5-10400F)"; }
+                            TextInput {
+                                height: 28px;
+                                single-line: true;
+                                text <=> root.manual-cpu;
+                            }
+                        }
+
+                        VerticalLayout {
+                            horizontal-stretch: 1;
+                            spacing: 2px;
+                            SectionLabel { text: "RAM GB"; }
+                            TextInput {
+                                height: 28px;
+                                single-line: true;
+                                text <=> root.manual-ram;
+                            }
+                        }
+
+                        VerticalLayout {
+                            horizontal-stretch: 2;
+                            spacing: 2px;
+                            SectionLabel { text: "GPU (e.g. GeForce GTX 1660)"; }
+                            TextInput {
+                                height: 28px;
+                                single-line: true;
+                                text <=> root.manual-gpu;
+                            }
+                        }
+
+                        VerticalLayout {
+                            horizontal-stretch: 1;
+                            spacing: 2px;
+                            SectionLabel { text: "VRAM GB"; }
+                            TextInput {
+                                height: 28px;
+                                single-line: true;
+                                text <=> root.manual-vram;
+                            }
+                        }
+
+                        SmallButton {
+                            width: 150px;
+                            label: "Save manual spec";
+                            clicked => { root.save-manual-spec(root.manual-cpu, root.manual-ram, root.manual-gpu, root.manual-vram); }
+                        }
+                    }
+
+                    Text {
+                        text: root.spec-status;
+                        color: ThemeTokens.text-muted;
+                        font-size: 11px;
+                        wrap: word-wrap;
+                        overflow: clip;
+                    }
+
+                    Text {
+                        text: "Settings are compared with your detected hardware and shown only as a suggestion, never as a guarantee.";
+                        color: ThemeTokens.text-faint;
+                        font-size: 11px;
+                        wrap: word-wrap;
+                    }
+                }
+            }
+
+            Surface {
+                preferred-height: 302px;
+
+                VerticalLayout {
+                    x: ThemeTokens.sp-lg;
+                    y: ThemeTokens.sp-md;
+                    width: parent.width - 40px;
+                    spacing: ThemeTokens.sp-xs;
+
+                    HorizontalLayout {
+                        spacing: ThemeTokens.sp-sm;
+
+                        SectionLabel { text: "GAMING MODE"; }
+
+                        Rectangle { horizontal-stretch: 1; }
+
+                        Text {
+                            text: root.gaming-status;
+                            color: ThemeTokens.text-muted;
+                            font-size: 11px;
+                            overflow: elide;
+                        }
+                    }
+
+                    SettingRow {
+                        label: "Gaming mode";
+                        detail: "While a game runs, busy nuisance apps (browsers, OneDrive, Teams, sync tools) are listed. Windows system processes, antivirus, TITAN Control and protected chat apps are never touched.";
+                        checked: root.gaming-enabled;
+                        toggled(v) => { root.set-gaming-enabled(v); }
+                    }
+
+                    SettingRow {
+                        label: "Close automatically";
+                        detail: "Off (default): TITAN only lists offenders above the CPU/thread thresholds and waits for your click. On: they close without asking.";
+                        checked: root.gaming-auto-close;
+                        active: root.gaming-enabled;
+                        toggled(v) => { root.set-gaming-auto-close(v); }
+                    }
+
+                    HorizontalLayout {
+                        spacing: ThemeTokens.sp-sm;
+                        alignment: center;
+
+                        VerticalLayout {
+                            vertical-stretch: 1;
+                            spacing: 2px;
+
+                            SectionLabel { text: "CANDIDATES RIGHT NOW"; }
+
+                            Text {
+                                text: root.candidates-text;
+                                color: ThemeTokens.text-secondary;
+                                font-size: 12px;
+                                wrap: word-wrap;
+                                overflow: clip;
+                            }
+                        }
+
+                        SmallButton {
+                            width: 172px;
+                            label: "Close listed apps";
+                            clicked => { root.close-candidates(); }
+                        }
+                    }
+
+                    Text {
+                        text: root.closed-text;
+                        visible: root.closed-text != "";
+                        color: ThemeTokens.warning;
+                        font-size: 11px;
+                        wrap: word-wrap;
+                        overflow: clip;
+                    }
+                }
+            }
+
+            Surface {
+                preferred-height: 196px;
+
+                VerticalLayout {
+                    x: ThemeTokens.sp-lg;
+                    y: ThemeTokens.sp-md;
+                    width: parent.width - 40px;
+                    spacing: ThemeTokens.sp-xs;
+
+                    SectionLabel { text: "NUISANCE APPS (EACH CAN BE TURNED OFF)"; }
+
+                    ScrollView {
+                        width: parent.width;
+                        height: parent.height - 52px;
+
+                        VerticalLayout {
+                            width: parent.width;
+                            spacing: ThemeTokens.sp-xs;
+
+                            for app in root.nuisance-apps: CheckRowCard {
+                                row-id: app.id;
+                                name: app.name;
+                                detail: app.detail;
+                                checked: app.checked;
+                                toggled(id, v) => { root.toggle-nuisance(id, v); }
+                            }
+                        }
+                    }
+                }
+            }
+
+            Surface {
+                preferred-height: 196px;
+
+                VerticalLayout {
+                    x: ThemeTokens.sp-lg;
+                    y: ThemeTokens.sp-md;
+                    width: parent.width - 40px;
+                    spacing: ThemeTokens.sp-xs;
+
+                    SectionLabel { text: "PROTECTED COMMUNICATION APPS (NEVER CLOSED)"; }
+
+                    ScrollView {
+                        width: parent.width;
+                        height: parent.height - 52px;
+
+                        VerticalLayout {
+                            width: parent.width;
+                            spacing: ThemeTokens.sp-xs;
+
+                            for app in root.protected-apps: CheckRowCard {
+                                row-id: app.id;
+                                name: app.name;
+                                detail: app.detail;
+                                checked: app.checked;
+                                toggled(id, v) => { root.toggle-protected(id, v); }
+                            }
+                        }
+                    }
+                }
+            }
+
+            Text {
+                text: "Steam games launch via steam://, standalone executables start directly in their install folder, Start-menu entries open their shortcut. The scanned list is cached locally; Refresh rescans.";
+                color: ThemeTokens.text-faint;
+                font-size: 11px;
+                wrap: word-wrap;
+            }
+        }
     }
 }
 
@@ -1058,13 +1545,71 @@ component CoolingGpuPage inherits Rectangle {
     }
 }
 
+export struct NetworkRow {
+    name: string,
+    detail: string,
+    ignored: bool,
+}
+
+component NetworkAppRowCard inherits Surface {
+    in property <string> app-name;
+    in property <string> detail;
+    in property <bool> ignored: false;
+    callback toggle-ignore(string, bool);
+
+    preferred-height: 52px;
+    border-radius: ThemeTokens.radius-sm;
+
+    HorizontalLayout {
+        x: ThemeTokens.sp-md;
+        width: parent.width - 32px;
+        height: parent.height;
+        spacing: ThemeTokens.sp-sm;
+        alignment: center;
+
+        VerticalLayout {
+            vertical-stretch: 1;
+            spacing: 2px;
+
+            Text {
+                text: root.app-name;
+                color: ThemeTokens.text;
+                font-size: 13px;
+                font-weight: 600;
+                overflow: elide;
+            }
+
+            Text {
+                text: root.detail;
+                color: ThemeTokens.text-muted;
+                font-size: 11px;
+                overflow: elide;
+            }
+        }
+
+        Text {
+            text: "Ignore";
+            color: root.ignored ? ThemeTokens.accent-secondary : ThemeTokens.text-muted;
+            font-size: 11px;
+            font-weight: 600;
+        }
+
+        ToggleSwitch {
+            checked: root.ignored;
+            toggled(v) => { root.toggle-ignore(root.app-name, v); }
+        }
+    }
+}
+
 component NetworkPage inherits Rectangle {
+    in property <[NetworkRow]> network-apps;
+    in property <string> network-status: "The app-traffic monitor runs only while a game is playing.";
+    callback toggle-ignore(string, bool);
     in property <string> dns-summary;
     in property <string> dns-rankings;
     in property <string> dns-sources;
     in property <bool> dns-running: false;
     callback run-dns-benchmark;
-
     VerticalLayout {
         x: ThemeTokens.sp-xl;
         y: ThemeTokens.sp-md;
@@ -1074,9 +1619,59 @@ component NetworkPage inherits Rectangle {
 
         FeatureHero {
             title: "Network";
-            description: "Read-only DNS benchmark: mean latency, jitter (standard deviation) and packet loss for the current system DNS and the default public resolvers. TITAN ranks and stores the result; it never changes DNS settings.";
+            description: "While a game is playing, apps with active connections are listed (approximate traffic) and can be ignored. A read-only DNS benchmark measures mean latency, jitter (standard deviation) and packet loss. TITAN never changes Windows DNS settings.";
             badge-text: "READ-ONLY";
             badge-kind: 1;
+        }
+
+        Surface {
+            preferred-height: 238px;
+
+            VerticalLayout {
+                x: ThemeTokens.sp-lg;
+                y: ThemeTokens.sp-md;
+                width: parent.width - 40px;
+                spacing: ThemeTokens.sp-xs;
+
+                HorizontalLayout {
+                    spacing: ThemeTokens.sp-sm;
+
+                    SectionLabel { text: "APP TRAFFIC WHILE GAMING"; }
+
+                    Rectangle { horizontal-stretch: 1; }
+
+                    Text {
+                        text: root.network-status;
+                        color: ThemeTokens.text-muted;
+                        font-size: 11px;
+                        overflow: elide;
+                    }
+                }
+
+                ScrollView {
+                    width: parent.width;
+                    height: parent.height - 52px;
+
+                    VerticalLayout {
+                        width: parent.width;
+                        spacing: ThemeTokens.sp-xs;
+
+                        if root.network-apps.length == 0: Text {
+                            text: "No app traffic to show. The monitor is active only while a tracked game runs, and the game itself is always excluded.";
+                            color: ThemeTokens.text-muted;
+                            font-size: 12px;
+                            wrap: word-wrap;
+                        }
+
+                        for app in root.network-apps: NetworkAppRowCard {
+                            app-name: app.name;
+                            detail: app.detail;
+                            ignored: app.ignored;
+                            toggle-ignore(name, v) => { root.toggle-ignore(name, v); }
+                        }
+                    }
+                }
+            }
         }
 
         Surface {
@@ -1574,6 +2169,24 @@ export component MainWindow inherits Window {
     in-out property <string> language-value: "en";
     in-out property <bool> startup-enabled: false;
     in-out property <bool> start-minimized-enabled: false;
+    in-out property <[GameRow]> games;
+    in-out property <string> library-status: "Library not scanned yet.";
+    in-out property <string> now-playing: "";
+    in-out property <string> selected-game: "";
+    in-out property <string> manual-cpu: "";
+    in-out property <string> manual-ram: "";
+    in-out property <string> manual-gpu: "";
+    in-out property <string> manual-vram: "";
+    in-out property <string> spec-status: "Click a game name to select it, then optionally save a manual spec for exe games.";
+    in-out property <[NetworkRow]> network-apps;
+    in-out property <string> network-status: "The app-traffic monitor runs only while a game is playing.";
+    in-out property <bool> gaming-enabled: true;
+    in-out property <bool> gaming-auto-close: false;
+    in-out property <string> gaming-status: "";
+    in-out property <string> candidates-text: "";
+    in-out property <string> closed-text: "";
+    in-out property <[ToggleRow]> nuisance-apps;
+    in-out property <[ToggleRow]> protected-apps;
     in-out property <string> dns-summary: "No DNS benchmark has run yet.";
     in-out property <string> dns-rankings: "No local report exists yet. Run the benchmark to measure latency, jitter and packet loss for every candidate resolver.";
     in-out property <string> dns-sources: "The current system DNS is discovered from the Windows adapter configuration when a benchmark starts.";
@@ -1583,6 +2196,17 @@ export component MainWindow inherits Window {
     callback apply-theme(int);
     callback set-startup(bool);
     callback set-start-minimized(bool);
+    callback launch-game(string);
+    callback refresh-library();
+    callback select-game(string);
+    callback suggest-game(string);
+    callback save-manual-spec(string, string, string, string);
+    callback toggle-ignore(string, bool);
+    callback set-gaming-enabled(bool);
+    callback set-gaming-auto-close(bool);
+    callback toggle-nuisance(string, bool);
+    callback toggle-protected(string, bool);
+    callback close-candidates();
     callback run-dns-benchmark;
 
     Rectangle {
@@ -1893,6 +2517,32 @@ export component MainWindow inherits Window {
                         width: parent.width;
                         height: parent.height;
                         visible: root.active-page == 2;
+                        games: root.games;
+                        library-status: root.library-status;
+                        now-playing: root.now-playing;
+                        selected-game <=> root.selected-game;
+                        manual-cpu <=> root.manual-cpu;
+                        manual-ram <=> root.manual-ram;
+                        manual-gpu <=> root.manual-gpu;
+                        manual-vram <=> root.manual-vram;
+                        spec-status: root.spec-status;
+                        launch-game(id) => { root.launch-game(id); }
+                        refresh-library() => { root.refresh-library(); }
+                        select-game(id) => { root.select-game(id); }
+                        suggest-game(id) => { root.suggest-game(id); }
+                        save-manual-spec(cpu, ram, gpu, vram) => { root.save-manual-spec(cpu, ram, gpu, vram); }
+                        gaming-enabled <=> root.gaming-enabled;
+                        gaming-auto-close <=> root.gaming-auto-close;
+                        gaming-status: root.gaming-status;
+                        candidates-text: root.candidates-text;
+                        closed-text: root.closed-text;
+                        nuisance-apps: root.nuisance-apps;
+                        protected-apps: root.protected-apps;
+                        set-gaming-enabled(v) => { root.set-gaming-enabled(v); }
+                        set-gaming-auto-close(v) => { root.set-gaming-auto-close(v); }
+                        toggle-nuisance(id, v) => { root.toggle-nuisance(id, v); }
+                        toggle-protected(id, v) => { root.toggle-protected(id, v); }
+                        close-candidates() => { root.close-candidates(); }
                     }
 
                     PerformancePage {
@@ -1929,6 +2579,9 @@ export component MainWindow inherits Window {
                         width: parent.width;
                         height: parent.height;
                         visible: root.active-page == 5;
+                        network-apps: root.network-apps;
+                        network-status: root.network-status;
+                        toggle-ignore(name, v) => { root.toggle-ignore(name, v); }
                         dns-summary: root.dns-summary;
                         dns-rankings: root.dns-rankings;
                         dns-sources: root.dns-sources;

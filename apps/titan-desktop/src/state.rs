@@ -46,6 +46,23 @@ impl Page {
         }
     }
 
+    /// True while the page only describes a future feature instead of
+    /// rendering real data. The Gaming page stopped being a placeholder
+    /// with the game library (ticket 03); Network follows with
+    /// ticket 15.
+    pub const fn is_placeholder(self) -> bool {
+        match self {
+            Self::Overview
+            | Self::Hardware
+            | Self::Gaming
+            | Self::Network
+            | Self::CoolingGpu
+            | Self::System
+            | Self::Settings => false,
+            Self::Performance | Self::Overlay | Self::Recording | Self::History => true,
+        }
+    }
+
     pub const fn from_id(id: i32) -> Option<Self> {
         match id {
             0 => Some(Self::Overview),
@@ -135,6 +152,18 @@ mod tests {
     fn invalid_page_ids_are_rejected() {
         assert_eq!(Page::from_id(-1), None);
         assert_eq!(Page::from_id(11), None);
+    }
+
+    #[test]
+    fn gaming_page_is_no_longer_a_placeholder() {
+        // Ticket 03: the Gaming page renders the real scanned library.
+        assert!(!Page::Gaming.is_placeholder());
+        assert!(!Page::Network.is_placeholder());
+        assert!(!Page::Overview.is_placeholder());
+        assert!(!Page::Hardware.is_placeholder());
+        // Pages whose features are not built yet stay honest placeholders.
+        assert!(Page::Performance.is_placeholder());
+        assert!(Page::Recording.is_placeholder());
     }
 
     #[test]

@@ -1,6 +1,6 @@
 # TITAN Control
 
-TITAN Control is a lightweight native Windows control and analysis application for hardware monitoring, fan and RGB control, game launching, and gaming sessions. The direction is recorded in ADR 0005. The repository currently contains the Milestone 1 shell and a Milestone 2 read-only telemetry preview; control, launcher, overlay, and DNS features are planned, not implemented.
+TITAN Control is a lightweight native Windows control and analysis application for hardware monitoring, fan and RGB control, game launching, and gaming sessions. The direction is recorded in ADR 0005. Game library, play-time tracking, game suggestions, network monitor, gaming mode and DNS benchmark are implemented on `main` and await Windows acceptance; fan/RGB hardware control, the FPS overlay and automatic DNS switching are not yet connected to the system.
 
 ## Current status
 

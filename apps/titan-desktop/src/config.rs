@@ -16,6 +16,23 @@ pub struct AppConfig {
     /// Missing key (legacy files) and unknown values fall back to the safe
     /// default in [`AppConfig::load_from`] instead of failing to start.
     pub theme: String,
+    /// Extra folders the game-library scan inspects (ticket 03). A folder
+    /// containing `steamapps\` is parsed as a Steam library; otherwise its
+    /// top-level `.exe` files are listed as standalone games.
+    pub game_library_folders: Vec<String>,
+    /// Executable names the in-game network monitor ignores
+    /// (ticket 15), lower-cased when saved by the UI toggle.
+    pub ignored_network_apps: Vec<String>,
+    /// Gaming mode master switch (ticket 18). Missing in legacy
+    /// files resolves to the struct default (`true`).
+    pub gaming_mode_enabled: bool,
+    /// Close listed nuisance apps automatically instead of asking.
+    pub gaming_mode_auto_close: bool,
+    /// Per-executable nuisance rule switches (missing = enabled).
+    pub nuisance_app_enabled: std::collections::BTreeMap<String, bool>,
+    /// Communication apps gaming mode must never close. `None` (the
+    /// serde default for legacy files) applies the built-in defaults.
+    pub gaming_mode_protected_apps: Option<Vec<String>>,
 }
 
 impl Default for AppConfig {
@@ -25,6 +42,12 @@ impl Default for AppConfig {
             start_minimized: false,
             launch_at_startup: false,
             theme: ThemeId::default().as_str().to_owned(),
+            game_library_folders: Vec::new(),
+            ignored_network_apps: Vec::new(),
+            gaming_mode_enabled: true,
+            gaming_mode_auto_close: false,
+            nuisance_app_enabled: std::collections::BTreeMap::new(),
+            gaming_mode_protected_apps: None,
         }
     }
 }
@@ -154,6 +177,15 @@ mod tests {
             start_minimized: true,
             launch_at_startup: false,
             theme: "tactical".to_owned(),
+            game_library_folders: vec!["D:\\Games".to_owned(), "E:\\SteamLibrary".to_owned()],
+            ignored_network_apps: vec!["discord.exe".to_owned()],
+            gaming_mode_enabled: false,
+            gaming_mode_auto_close: true,
+            nuisance_app_enabled: std::collections::BTreeMap::from([(
+                "onedrive.exe".to_owned(),
+                false,
+            )]),
+            gaming_mode_protected_apps: Some(vec!["discord.exe".to_owned()]),
         };
         config.save_to(&path).expect("config should save");
         assert_eq!(
