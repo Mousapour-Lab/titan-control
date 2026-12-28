@@ -151,7 +151,10 @@ fn main() -> Result<()> {
         }
         let game = launch_library.borrow().get(index as usize).cloned();
         let Some(game) = game else {
-            warn!(index, "launch requested for a game that is no longer listed");
+            warn!(
+                index,
+                "launch requested for a game that is no longer listed"
+            );
             return;
         };
         let status = match games::launch_game(&game) {
@@ -246,7 +249,6 @@ fn main() -> Result<()> {
     info!("application event loop ended");
     result
 }
-
 
 /// Scan options from persisted config: platform Steam locations plus the
 /// folders the user listed in `settings.toml` (`custom_game_folders`).
@@ -393,7 +395,9 @@ fn page_subtitle(page: Page) -> &'static str {
             "Live system snapshot from the read-only provider — nothing here is simulated."
         }
         Page::Hardware => "Discovered devices and provider-reported sensor readings.",
-        Page::Gaming => "Installed games from Steam, installed apps, the Start menu and your folders — launchable from this list.",
+        Page::Gaming => {
+            "Installed games from Steam, installed apps, the Start menu and your folders — launchable from this list."
+        }
         Page::Performance => {
             "Frame-time analysis is planned; unsupported metrics stay unsupported."
         }

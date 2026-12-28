@@ -118,10 +118,7 @@ pub fn dedup_games(games: Vec<GameEntry>) -> Vec<GameEntry> {
     let mut out = Vec::with_capacity(games.len());
     for game in games {
         let key = game.key();
-        let exe_key = game
-            .exe_path
-            .as_ref()
-            .map(|exe| normalize_path_key(exe));
+        let exe_key = game.exe_path.as_ref().map(|exe| normalize_path_key(exe));
         if seen_keys.contains(&key) {
             continue;
         }
@@ -308,9 +305,7 @@ fn vdf_get<'a>(pairs: &'a [(String, VdfValue)], key: &str) -> Option<&'a VdfValu
 
 fn vdf_get_str(pairs: &[(String, VdfValue)], key: &str) -> Option<String> {
     match vdf_get(pairs, key) {
-        Some(VdfValue::Str(value)) if !value.trim().is_empty() => {
-            Some(value.trim().to_owned())
-        }
+        Some(VdfValue::Str(value)) if !value.trim().is_empty() => Some(value.trim().to_owned()),
         _ => None,
     }
 }
@@ -503,10 +498,7 @@ pub fn exe_from_uninstall_string(value: &str) -> Option<PathBuf> {
 
 /// Expands `%VAR%` segments using the supplied lookup (real environment
 /// on Windows, fixture map in tests). Unknown variables are left as-is.
-pub fn expand_env_vars(
-    value: &str,
-    lookup: impl Fn(&str) -> Option<String>,
-) -> String {
+pub fn expand_env_vars(value: &str, lookup: impl Fn(&str) -> Option<String>) -> String {
     let mut out = String::with_capacity(value.len());
     let mut rest = value;
     while let Some(open) = rest.find('%') {
@@ -656,11 +648,7 @@ pub fn scan_steam_library(library_dir: &Path) -> Vec<GameEntry> {
         let install_dir = if manifest.installdir.is_empty() {
             None
         } else {
-            Some(
-                apps_dir
-                    .join("common")
-                    .join(&manifest.installdir),
-            )
+            Some(apps_dir.join("common").join(&manifest.installdir))
         };
         let exe_path = install_dir.as_deref().and_then(find_main_executable);
         let name = if manifest.name.trim().is_empty() {
@@ -796,10 +784,7 @@ pub fn default_steam_dirs() -> Vec<PathBuf> {
     #[cfg(target_os = "windows")]
     {
         dirs.extend(crate::games::platform::steam_install_dirs());
-        for candidate in [
-            r"C:\Program Files (x86)\Steam",
-            r"C:\Program Files\Steam",
-        ] {
+        for candidate in [r"C:\Program Files (x86)\Steam", r"C:\Program Files\Steam"] {
             let path = PathBuf::from(candidate);
             if !dirs.contains(&path) {
                 dirs.push(path);
@@ -858,9 +843,7 @@ pub fn launch_game(game: &GameEntry) -> Result<(), String> {
 fn launch_url(url: &str) -> Result<(), String> {
     use windows_sys::Win32::UI::Shell::ShellExecuteW;
 
-    let wide = |text: &str| -> Vec<u16> {
-        text.encode_utf16().chain(std::iter::once(0)).collect()
-    };
+    let wide = |text: &str| -> Vec<u16> { text.encode_utf16().chain(std::iter::once(0)).collect() };
     // SAFETY: all strings are NUL-terminated wide strings that outlive
     // the call; hwnd is null (no owner window needed for an open verb).
     let result = unsafe {
@@ -996,8 +979,7 @@ pub mod platform {
                 &mut size_bytes,
             )
         };
-        if status != 0 || size_bytes == 0 || (value_type != REG_SZ && value_type != REG_EXPAND_SZ)
-        {
+        if status != 0 || size_bytes == 0 || (value_type != REG_SZ && value_type != REG_EXPAND_SZ) {
             return None;
         }
         let mut buffer = vec![0u8; size_bytes as usize];
@@ -1128,17 +1110,13 @@ pub mod platform {
                 break;
             }
             index += 1;
-            let subkey_name =
-                String::from_utf16_lossy(&name_buffer[..name_len as usize]);
+            let subkey_name = String::from_utf16_lossy(&name_buffer[..name_len as usize]);
             let Some(sub_key) = open_key(root_key, &subkey_name, view) else {
                 continue;
             };
-            let expand = |text: &str| {
-                expand_env_vars(text, |name| std::env::var(name).ok())
-            };
+            let expand = |text: &str| expand_env_vars(text, |name| std::env::var(name).ok());
             let record = UninstallRecord {
-                display_name: read_string_value(sub_key, "DisplayName")
-                    .unwrap_or_default(),
+                display_name: read_string_value(sub_key, "DisplayName").unwrap_or_default(),
                 display_icon: expand(
                     &read_string_value(sub_key, "DisplayIcon").unwrap_or_default(),
                 ),
@@ -1199,15 +1177,10 @@ pub mod platform {
     fn scan_start_menu() -> Vec<GameEntry> {
         let mut roots = Vec::new();
         if let Some(program_data) = env_dir("ProgramData") {
-            roots.push(
-                program_data
-                    .join(r"Microsoft\Windows\Start Menu\Programs"),
-            );
+            roots.push(program_data.join(r"Microsoft\Windows\Start Menu\Programs"));
         }
         if let Some(app_data) = env_dir("APPDATA") {
-            roots.push(
-                app_data.join(r"Microsoft\Windows\Start Menu\Programs"),
-            );
+            roots.push(app_data.join(r"Microsoft\Windows\Start Menu\Programs"));
         }
         let mut links = Vec::new();
         for root in &roots {
@@ -1418,12 +1391,14 @@ mod tests {
         };
         let game = game_from_uninstall_record(&record).expect("real game");
         assert_eq!(game.name, "Cool Adventure");
-        assert_eq!(game.exe_path, Some(PathBuf::from(r"C:\Games\Cool\cool.exe")));
+        assert_eq!(
+            game.exe_path,
+            Some(PathBuf::from(r"C:\Games\Cool\cool.exe"))
+        );
         assert_eq!(game.source, GameSource::UninstallRegistry);
 
         let runtime = UninstallRecord {
-            display_name: "Microsoft Visual C++ 2015-2022 Redistributable (x64)"
-                .to_owned(),
+            display_name: "Microsoft Visual C++ 2015-2022 Redistributable (x64)".to_owned(),
             display_icon: String::new(),
             uninstall_string: r"C:\Windows\SysWOW64\vc_redist.exe".to_owned(),
             install_location: String::new(),
@@ -1523,14 +1498,13 @@ mod tests {
             .duration_since(std::time::SystemTime::UNIX_EPOCH)
             .expect("clock before epoch")
             .as_nanos();
-        let root = std::env::temp_dir()
-            .join(format!("titan-games-test-{}-{nonce}", std::process::id()));
+        let root =
+            std::env::temp_dir().join(format!("titan-games-test-{}-{nonce}", std::process::id()));
         let steamapps = root.join("steamapps");
         let common = steamapps.join("common").join("coolgame");
         std::fs::create_dir_all(&common).expect("create fixture dirs");
         // Main exe = largest non-crash candidate; crash handler must lose.
-        std::fs::write(common.join("coolgame.exe"), b"x".repeat(2048))
-            .expect("write exe");
+        std::fs::write(common.join("coolgame.exe"), b"x".repeat(2048)).expect("write exe");
         std::fs::write(common.join("UnityCrashHandler64.exe"), b"x".repeat(4096))
             .expect("write crash handler");
         std::fs::write(
@@ -1544,10 +1518,7 @@ mod tests {
         assert_eq!(games.len(), 1);
         assert_eq!(games[0].name, "Cool Game");
         assert_eq!(games[0].appid, Some(570));
-        assert_eq!(
-            games[0].exe_path,
-            Some(common.join("coolgame.exe"))
-        );
+        assert_eq!(games[0].exe_path, Some(common.join("coolgame.exe")));
 
         let _ = std::fs::remove_dir_all(&root);
     }
