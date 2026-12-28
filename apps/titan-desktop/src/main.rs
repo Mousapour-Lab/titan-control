@@ -8,6 +8,8 @@ mod dns_bench;
 mod dns_ranking;
 #[allow(dead_code)]
 mod fan;
+#[allow(dead_code)]
+mod overlay;
 mod provider;
 mod providers;
 #[allow(dead_code)]
