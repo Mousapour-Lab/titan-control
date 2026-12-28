@@ -66,7 +66,10 @@ mod tests {
     fn exe_name_normalization_takes_the_file_name_lowercase() {
         assert_eq!(normalize_exe_name(r"C:\Games\CS2.EXE"), "cs2.exe");
         assert_eq!(normalize_exe_name("Discord.exe"), "discord.exe");
-        assert_eq!(normalize_exe_name(r"D:\Tools/TeamSpeak/ts3client.exe"), "ts3client.exe");
+        assert_eq!(
+            normalize_exe_name(r"D:\Tools/TeamSpeak/ts3client.exe"),
+            "ts3client.exe"
+        );
     }
 
     #[test]

@@ -351,12 +351,7 @@ fn main() -> Result<()> {
         // cheap, but there is no need to enumerate processes every second.
         poll_ticks += 1;
         if poll_ticks % 4 == 1 {
-            poll_playtime(
-                &ui_weak,
-                &poll_gaming,
-                &poll_worker,
-                &mut was_gaming_active,
-            );
+            poll_playtime(&ui_weak, &poll_gaming, &poll_worker, &mut was_gaming_active);
         }
 
         if !received_new_snapshot && last_update.elapsed() >= SamplingMode::Normal.interval() * 3 {
@@ -563,11 +558,7 @@ fn apply_games_to_ui(ui: &MainWindow, shared: &GamingShared) {
 }
 
 /// Library row detail with play-time totals (ticket 04 R4).
-fn game_row_detail(
-    game: &Game,
-    summary: Option<&playtime::PlaySummary>,
-    running: bool,
-) -> String {
+fn game_row_detail(game: &Game, summary: Option<&playtime::PlaySummary>, running: bool) -> String {
     let mut detail = game.detail();
     if running {
         detail.push_str(" · Running now");
@@ -625,8 +616,7 @@ fn poll_playtime(
         let changed = shared.tracker.observe(&matched, now);
         let now_active = !matched.is_empty();
         let due_to_save = changed
-            || (shared.tracker.is_dirty()
-                && now.saturating_sub(shared.last_sessions_saved) >= 30);
+            || (shared.tracker.is_dirty() && now.saturating_sub(shared.last_sessions_saved) >= 30);
         if due_to_save {
             if let Err(error) = shared.save_sessions() {
                 warn!(%error, "play-time sessions could not be persisted");

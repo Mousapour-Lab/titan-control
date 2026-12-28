@@ -222,8 +222,10 @@ impl SessionTracker {
 /// Summaries sorted by total play time (descending), then by most recent
 /// end (descending) — the order a "most played" list wants.
 pub fn sorted_summaries(summaries: &HashMap<String, PlaySummary>) -> Vec<(String, PlaySummary)> {
-    let mut sorted: Vec<(String, PlaySummary)> =
-        summaries.iter().map(|(key, value)| (key.clone(), value.clone())).collect();
+    let mut sorted: Vec<(String, PlaySummary)> = summaries
+        .iter()
+        .map(|(key, value)| (key.clone(), value.clone()))
+        .collect();
     sorted.sort_by(|a, b| {
         b.1.total_secs
             .cmp(&a.1.total_secs)
@@ -301,7 +303,11 @@ pub fn format_duration(total_secs: u64) -> String {
     if total_secs < 86_400 {
         return format!("{}h {:02}m", total_secs / 3_600, (total_secs % 3_600) / 60);
     }
-    format!("{}d {}h", total_secs / 86_400, (total_secs % 86_400) / 3_600)
+    format!(
+        "{}d {}h",
+        total_secs / 86_400,
+        (total_secs % 86_400) / 3_600
+    )
 }
 
 /// `YYYY-MM-DD HH:MM` in UTC for an epoch-seconds timestamp (no chrono

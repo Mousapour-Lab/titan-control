@@ -112,8 +112,8 @@ mod windows {
                 RegOpenKeyExW, RegQueryValueExW,
             },
             Threading::{
-                GetProcessTimes, OpenProcess, QueryFullProcessImageNameW,
-                PROCESS_QUERY_INFORMATION, PROCESS_VM_READ,
+                GetProcessTimes, OpenProcess, PROCESS_QUERY_INFORMATION, PROCESS_VM_READ,
+                QueryFullProcessImageNameW,
             },
         },
         UI::Shell::{SHELLEXECUTEINFOW, ShellExecuteExW},
@@ -166,13 +166,8 @@ mod windows {
             return;
         }
         // SAFETY: the handle is closed on every path in this function.
-        let handle: HANDLE = unsafe {
-            OpenProcess(
-                PROCESS_QUERY_INFORMATION | PROCESS_VM_READ,
-                0,
-                info.pid,
-            )
-        };
+        let handle: HANDLE =
+            unsafe { OpenProcess(PROCESS_QUERY_INFORMATION | PROCESS_VM_READ, 0, info.pid) };
         if handle.is_null() {
             return;
         }
@@ -189,21 +184,15 @@ mod windows {
             )
         };
         if times_ok != 0 {
-            info.cpu_time_secs = (filetime_units(kernel_time) + filetime_units(user_time))
-                as f64
-                / 10_000_000.0;
+            info.cpu_time_secs =
+                (filetime_units(kernel_time) + filetime_units(user_time)) as f64 / 10_000_000.0;
         }
         let mut wide_path = [0u16; 1024];
         let mut path_size = wide_path.len() as u32;
         // SAFETY: the buffer is writable and path_size reports its capacity
         // in characters, as documented.
         let path_ok = unsafe {
-            QueryFullProcessImageNameW(
-                handle,
-                0,
-                wide_path.as_mut_ptr(),
-                &mut path_size,
-            )
+            QueryFullProcessImageNameW(handle, 0, wide_path.as_mut_ptr(), &mut path_size)
         };
         if path_ok != 0 {
             let text = String::from_utf16_lossy(&wide_path[..path_size as usize]);
