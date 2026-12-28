@@ -999,7 +999,7 @@ pub mod platform {
         use windows_sys::Win32::System::Registry::RegOpenKeyExW;
 
         let subkey_wide = wide(subkey);
-        let mut opened: isize = 0;
+        let mut opened: *mut core::ffi::c_void = std::ptr::null_mut();
         // SAFETY: subkey_wide outlives the call; `opened` receives the key.
         let status = unsafe {
             RegOpenKeyExW(
@@ -1007,13 +1007,13 @@ pub mod platform {
                 subkey_wide.as_ptr(),
                 0,
                 KEY_READ_FLAGS | view,
-                &mut opened as *mut *mut core::ffi::c_void,
+                &mut opened,
             )
         };
         if status != 0 {
             return None;
         }
-        Some(opened)
+        Some(opened as isize)
     }
 
     fn close_key(hkey: isize) {
