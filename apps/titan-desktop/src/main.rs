@@ -132,6 +132,103 @@ fn main() -> Result<()> {
     // `config` itself is consumed by the clones above.
     let _ = &mut config;
 
+    // Game library (ticket 03): show the cached scan immediately and
+    // only rescan in a background thread when the cache is missing or
+    // stale, or when the user presses Refresh (R6).
+    let library_state = std::rc::Rc::new(std::cell::RefCell::new(Vec::<game_library::GameEntry>::new()));
+    let scan_in_flight = std::rc::Rc::new(std::cell::Cell::new(false));
+    let (scan_tx, scan_rx) = std::sync::mpsc::channel::<Vec<game_library::GameEntry>>();
+    let library_folders = config.game_library_folders.clone();
+    {
+        let now = store::now_epoch_secs();
+        match game_library::load_cache() {
+            Some(cache) if cache.is_fresh(now, game_library::CACHE_MAX_AGE_SECS) => {
+                let count = cache.games.len();
+                *library_state.borrow_mut() = cache.games;
+                refresh_library_ui(
+                    &ui,
+                    &library_state.borrow(),
+                    &format!("Cached library · {count} game(s) · loaded from local cache"),
+                );
+            }
+            Some(stale_cache) => {
+                *library_state.borrow_mut() = stale_cache.games;
+                refresh_library_ui(
+                    &ui,
+                    &library_state.borrow(),
+                    "Cached library is stale — rescanning in the background…",
+                );
+                start_library_scan(
+                    scan_tx.clone(),
+                    library_folders.clone(),
+                    &scan_in_flight,
+                );
+            }
+            None => {
+                ui.set_library_status("Scanning for installed games…".into());
+                start_library_scan(
+                    scan_tx.clone(),
+                    library_folders.clone(),
+                    &scan_in_flight,
+                );
+            }
+        }
+    }
+
+    let ui_weak = ui.as_weak();
+    let launch_library = std::rc::Rc::clone(&library_state);
+    ui.on_launch_game(move |game_id: String| {
+        let games = launch_library.borrow();
+        let Some(game) = games.iter().find(|game| game.id == game_id) else {
+            warn!(game_id, "launch requested for an unknown library entry");
+            return;
+        };
+        let Some(plan) = game_library::launch_plan(game) else {
+            warn!(game = %game.name, "library entry cannot be launched automatically");
+            if let Some(ui) = ui_weak.upgrade() {
+                ui.set_library_status(
+                    format!(
+                        "{} cannot be launched automatically (no appid, executable or shortcut is known).",
+                        game.name
+                    )
+                    .into(),
+                );
+            }
+            return;
+        };
+        match game_library::execute_launch(&plan) {
+            Ok(()) => {
+                info!(game = %game.name, "game launch requested");
+                if let Some(ui) = ui_weak.upgrade() {
+                    ui.set_library_status(format!("Launching {}…", game.name).into());
+                }
+            }
+            Err(error) => {
+                warn!(game = %game.name, %error, "game launch failed");
+                if let Some(ui) = ui_weak.upgrade() {
+                    ui.set_library_status(
+                        format!("Could not launch {}: {error}", game.name).into(),
+                    );
+                }
+            }
+        }
+    });
+
+    let ui_weak = ui.as_weak();
+    let refresh_tx = scan_tx.clone();
+    let refresh_folders = library_folders.clone();
+    let refresh_in_flight = std::rc::Rc::clone(&scan_in_flight);
+    ui.on_refresh_library(move || {
+        start_library_scan(
+            refresh_tx.clone(),
+            refresh_folders.clone(),
+            &refresh_in_flight,
+        );
+        if let Some(ui) = ui_weak.upgrade() {
+            ui.set_library_status("Scanning for installed games…".into());
+        }
+    });
+
     let (latest_snapshot, worker) = SamplingWorker::start(SamplingMode::Normal)
         .context("failed to start bounded telemetry worker")?;
     let ui_weak = ui.as_weak();
@@ -139,7 +236,28 @@ fn main() -> Result<()> {
     let mut last_snapshot: Option<Arc<TelemetrySnapshot>> = None;
     let mut last_update = Instant::now();
     let mut stale_notice_shown = false;
+    let timer_library = std::rc::Rc::clone(&library_state);
+    let timer_scan_in_flight = std::rc::Rc::clone(&scan_in_flight);
     timer.start(TimerMode::Repeated, Duration::from_secs(1), move || {
+        // Background library scan finished: persist to the local cache
+        // and refresh the Gaming page (R6).
+        while let Ok(games) = scan_rx.try_recv() {
+            timer_scan_in_flight.set(false);
+            let count = games.len();
+            let cache = game_library::LibraryCache::new(games.clone(), store::now_epoch_secs());
+            if let Err(error) = game_library::save_cache(&cache) {
+                warn!(%error, "game library cache could not be persisted");
+            }
+            *timer_library.borrow_mut() = games;
+            info!(games = count, "game library scan complete");
+            if let Some(ui) = ui_weak.upgrade() {
+                refresh_library_ui(
+                    &ui,
+                    &timer_library.borrow(),
+                    &format!("Library · {count} game(s) · scanned just now"),
+                );
+            }
+        }
         let snapshot = match latest_snapshot.lock() {
             Ok(slot) => slot.as_ref().cloned(),
             Err(_) => {
@@ -280,6 +398,44 @@ fn install_panic_hook(log_path: std::path::PathBuf) {
     }));
 }
 
+/// Starts a background library scan unless one is already running.
+/// The result arrives on the channel the 1-second UI timer drains.
+fn start_library_scan(
+    tx: std::sync::mpsc::Sender<Vec<game_library::GameEntry>>,
+    user_folders: Vec<String>,
+    in_flight: &std::cell::Cell<bool>,
+) {
+    if in_flight.get() {
+        return;
+    }
+    in_flight.set(true);
+    let spawned = std::thread::Builder::new()
+        .name("titan-game-scan".to_owned())
+        .spawn(move || {
+            let games = game_library::scan_library(&user_folders);
+            let _ = tx.send(games);
+        });
+    if let Err(error) = spawned {
+        in_flight.set(false);
+        warn!(%error, "failed to start the background game-library scan");
+    }
+}
+
+/// Pushes the library model + status line to the Gaming page.
+fn refresh_library_ui(ui: &MainWindow, games: &[game_library::GameEntry], status: &str) {
+    let rows: Vec<GameRow> = games
+        .iter()
+        .map(|game| GameRow {
+            id: game.id.clone().into(),
+            name: game.name.clone().into(),
+            detail: game.detail().into(),
+            source: game.source.clone().into(),
+        })
+        .collect();
+    ui.set_games(slint::ModelRc::new(slint::VecModel::from(rows)));
+    ui.set_library_status(status.into());
+}
+
 fn page_subtitle(page: Page) -> &'static str {
     match page {
         Page::Overview => {
@@ -365,6 +521,9 @@ fn module_notice(page: Page) -> &'static str {
     match page {
         Page::Overview | Page::Hardware => {
             "Read-only provider data is provisional until compared with independent tools on the target PC."
+        }
+        Page::Gaming => {
+            "The library scan is read-only. Launching opens the game via Steam or its executable; no other process is stopped or modified."
         }
         _ => {
             "This section is reserved for a later milestone; read-only hardware sampling remains active."

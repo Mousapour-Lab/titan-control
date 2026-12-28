@@ -902,48 +902,191 @@ component HardwarePage inherits Rectangle {
     }
 }
 
-component GamingPage inherits Rectangle {
-    VerticalLayout {
-        x: ThemeTokens.sp-xl;
-        y: ThemeTokens.sp-md;
-        width: parent.width - 48px;
-        height: parent.height - 32px;
+export struct GameRow {
+    id: string,
+    name: string,
+    detail: string,
+    source: string,
+}
+
+component SmallButton inherits Rectangle {
+    in property <string> label;
+    callback clicked;
+
+    width: 92px;
+    height: 30px;
+    border-radius: ThemeTokens.radius-sm;
+    background: ThemeTokens.card-hover;
+    border-width: 1px;
+    border-color: ThemeTokens.border-strong;
+
+    Text {
+        width: parent.width;
+        height: parent.height;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+        text: root.label;
+        color: ThemeTokens.text;
+        font-size: 12px;
+        font-weight: 600;
+    }
+
+    TouchArea {
+        clicked => { root.clicked(); }
+    }
+}
+
+component GameRowCard inherits Surface {
+    in property <string> game-id;
+    in property <string> name;
+    in property <string> detail;
+    in property <string> source;
+    callback launch(string);
+
+    preferred-height: 52px;
+    border-radius: ThemeTokens.radius-sm;
+
+    HorizontalLayout {
+        x: ThemeTokens.sp-md;
+        width: parent.width - 32px;
+        height: parent.height;
         spacing: ThemeTokens.sp-sm;
+        alignment: center;
 
-        FeatureHero {
-            title: "Gaming";
-            description: "Detect running games, build a library and track sessions — planned for a later milestone. TITAN does not stop, suspend or modify unrelated processes.";
-            badge-text: "PLANNED";
-            badge-kind: 0;
-        }
+        VerticalLayout {
+            vertical-stretch: 1;
+            spacing: 2px;
 
-        EmptyState {
-            glyph: "GM";
-            title: "No game has been detected";
-            message: "Game detection is not implemented in this build, so the library is intentionally empty. No process list is inspected today.";
-            badge-text: "DETECTION NOT IMPLEMENTED";
-        }
+            Text {
+                text: root.name;
+                color: ThemeTokens.text;
+                font-size: 13px;
+                font-weight: 600;
+                overflow: elide;
+            }
 
-        CapabilityRow {
-            name: "Game detection";
-            detail: "Verified window/process detection method still to be integrated and validated";
-            badge-text: "Planned";
-            badge-kind: 0;
-        }
-        CapabilityRow {
-            name: "Game library & profiles";
-            detail: "Per-game profiles require detection and a local store first";
-            badge-text: "Not implemented";
-            badge-kind: 2;
-        }
-        CapabilityRow {
-            name: "Playtime & sessions";
-            detail: "Requires detection plus persistent history (SQLite roadmap)";
-            badge-text: "Not implemented";
-            badge-kind: 2;
+            Text {
+                text: root.detail;
+                color: ThemeTokens.text-muted;
+                font-size: 11px;
+                overflow: elide;
+            }
         }
 
-        Rectangle { vertical-stretch: 1; }
+        StatusBadge {
+            width: 116px;
+            text: root.source;
+            kind: 1;
+        }
+
+        SmallButton {
+            label: "Launch";
+            clicked => { root.launch(root.game-id); }
+        }
+    }
+}
+
+component GamingPage inherits Rectangle {
+    in property <[GameRow]> games;
+    in property <string> library-status: "Library not scanned yet.";
+    callback launch-game(string);
+    callback refresh-library();
+
+    Flickable {
+        x: 0px;
+        y: 0px;
+        width: parent.width;
+        height: parent.height;
+        viewport-width: parent.width;
+        viewport-height: page-layout.height;
+
+        VerticalLayout page-layout {
+            x: ThemeTokens.sp-xl;
+            y: ThemeTokens.sp-md;
+            width: parent.width - 48px;
+            spacing: ThemeTokens.sp-sm;
+
+            FeatureHero {
+                title: "Gaming";
+                description: "Installed games found on this PC. Launching starts the game through Steam or its own executable — TITAN never modifies the game.";
+                badge-text: "LIBRARY";
+                badge-kind: 1;
+            }
+
+            Surface {
+                preferred-height: 62px;
+                border-radius: ThemeTokens.radius-sm;
+
+                HorizontalLayout {
+                    x: ThemeTokens.sp-md;
+                    width: parent.width - 32px;
+                    height: parent.height;
+                    spacing: ThemeTokens.sp-sm;
+                    alignment: center;
+
+                    VerticalLayout {
+                        vertical-stretch: 1;
+                        spacing: 2px;
+
+                        SectionLabel { text: "GAME LIBRARY"; }
+
+                        Text {
+                            text: root.library-status;
+                            color: ThemeTokens.text-secondary;
+                            font-size: 12px;
+                            wrap: word-wrap;
+                            overflow: clip;
+                        }
+                    }
+
+                    ActionButton {
+                        label: "Refresh library";
+                        active: true;
+                        clicked => { root.refresh-library(); }
+                    }
+                }
+            }
+
+            Surface {
+                preferred-height: 330px;
+
+                Flickable {
+                    x: ThemeTokens.sp-md;
+                    y: ThemeTokens.sp-md;
+                    width: parent.width - 32px;
+                    height: parent.height - 32px;
+                    viewport-width: parent.width;
+                    viewport-height: rows-layout.height;
+
+                    VerticalLayout rows-layout {
+                        width: parent.width;
+                        spacing: ThemeTokens.sp-xs;
+
+                        if root.games.length == 0: Text {
+                            text: "No games found yet. Press Refresh library to scan Steam, installed apps, the Start menu and folders listed in settings.toml (game_library_folders).";
+                            color: ThemeTokens.text-muted;
+                            font-size: 12px;
+                            wrap: word-wrap;
+                        }
+
+                        for game in root.games: GameRowCard {
+                            game-id: game.id;
+                            name: game.name;
+                            detail: game.detail;
+                            source: game.source;
+                            launch(id) => { root.launch-game(id); }
+                        }
+                    }
+                }
+            }
+
+            Text {
+                text: "Steam games launch via steam://, standalone executables start directly in their install folder, Start-menu entries open their shortcut. The scanned list is cached locally; Refresh rescans.";
+                color: ThemeTokens.text-faint;
+                font-size: 11px;
+                wrap: word-wrap;
+            }
+        }
     }
 }
 
@@ -1586,11 +1729,15 @@ export component MainWindow inherits Window {
     in-out property <string> language-value: "en";
     in-out property <bool> startup-enabled: false;
     in-out property <bool> start-minimized-enabled: false;
+    in-out property <[GameRow]> games;
+    in-out property <string> library-status: "Library not scanned yet.";
 
     callback navigate(int);
     callback apply-theme(int);
     callback set-startup(bool);
     callback set-start-minimized(bool);
+    callback launch-game(string);
+    callback refresh-library();
 
     Rectangle {
         width: parent.width;

@@ -138,6 +138,17 @@ mod tests {
     }
 
     #[test]
+    fn gaming_page_is_no_longer_a_placeholder() {
+        // Ticket 03: the Gaming page renders the real scanned library.
+        assert!(!Page::Gaming.is_placeholder());
+        assert!(!Page::Overview.is_placeholder());
+        assert!(!Page::Hardware.is_placeholder());
+        // Pages whose features are not built yet stay honest placeholders.
+        assert!(Page::Performance.is_placeholder());
+        assert!(Page::Recording.is_placeholder());
+    }
+
+    #[test]
     fn all_navigation_ids_have_a_title() {
         for id in 0..=10 {
             let page = Page::from_id(id).expect("known page id");
