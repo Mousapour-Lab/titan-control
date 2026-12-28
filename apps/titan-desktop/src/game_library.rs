@@ -151,10 +151,7 @@ fn strip_icon_index(value: &str) -> &str {
         Some((head, tail))
             if !head.is_empty()
                 && (tail.is_empty()
-                    || tail
-                        .trim()
-                        .chars()
-                        .all(|c| c.is_ascii_digit() || c == '-')) =>
+                    || tail.trim().chars().all(|c| c.is_ascii_digit() || c == '-')) =>
         {
             head
         }
@@ -172,10 +169,12 @@ pub fn is_probably_game(path: &Path, size_bytes: u64) -> bool {
         .components()
         .map(|component| component.as_os_str().to_string_lossy().to_lowercase())
         .collect();
-    if segments
-        .iter()
-        .any(|segment| matches!(segment.as_str(), "games" | "game" | "steamapps" | "steamlibrary"))
-    {
+    if segments.iter().any(|segment| {
+        matches!(
+            segment.as_str(),
+            "games" | "game" | "steamapps" | "steamlibrary"
+        )
+    }) {
         return true;
     }
     if size_bytes >= LARGE_BINARY_BYTES {
@@ -885,7 +884,9 @@ mod tests {
             name: "CS2".to_owned(),
             source: GameSource::Steam,
             steam_appid: Some(730),
-            exe_path: Some(PathBuf::from(r"D:\SteamLibrary\steamapps\common\cs2\cs2.exe")),
+            exe_path: Some(PathBuf::from(
+                r"D:\SteamLibrary\steamapps\common\cs2\cs2.exe",
+            )),
             shortcut_path: None,
             install_dir: None,
             exe_names: Vec::new(),
@@ -1003,13 +1004,13 @@ mod tests {
 
         let games = scan_library(&roots);
         let names: Vec<&str> = games.iter().map(|game| game.name.as_str()).collect();
-        assert!(names.contains(&"Test Shooter"), "steam game found: {names:?}");
+        assert!(
+            names.contains(&"Test Shooter"),
+            "steam game found: {names:?}"
+        );
         assert!(names.contains(&"quest"), "user folder exe found: {names:?}");
         assert_eq!(
-            names
-                .iter()
-                .filter(|name| **name == "Test Shooter")
-                .count(),
+            names.iter().filter(|name| **name == "Test Shooter").count(),
             1,
             "steam game must not be duplicated by the registry entry"
         );

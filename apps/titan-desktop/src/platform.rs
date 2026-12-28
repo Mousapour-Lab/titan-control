@@ -18,10 +18,7 @@ pub fn steam_root() -> Option<PathBuf> {
     #[cfg(not(target_os = "windows"))]
     {
         let home = std::env::var_os("HOME").map(PathBuf::from)?;
-        for candidate in [
-            home.join(".local/share/Steam"),
-            home.join(".steam/steam"),
-        ] {
+        for candidate in [home.join(".local/share/Steam"), home.join(".steam/steam")] {
             if candidate.is_dir() {
                 return Some(candidate);
             }
@@ -48,8 +45,8 @@ pub fn uninstall_entries() -> Vec<UninstallEntry> {
 pub fn execute_launch(plan: &LaunchPlan) -> Result<(), String> {
     match plan {
         LaunchPlan::Steam { appid } => {
-            let url = steam_rungame_url(*appid)
-                .ok_or_else(|| format!("invalid Steam appid {appid}"))?;
+            let url =
+                steam_rungame_url(*appid).ok_or_else(|| format!("invalid Steam appid {appid}"))?;
             #[cfg(target_os = "windows")]
             {
                 windows::shell_open(&url)
@@ -61,13 +58,11 @@ pub fn execute_launch(plan: &LaunchPlan) -> Result<(), String> {
                 ))
             }
         }
-        LaunchPlan::Exe { path, cwd } => {
-            std::process::Command::new(path)
-                .current_dir(cwd)
-                .spawn()
-                .map(|_child| ())
-                .map_err(|error| format!("could not start {}: {error}", path.display()))
-        }
+        LaunchPlan::Exe { path, cwd } => std::process::Command::new(path)
+            .current_dir(cwd)
+            .spawn()
+            .map(|_child| ())
+            .map_err(|error| format!("could not start {}: {error}", path.display())),
         LaunchPlan::Shortcut { path } => {
             #[cfg(target_os = "windows")]
             {
@@ -105,15 +100,7 @@ mod windows {
         let wide_key = wide(subkey);
         // SAFETY: handle/buffer pointers are valid for the call; the key is
         // closed by the caller on every path.
-        let status = unsafe {
-            RegOpenKeyExW(
-                root,
-                wide_key.as_ptr(),
-                0,
-                KEY_READ,
-                &mut handle,
-            )
-        };
+        let status = unsafe { RegOpenKeyExW(root, wide_key.as_ptr(), 0, KEY_READ, &mut handle) };
         (status == 0 && !handle.is_null()).then_some(handle)
     }
 
@@ -171,11 +158,7 @@ mod windows {
                 r"SOFTWARE\WOW6432Node\Valve\Steam",
                 "InstallPath",
             ),
-            (
-                HKEY_LOCAL_MACHINE,
-                r"SOFTWARE\Valve\Steam",
-                "InstallPath",
-            ),
+            (HKEY_LOCAL_MACHINE, r"SOFTWARE\Valve\Steam", "InstallPath"),
             (HKEY_CURRENT_USER, r"Software\Valve\Steam", "SteamPath"),
         ];
         for (root, subkey, value_name) in well_known {
@@ -250,18 +233,16 @@ mod windows {
                             .unwrap_or_default(),
                         install_location: read_string_value(entry_key, "InstallLocation")
                             .map(PathBuf::from),
-                        display_icon: read_string_value(entry_key, "DisplayIcon").map(
-                            |value| {
-                                PathBuf::from(
-                                    value
-                                        .rsplit_once(',')
-                                        .map(|(head, _)| head)
-                                        .unwrap_or(&value)
-                                        .trim()
-                                        .trim_matches('"'),
-                                )
-                            },
-                        ),
+                        display_icon: read_string_value(entry_key, "DisplayIcon").map(|value| {
+                            PathBuf::from(
+                                value
+                                    .rsplit_once(',')
+                                    .map(|(head, _)| head)
+                                    .unwrap_or(&value)
+                                    .trim()
+                                    .trim_matches('"'),
+                            )
+                        }),
                         uninstall_string: read_string_value(entry_key, "UninstallString"),
                     };
                     close_key(entry_key);

@@ -247,11 +247,7 @@ fn main() -> Result<()> {
     let ui_weak = ui.as_weak();
     let launch_gaming = std::rc::Rc::clone(&gaming_shared);
     ui.on_launch_game(move |index| {
-        let game = launch_gaming
-            .borrow()
-            .games
-            .get(index as usize)
-            .cloned();
+        let game = launch_gaming.borrow().games.get(index as usize).cloned();
         let Some(game) = game else {
             warn!(index, "launch requested for a missing library entry");
             return;
@@ -267,7 +263,10 @@ fn main() -> Result<()> {
                     format!("Could not launch {}: {error}", game.name)
                 }
             },
-            None => format!("{} has no launchable target (no Steam appid or executable).", game.name),
+            None => format!(
+                "{} has no launchable target (no Steam appid or executable).",
+                game.name
+            ),
         };
         if let Some(ui) = ui_weak.upgrade() {
             ui.set_gaming_status(status.into());
@@ -484,9 +483,7 @@ fn page_subtitle(page: Page) -> &'static str {
             "Live system snapshot from the read-only provider — nothing here is simulated."
         }
         Page::Hardware => "Discovered devices and provider-reported sensor readings.",
-        Page::Gaming => {
-            "Installed games found on this PC — launch them or add your own folders."
-        }
+        Page::Gaming => "Installed games found on this PC — launch them or add your own folders.",
         Page::Performance => {
             "Frame-time analysis is planned; unsupported metrics stay unsupported."
         }
