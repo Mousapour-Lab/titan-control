@@ -421,7 +421,10 @@ pub fn evaluate_fan_policy(
             } else if now_ms.saturating_sub(cool_since_ms) >= idle_ms {
                 (FanPolicyState::Stopped, Some(0))
             } else {
-                (FanPolicyState::WaitingToStop { cool_since_ms }, Some(active_speed))
+                (
+                    FanPolicyState::WaitingToStop { cool_since_ms },
+                    Some(active_speed),
+                )
             }
         }
         FanPolicyState::Stopped => {

@@ -93,7 +93,10 @@ pub fn theme_base_color(theme: ThemeId) -> RgbColor {
 /// Boundary handling:
 /// - Temperature <= 35°C or load <= 0% → cool blue `(0, 140, 255)`
 /// - Temperature >= 85°C or load >= 100% → hot red `(255, 32, 32)`
-pub fn rgb_for_temperature_or_load(temp_celsius: Option<f64>, load_percent: Option<f64>) -> RgbColor {
+pub fn rgb_for_temperature_or_load(
+    temp_celsius: Option<f64>,
+    load_percent: Option<f64>,
+) -> RgbColor {
     let temp_norm = temp_celsius
         .filter(|t| t.is_finite())
         .map(|t| ((t - 35.0) / 50.0).clamp(0.0, 1.0));
