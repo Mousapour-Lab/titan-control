@@ -41,7 +41,25 @@ pub struct GameContext {
 /// Compute FPS statistics. Invalid samples (non-finite or not positive) are
 /// ignored. Returns `None` when no valid sample remains.
 pub fn fps_stats(frame_times_ms: &[f64]) -> Option<FpsStats> {
-    todo!("ticket 07: fps_stats({} samples)", frame_times_ms.len())
+    let mut valid: Vec<f64> = frame_times_ms
+        .iter()
+        .copied()
+        .filter(|t| t.is_finite() && *t > 0.0)
+        .collect();
+    if valid.is_empty() {
+        return None;
+    }
+    let count = valid.len();
+    let mean = valid.iter().sum::<f64>() / count as f64;
+    // Slowest frames first; the 1 % low uses at least one frame.
+    valid.sort_by(|a, b| b.total_cmp(a));
+    let slow_count = count.div_ceil(100).max(1);
+    let slow_mean = valid[..slow_count].iter().sum::<f64>() / slow_count as f64;
+    Some(FpsStats {
+        average_fps: 1000.0 / mean,
+        one_percent_low_fps: 1000.0 / slow_mean,
+        average_frametime_ms: mean,
+    })
 }
 
 /// Choose the overlay mode.
@@ -52,7 +70,14 @@ pub fn fps_stats(frame_times_ms: &[f64]) -> Option<FpsStats> {
 /// 3. Not protected and the user approved injection -> `Injection`.
 /// 4. Otherwise -> `EtwWindow`.
 pub fn choose_mode(context: &GameContext) -> OverlayMode {
-    todo!("ticket 07: choose_mode({context:?})")
+    if !context.overlay_enabled {
+        return OverlayMode::Disabled;
+    }
+    match context.anti_cheat {
+        AntiCheat::Detected | AntiCheat::Unknown => OverlayMode::EtwWindow,
+        AntiCheat::NotDetected if context.injection_approved => OverlayMode::Injection,
+        AntiCheat::NotDetected => OverlayMode::EtwWindow,
+    }
 }
 
 #[cfg(test)]
