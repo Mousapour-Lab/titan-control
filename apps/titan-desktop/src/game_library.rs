@@ -74,7 +74,12 @@ pub struct GameEntry {
 }
 
 impl GameEntry {
-    pub fn steam(appid: u32, name: String, install_dir: Option<String>, exe_names: Vec<String>) -> Self {
+    pub fn steam(
+        appid: u32,
+        name: String,
+        install_dir: Option<String>,
+        exe_names: Vec<String>,
+    ) -> Self {
         Self {
             id: format!("steam:{appid}"),
             name,
@@ -327,11 +332,7 @@ impl<'a> VdfParser<'a> {
                     out.push(c);
                     self.chars.next();
                 }
-                if out.is_empty() {
-                    None
-                } else {
-                    Some(out)
-                }
+                if out.is_empty() { None } else { Some(out) }
             }
         }
     }
@@ -456,7 +457,9 @@ pub enum LaunchPlan {
         program: String,
         working_dir: String,
     },
-    Shortcut { path: String },
+    Shortcut {
+        path: String,
+    },
 }
 
 /// Builds the launch plan for a library entry (pure; no process started).
@@ -586,7 +589,12 @@ pub fn expand_env_vars(input: &str, lookup: &dyn Fn(&str) -> Option<String>) -> 
 pub fn exe_from_display_icon(raw: &str) -> Option<String> {
     let trimmed = raw.trim().trim_matches('"');
     let candidate = match trimmed.rfind(",") {
-        Some(comma) if trimmed[comma + 1..].trim().chars().all(|c| c.is_ascii_digit() || c == '-') => {
+        Some(comma)
+            if trimmed[comma + 1..]
+                .trim()
+                .chars()
+                .all(|c| c.is_ascii_digit() || c == '-') =>
+        {
             trimmed[..comma].trim()
         }
         _ => trimmed,
@@ -664,7 +672,8 @@ pub fn load_cache() -> Option<LibraryCache> {
 /// Persists the library cache. Failures are soft (logged by caller);
 /// the in-memory library stays usable without a cache file.
 pub fn save_cache(cache: &LibraryCache) -> Result<(), String> {
-    let path = cache_path().ok_or_else(|| "could not determine the application data directory".to_owned())?;
+    let path = cache_path()
+        .ok_or_else(|| "could not determine the application data directory".to_owned())?;
     crate::store::save_toml_atomic(&path, cache)
 }
 
@@ -757,11 +766,12 @@ fn top_level_exe_names(dir: &Path) -> Vec<String> {
 fn scan_steam_libraries() -> Vec<GameEntry> {
     let mut libraries: Vec<PathBuf> = Vec::new();
     let mut seen: HashSet<String> = HashSet::new();
-    let mut add_library = |path: PathBuf, seen: &mut HashSet<String>, libraries: &mut Vec<PathBuf>| {
-        if seen.insert(normalize_path_key(&path.to_string_lossy())) {
-            libraries.push(path);
-        }
-    };
+    let mut add_library =
+        |path: PathBuf, seen: &mut HashSet<String>, libraries: &mut Vec<PathBuf>| {
+            if seen.insert(normalize_path_key(&path.to_string_lossy())) {
+                libraries.push(path);
+            }
+        };
     for root in steam_root_candidates() {
         if !root.join("steamapps").is_dir() {
             continue;
@@ -862,7 +872,8 @@ fn scan_start_menu() -> Vec<GameEntry> {
                 .join("Programs"),
         );
     }
-    let program_data = std::env::var("ProgramData").unwrap_or_else(|_| "C:\\ProgramData".to_owned());
+    let program_data =
+        std::env::var("ProgramData").unwrap_or_else(|_| "C:\\ProgramData".to_owned());
     roots.push(
         PathBuf::from(program_data)
             .join("Microsoft")
@@ -894,7 +905,10 @@ fn scan_start_menu() -> Vec<GameEntry> {
                         .file_stem()
                         .map(|stem| stem.to_string_lossy().to_string())
                         .unwrap_or_else(|| "Game".to_owned());
-                    games.push(GameEntry::shortcut(name, path.to_string_lossy().to_string()));
+                    games.push(GameEntry::shortcut(
+                        name,
+                        path.to_string_lossy().to_string(),
+                    ));
                 }
                 if games.len() >= 1000 {
                     return games;
@@ -918,8 +932,8 @@ fn registry_string(_hive_name: &str, _subkey: &str, _value: &str) -> Option<Stri
 #[cfg(windows)]
 fn registry_string(hive_name: &str, subkey: &str, value: &str) -> Option<String> {
     use windows_sys::Win32::System::Registry::{
-        HKEY, HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE, RegCloseKey, RegOpenKeyExW, RegQueryValueExW,
-        KEY_READ,
+        HKEY, HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE, KEY_READ, RegCloseKey, RegOpenKeyExW,
+        RegQueryValueExW,
     };
     let hive: HKEY = match hive_name {
         "HKCU" => HKEY_CURRENT_USER,
@@ -931,15 +945,7 @@ fn registry_string(hive_name: &str, subkey: &str, value: &str) -> Option<String>
     let subkey_w = wide(subkey);
     let mut key: HKEY = std::ptr::null_mut();
     // SAFETY: buffers outlive the call; `key` receives the opened handle.
-    let opened = unsafe {
-        RegOpenKeyExW(
-            hive,
-            subkey_w.as_ptr(),
-            0,
-            KEY_READ,
-            &mut key,
-        )
-    };
+    let opened = unsafe { RegOpenKeyExW(hive, subkey_w.as_ptr(), 0, KEY_READ, &mut key) };
     if opened != 0 {
         return None;
     }
@@ -954,7 +960,10 @@ fn registry_string(hive_name: &str, subkey: &str, value: &str) -> Option<String>
 
 /// Reads a REG_SZ/REG_EXPAND_SZ value as a string.
 #[cfg(windows)]
-fn read_registry_value(key: windows_sys::Win32::System::Registry::HKEY, value_w: &[u16]) -> Option<String> {
+fn read_registry_value(
+    key: windows_sys::Win32::System::Registry::HKEY,
+    value_w: &[u16],
+) -> Option<String> {
     use windows_sys::Win32::System::Registry::RegQueryValueExW;
     let mut value_type: u32 = 0;
     let mut size: u32 = 0;
@@ -992,15 +1001,14 @@ fn read_registry_value(key: windows_sys::Win32::System::Registry::HKEY, value_w:
         .collect();
     let text = String::from_utf16_lossy(&units);
     let text = text.trim_end_matches('\0').trim().to_owned();
-    if text.is_empty() {
-        None
-    } else {
-        Some(text)
-    }
+    if text.is_empty() { None } else { Some(text) }
 }
 
 #[cfg(windows)]
-fn read_registry_dword(key: windows_sys::Win32::System::Registry::HKEY, value_w: &[u16]) -> Option<u32> {
+fn read_registry_dword(
+    key: windows_sys::Win32::System::Registry::HKEY,
+    value_w: &[u16],
+) -> Option<u32> {
     use windows_sys::Win32::System::Registry::RegQueryValueExW;
     let mut value_type: u32 = 0;
     let mut size: u32 = 4;
@@ -1029,8 +1037,8 @@ fn wide(text: &str) -> Vec<u16> {
 #[cfg(windows)]
 fn scan_uninstall_registry() -> Vec<GameEntry> {
     use windows_sys::Win32::System::Registry::{
-        HKEY, HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE, RegCloseKey, RegEnumKeyExW, RegOpenKeyExW,
-        KEY_READ,
+        HKEY, HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE, KEY_READ, RegCloseKey, RegEnumKeyExW,
+        RegOpenKeyExW,
     };
     const SUBKEY: &str = "Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall";
     const WOW_SUBKEY: &str = "SOFTWARE\\WOW6432Node\\Microsoft\\Windows\\CurrentVersion\\Uninstall";
@@ -1086,9 +1094,7 @@ fn scan_uninstall_registry() -> Vec<GameEntry> {
             let Some(display_name) = display_name else {
                 continue;
             };
-            let expand = |text: &str| {
-                expand_env_vars(text, &|name: &str| std::env::var(name).ok())
-            };
+            let expand = |text: &str| expand_env_vars(text, &|name: &str| std::env::var(name).ok());
             let exe = display_icon
                 .as_deref()
                 .and_then(exe_from_display_icon)
@@ -1102,19 +1108,20 @@ fn scan_uninstall_registry() -> Vec<GameEntry> {
                         .filter(|candidate| Path::new(candidate).is_file())
                 })
                 .or_else(|| {
-                    install_location.as_deref().map(|dir| {
-                        let dir = expand(dir);
-                        PathBuf::from(dir.trim_end_matches(['\\', '/']))
-                    }).filter(|dir| dir.is_dir()).and_then(|dir| {
-                        // No trustworthy exe name: only keep the entry
-                        // when the folder holds exactly one top-level exe.
-                        let mut exes = top_level_exe_paths(&dir);
-                        if exes.len() == 1 {
-                            exes.pop()
-                        } else {
-                            None
-                        }
-                    }).map(|path| path.to_string_lossy().to_string())
+                    install_location
+                        .as_deref()
+                        .map(|dir| {
+                            let dir = expand(dir);
+                            PathBuf::from(dir.trim_end_matches(['\\', '/']))
+                        })
+                        .filter(|dir| dir.is_dir())
+                        .and_then(|dir| {
+                            // No trustworthy exe name: only keep the entry
+                            // when the folder holds exactly one top-level exe.
+                            let mut exes = top_level_exe_paths(&dir);
+                            if exes.len() == 1 { exes.pop() } else { None }
+                        })
+                        .map(|path| path.to_string_lossy().to_string())
                 });
             let _ = entry_name;
             if let Some(exe) = exe {
@@ -1241,7 +1248,10 @@ mod tests {
             "c:/games/game/game.exe"
         );
         assert_eq!(normalize_path_key("c:/games//game/"), "c:/games/game");
-        assert_eq!(normalize_path_key(r"d:\SteamLibrary\steamapps\common"), "d:/steamlibrary/steamapps/common");
+        assert_eq!(
+            normalize_path_key(r"d:\SteamLibrary\steamapps\common"),
+            "d:/steamlibrary/steamapps/common"
+        );
         assert_eq!(normalize_path_key(""), "");
         assert_eq!(normalize_path_key(r"C:\Game\.\bin"), "c:/game/bin");
     }
@@ -1283,7 +1293,10 @@ mod tests {
 
     #[test]
     fn steam_url_requires_a_valid_appid() {
-        assert_eq!(steam_launch_url(730).as_deref(), Some("steam://rungameid/730"));
+        assert_eq!(
+            steam_launch_url(730).as_deref(),
+            Some("steam://rungameid/730")
+        );
         assert_eq!(steam_launch_url(0), None);
     }
 
@@ -1308,7 +1321,8 @@ mod tests {
             })
         );
 
-        let shortcut = GameEntry::shortcut("Cool Game".to_owned(), r"C:\Menu\Cool Game.lnk".to_owned());
+        let shortcut =
+            GameEntry::shortcut("Cool Game".to_owned(), r"C:\Menu\Cool Game.lnk".to_owned());
         assert_eq!(
             launch_plan(&shortcut),
             Some(LaunchPlan::Shortcut {
@@ -1376,8 +1390,17 @@ mod tests {
         ));
         let path = dir.join(CACHE_FILE_NAME);
         let games = vec![
-            GameEntry::steam(730, "Counter-Strike 2".to_owned(), Some(r"C:\Steam\cs2".to_owned()), vec!["cs2.exe".to_owned()]),
-            GameEntry::executable("My Game".to_owned(), r"E:\Games\my.exe".to_owned(), "Folder"),
+            GameEntry::steam(
+                730,
+                "Counter-Strike 2".to_owned(),
+                Some(r"C:\Steam\cs2".to_owned()),
+                vec!["cs2.exe".to_owned()],
+            ),
+            GameEntry::executable(
+                "My Game".to_owned(),
+                r"E:\Games\my.exe".to_owned(),
+                "Folder",
+            ),
         ];
         let cache = LibraryCache::new(games, 42);
         crate::store::save_toml_atomic(&path, &cache).expect("cache saves");

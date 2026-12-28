@@ -42,8 +42,10 @@ pub fn save_toml_atomic<T: Serialize>(path: &Path, value: &T) -> Result<(), Stri
     let parent = path
         .parent()
         .ok_or_else(|| "store path has no parent directory".to_owned())?;
-    fs::create_dir_all(parent).map_err(|e| format!("could not create {}: {e}", parent.display()))?;
-    let contents = toml::to_string_pretty(value).map_err(|e| format!("could not serialize store: {e}"))?;
+    fs::create_dir_all(parent)
+        .map_err(|e| format!("could not create {}: {e}", parent.display()))?;
+    let contents =
+        toml::to_string_pretty(value).map_err(|e| format!("could not serialize store: {e}"))?;
     let mut temp_name = path.as_os_str().to_owned();
     temp_name.push(format!(".{}.tmp", std::process::id()));
     let temp_path = PathBuf::from(temp_name);
