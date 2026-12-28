@@ -952,6 +952,50 @@ component GameRow inherits Surface {
     }
 }
 
+component NuisanceRow inherits Surface {
+    in property <string> app-name;
+    in property <string> app-detail;
+    in property <bool> app-enabled;
+    callback toggled(bool);
+
+    preferred-height: 48px;
+    border-radius: ThemeTokens.radius-sm;
+
+    HorizontalLayout {
+        x: ThemeTokens.sp-md;
+        width: parent.width - 32px;
+        height: parent.height;
+        spacing: ThemeTokens.sp-md;
+        alignment: center;
+
+        VerticalLayout {
+            vertical-stretch: 1;
+            spacing: 2px;
+
+            Text {
+                text: root.app-name;
+                color: ThemeTokens.text;
+                font-size: 13px;
+                font-weight: 600;
+                overflow: elide;
+            }
+
+            Text {
+                text: root.app-detail;
+                color: ThemeTokens.text-muted;
+                font-size: 11px;
+                overflow: elide;
+            }
+        }
+
+        ToggleSwitch {
+            checked: root.app-enabled;
+            active: true;
+            toggled(v) => { root.toggled(v); }
+        }
+    }
+}
+
 component GamingPage inherits Rectangle {
     in property <[string]> game-names;
     in property <[string]> game-details;
@@ -961,6 +1005,14 @@ component GamingPage inherits Rectangle {
     callback rescan-library;
     callback check-suggestions;
     callback save-manual-spec(string, string, string, string, string);
+    in property <[string]> nuisance-names;
+    in property <[string]> nuisance-details;
+    in property <[bool]> nuisance-enabled;
+    in property <string> nuisance-status: "No enabled nuisance app is over its CPU/thread threshold right now.";
+    in property <bool> gaming-auto-close: false;
+    callback toggle-nuisance(int, bool);
+    callback set-gaming-auto-close(bool);
+    callback close-nuisance-apps;
 
     VerticalLayout {
         x: ThemeTokens.sp-xl;
@@ -1156,6 +1208,68 @@ component GamingPage inherits Rectangle {
                         overflow: clip;
                         vertical-stretch: 1;
                     }
+                }
+            }
+        }
+
+        Surface {
+            preferred-height: 238px;
+            border-radius: ThemeTokens.radius-sm;
+
+            VerticalLayout {
+                x: ThemeTokens.sp-md;
+                y: ThemeTokens.sp-sm;
+                width: parent.width - 32px;
+                spacing: ThemeTokens.sp-xs;
+
+                HorizontalLayout {
+                    spacing: ThemeTokens.sp-sm;
+                    alignment: center;
+
+                    SectionLabel { text: "GAMING MODE · NUISANCE APPS"; }
+                    Rectangle { horizontal-stretch: 1; }
+                    ActionButton {
+                        label: "Close listed apps";
+                        active: true;
+                        btn-width: 150px;
+                        clicked => { root.close-nuisance-apps(); }
+                    }
+                }
+
+                SettingRow {
+                    label: "Close automatically";
+                    detail: "Off (default): TITAN lists over-threshold apps with reasons and waits for your click. System, antivirus, TITAN itself and protected comm apps are never closed.";
+                    checked: root.gaming-auto-close;
+                    active: true;
+                    toggled(v) => { root.set-gaming-auto-close(v); }
+                }
+
+                if root.nuisance-names.length > 0 : Rectangle {
+                    vertical-stretch: 1;
+
+                    ScrollView {
+                        width: parent.width;
+                        height: parent.height;
+
+                        VerticalLayout {
+                            spacing: ThemeTokens.sp-xs;
+
+                            for app-name[idx] in root.nuisance-names: NuisanceRow {
+                                app-name: app-name;
+                                app-detail: root.nuisance-details[idx];
+                                app-enabled: root.nuisance-enabled[idx];
+                                toggled(v) => { root.toggle-nuisance(idx, v); }
+                            }
+                        }
+                    }
+                }
+
+                Text {
+                    text: root.nuisance-status;
+                    color: ThemeTokens.text-muted;
+                    font-size: 11px;
+                    wrap: word-wrap;
+                    overflow: clip;
                 }
             }
         }
@@ -1925,6 +2039,11 @@ export component MainWindow inherits Window {
     in-out property <[string]> traffic-names;
     in-out property <[string]> traffic-details;
     in-out property <string> traffic-status: "Only collected while a game runs";
+    in-out property <[string]> nuisance-names;
+    in-out property <[string]> nuisance-details;
+    in-out property <[bool]> nuisance-enabled;
+    in-out property <string> nuisance-status: "No enabled nuisance app is over its CPU/thread threshold right now.";
+    in-out property <bool> gaming-auto-close: false;
     in-out property <string> games-status: "Waiting for the first library scan.";
 
     callback navigate(int);
@@ -1936,6 +2055,9 @@ export component MainWindow inherits Window {
     callback check-suggestions;
     callback save-manual-spec(string, string, string, string, string);
     callback ignore-traffic-app(int);
+    callback toggle-nuisance(int, bool);
+    callback set-gaming-auto-close(bool);
+    callback close-nuisance-apps;
 
     Rectangle {
         width: parent.width;
@@ -2253,6 +2375,14 @@ export component MainWindow inherits Window {
                         games-status: root.games-status;
                         launch-game(idx) => { root.launch-game(idx); }
                         rescan-library => { root.rescan-library(); }
+                        nuisance-names: root.nuisance-names;
+                        nuisance-details: root.nuisance-details;
+                        nuisance-enabled: root.nuisance-enabled;
+                        nuisance-status: root.nuisance-status;
+                        gaming-auto-close: root.gaming-auto-close;
+                        toggle-nuisance(idx, v) => { root.toggle-nuisance(idx, v); }
+                        set-gaming-auto-close(v) => { root.set-gaming-auto-close(v); }
+                        close-nuisance-apps => { root.close-nuisance-apps(); }
                         check-suggestions => { root.check-suggestions(); }
                         save-manual-spec(a, b, c, d, e) => { root.save-manual-spec(a, b, c, d, e); }
                     }

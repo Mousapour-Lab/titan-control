@@ -26,6 +26,14 @@ pub struct AppConfig {
     /// exes are ignored implicitly and never stored here.
     #[serde(default)]
     pub ignored_apps: Vec<String>,
+    /// Per-app on/off state for gaming-mode nuisance handling
+    /// (ticket 18, R1). Merged with the built-in defaults at load time.
+    #[serde(default)]
+    pub nuisance_apps: Vec<crate::gamingmode::NuisancePref>,
+    /// Gaming mode closes over-threshold nuisance apps automatically
+    /// (ticket 18, R3). Default false: list first, user confirms.
+    #[serde(default)]
+    pub gaming_auto_close: bool,
 }
 
 impl Default for AppConfig {
@@ -37,6 +45,8 @@ impl Default for AppConfig {
             theme: ThemeId::default().as_str().to_owned(),
             game_folders: Vec::new(),
             ignored_apps: Vec::new(),
+            nuisance_apps: Vec::new(),
+            gaming_auto_close: false,
         }
     }
 }
@@ -161,6 +171,12 @@ mod tests {
             theme: "tactical".to_owned(),
             game_folders: vec!["D:\\Games".to_owned()],
             ignored_apps: vec!["discord.exe".to_owned()],
+            nuisance_apps: vec![crate::gamingmode::NuisancePref {
+                exe_name: "chrome.exe".to_owned(),
+                label: "Google Chrome".to_owned(),
+                enabled: false,
+            }],
+            gaming_auto_close: true,
         };
         config.save_to(&path).expect("config should save");
         assert_eq!(

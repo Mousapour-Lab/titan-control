@@ -2,6 +2,7 @@
 
 mod config;
 mod games;
+mod gamingmode;
 mod netmonitor;
 mod processes;
 mod provider;
@@ -130,6 +131,19 @@ fn main() -> Result<()> {
     let traffic_rates_state = std::rc::Rc::new(std::cell::RefCell::new(Vec::<
         netmonitor::TrafficRate,
     >::new()));
+    // Gaming mode (ticket 18): nuisance prefs merged with defaults; the
+    // protected self name comes from the running executable file name.
+    let gaming_state = std::rc::Rc::new(std::cell::RefCell::new(gamingmode::GamingModeState::new(
+        gamingmode::default_prefs(&config.nuisance_apps),
+        config.gaming_auto_close,
+    )));
+    let self_exe_name = std::env::current_exe()
+        .ok()
+        .and_then(|path| {
+            path.file_name()
+                .map(|name| name.to_string_lossy().to_ascii_lowercase())
+        })
+        .unwrap_or_else(|| "titan-desktop.exe".to_owned());
     refresh_gaming_ui(
         &ui,
         &games_state.borrow(),
@@ -145,6 +159,7 @@ fn main() -> Result<()> {
             "Scanned this PC · result cached for the next launch."
         },
     );
+    refresh_gamingmode_ui(&ui, &gaming_state.borrow());
     let navigate_state = std::rc::Rc::clone(&state);
     ui.on_navigate(move |page_id| {
         let Some(page) = Page::from_id(page_id) else {
@@ -438,6 +453,80 @@ fn main() -> Result<()> {
         }
     });
 
+    // Gaming-mode nuisance toggles (ticket 18, R1/R3): every pref and the
+    // auto-close flag persist into settings.toml via the shared config.
+    let ui_weak = ui.as_weak();
+    let toggle_gaming = std::rc::Rc::clone(&gaming_state);
+    let toggle_config = std::rc::Rc::clone(&config_state);
+    let toggle_config_path = config_path.clone();
+    ui.on_toggle_nuisance(move |index, enabled| {
+        let applied = {
+            let mut gm = toggle_gaming.borrow_mut();
+            match usize::try_from(index)
+                .ok()
+                .and_then(|row| gm.prefs.get_mut(row))
+            {
+                Some(pref) => {
+                    pref.enabled = enabled;
+                    true
+                }
+                None => false,
+            }
+        };
+        if applied {
+            persist_gaming_config(&toggle_config, &toggle_config_path, &toggle_gaming);
+        } else {
+            warn!(index, "nuisance toggle requested for an unknown row");
+        }
+        if let Some(ui) = ui_weak.upgrade() {
+            refresh_gamingmode_ui(&ui, &toggle_gaming.borrow());
+        }
+    });
+
+    let ui_weak = ui.as_weak();
+    let auto_gaming = std::rc::Rc::clone(&gaming_state);
+    let auto_config = std::rc::Rc::clone(&config_state);
+    let auto_config_path = config_path.clone();
+    ui.on_set_gaming_auto_close(move |enabled| {
+        auto_gaming.borrow_mut().auto_close = enabled;
+        persist_gaming_config(&auto_config, &auto_config_path, &auto_gaming);
+        info!(auto_close = enabled, "gaming mode auto-close preference changed");
+        if let Some(ui) = ui_weak.upgrade() {
+            refresh_gamingmode_ui(&ui, &auto_gaming.borrow());
+        }
+    });
+
+    // Manual close (ticket 18, R3): terminate the currently listed apps.
+    // Closed apps are recorded and deliberately never relaunched (R5).
+    let ui_weak = ui.as_weak();
+    let close_gaming = std::rc::Rc::clone(&gaming_state);
+    ui.on_close_nuisance_apps(move || {
+        let decisions = close_gaming.borrow().pending.clone();
+        let status = if decisions.is_empty() {
+            "Nothing is over its CPU/thread threshold right now.".to_owned()
+        } else {
+            let (closed, failed) = gamingmode::close_processes(
+                &decisions,
+                &gamingmode::WindowsTerminator,
+                games::now_unix_seconds(),
+            );
+            let closed_count = closed.len();
+            let failed_count = failed.len();
+            close_gaming.borrow_mut().record_closed(closed);
+            if failed_count == 0 {
+                format!("Closed {closed_count} app(s). They will not be reopened automatically.")
+            } else {
+                format!(
+                    "Closed {closed_count} app(s); {failed_count} could not be closed (access denied?)."
+                )
+            }
+        };
+        if let Some(ui) = ui_weak.upgrade() {
+            refresh_gamingmode_ui(&ui, &close_gaming.borrow());
+            ui.set_nuisance_status(status.into());
+        }
+    });
+
     // `config` itself is consumed by the clones above.
     let _ = &mut config;
 
@@ -456,6 +545,8 @@ fn main() -> Result<()> {
     let timer_traffic_sampler = std::rc::Rc::clone(&traffic_sampler_state);
     let timer_ignored_apps = std::rc::Rc::clone(&ignored_apps_state);
     let timer_traffic_rates = std::rc::Rc::clone(&traffic_rates_state);
+    let timer_gaming = std::rc::Rc::clone(&gaming_state);
+    let timer_self_exe = self_exe_name.clone();
     let mut last_process_poll: Option<Instant> = None;
     let ui_weak = ui.as_weak();
     let timer = Timer::default();
@@ -474,6 +565,8 @@ fn main() -> Result<()> {
             &timer_traffic_sampler,
             &timer_ignored_apps,
             &timer_traffic_rates,
+            &timer_gaming,
+            &timer_self_exe,
             timer_sessions_path.as_deref(),
             &mut last_process_poll,
         );
@@ -746,6 +839,8 @@ fn poll_game_sessions(
     traffic_sampler: &std::rc::Rc<std::cell::RefCell<netmonitor::TrafficSampler>>,
     ignored_apps: &std::rc::Rc<std::cell::RefCell<BTreeSet<String>>>,
     traffic_rates: &std::rc::Rc<std::cell::RefCell<Vec<netmonitor::TrafficRate>>>,
+    gaming_state: &std::rc::Rc<std::cell::RefCell<gamingmode::GamingModeState>>,
+    self_exe_name: &str,
     sessions_path: Option<&std::path::Path>,
     last_poll: &mut Option<Instant>,
 ) {
@@ -839,8 +934,46 @@ fn poll_game_sessions(
             }
         }
     };
+    // Ticket 18: while a game runs, evaluate enabled nuisance apps
+    // against CPU/thread thresholds. Manual mode only lists them (R3);
+    // auto mode closes through the same decision list.
+    if in_game {
+        let protected: std::collections::HashSet<String> =
+            ignored_apps.borrow().iter().cloned().collect();
+        let decisions = {
+            let mut gm = gaming_state.borrow_mut();
+            gm.evaluate(
+                &processes,
+                &protected,
+                self_exe_name,
+                games::now_unix_seconds() as f64,
+            )
+        };
+        let auto_close = gaming_state.borrow().auto_close;
+        let now_closable = gamingmode::closable_now(&decisions, auto_close);
+        if !now_closable.is_empty() {
+            let (closed, failed) = gamingmode::close_processes(
+                &now_closable,
+                &gamingmode::WindowsTerminator,
+                games::now_unix_seconds(),
+            );
+            if !failed.is_empty() {
+                warn!(
+                    count = failed.len(),
+                    "some gaming-mode nuisance apps could not be closed"
+                );
+            }
+            if !closed.is_empty() {
+                info!(count = closed.len(), "gaming mode auto-closed nuisance apps");
+                gaming_state.borrow_mut().record_closed(closed);
+            }
+        }
+    } else {
+        gaming_state.borrow_mut().reset_baseline();
+    }
     if let Some(ui) = ui_weak.upgrade() {
         refresh_traffic_ui(&ui, &visible_rates, in_game);
+        refresh_gamingmode_ui(&ui, &gaming_state.borrow());
         if has_transition || is_active {
             let status = ui.get_games_status().to_string();
             let games = games_state.borrow();
@@ -896,6 +1029,65 @@ fn refresh_traffic_ui(ui: &MainWindow, rates: &[netmonitor::TrafficRate], in_gam
         }
         .into(),
     );
+}
+
+fn persist_gaming_config(
+    config_state: &std::rc::Rc<std::cell::RefCell<AppConfig>>,
+    config_path: &std::path::Path,
+    gaming_state: &std::rc::Rc<std::cell::RefCell<gamingmode::GamingModeState>>,
+) {
+    let gm = gaming_state.borrow();
+    let mut cfg = config_state.borrow_mut();
+    cfg.nuisance_apps = gm.prefs.clone();
+    cfg.gaming_auto_close = gm.auto_close;
+    if let Err(error) = cfg.save_to(config_path) {
+        warn!(%error, "could not persist gaming-mode preferences");
+    }
+}
+
+/// Pushes nuisance prefs, pending decisions with reasons, and the closed
+/// run record into the Gaming page models (ticket 18, R1/R3/R5).
+fn refresh_gamingmode_ui(ui: &MainWindow, gm: &gamingmode::GamingModeState) {
+    let names: Vec<slint::SharedString> = gm
+        .prefs
+        .iter()
+        .map(|pref| slint::SharedString::from(pref.label.as_str()))
+        .collect();
+    let details: Vec<slint::SharedString> = gm
+        .prefs
+        .iter()
+        .map(|pref| {
+            slint::SharedString::from(format!(
+                "{} · {}",
+                pref.exe_name,
+                if pref.enabled { "watching" } else { "off" }
+            ))
+        })
+        .collect();
+    let enabled: Vec<bool> = gm.prefs.iter().map(|pref| pref.enabled).collect();
+    ui.set_nuisance_names(slint::ModelRc::new(slint::VecModel::from(names)));
+    ui.set_nuisance_details(slint::ModelRc::new(slint::VecModel::from(details)));
+    ui.set_nuisance_enabled(slint::ModelRc::new(slint::VecModel::from(enabled)));
+    ui.set_gaming_auto_close(gm.auto_close);
+    let mut status = String::new();
+    if gm.pending.is_empty() {
+        status.push_str("No enabled nuisance app is over its CPU/thread threshold right now.");
+    } else {
+        status.push_str("Ready to close (manual mode waits for your click):");
+        for decision in gm.pending.iter().take(6) {
+            status.push_str(&format!(
+                "\n{} (pid {}) — {}",
+                decision.exe_name, decision.pid, decision.reason
+            ));
+        }
+    }
+    if !gm.closed.is_empty() {
+        status.push_str("\nClosed during this run (not reopened automatically):");
+        for record in gm.closed.iter().rev().take(6) {
+            status.push_str(&format!("\n{} — {}", record.exe_name, record.reason));
+        }
+    }
+    ui.set_nuisance_status(status.into());
 }
 
 fn page_subtitle(page: Page) -> &'static str {
