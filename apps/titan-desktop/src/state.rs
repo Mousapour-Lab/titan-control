@@ -62,6 +62,13 @@ impl Page {
             _ => None,
         }
     }
+
+    pub const fn is_placeholder(self) -> bool {
+        !matches!(
+            self,
+            Self::Overview | Self::Hardware | Self::Gaming | Self::Settings
+        )
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -144,5 +151,12 @@ mod tests {
             assert!(!page.title().is_empty());
             assert_eq!(page.id(), id);
         }
+    }
+
+    #[test]
+    fn gaming_page_is_no_longer_placeholder() {
+        assert!(!Page::Gaming.is_placeholder());
+        assert!(!Page::Overview.is_placeholder());
+        assert!(!Page::Settings.is_placeholder());
     }
 }

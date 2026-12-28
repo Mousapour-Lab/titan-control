@@ -1,6 +1,16 @@
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 
 mod config;
+#[allow(dead_code)]
+mod game_library;
+#[allow(dead_code)]
+mod game_settings;
+#[allow(dead_code)]
+mod gaming_mode;
+#[allow(dead_code)]
+mod network_monitor;
+#[allow(dead_code)]
+mod play_time;
 mod provider;
 mod providers;
 mod scheduler;
