@@ -123,10 +123,7 @@ pub fn default_enabled() -> HashSet<String> {
 
 /// Enabled set after removing the user's disabled list.
 pub fn effective_enabled(disabled: &HashSet<String>) -> HashSet<String> {
-    default_enabled()
-        .difference(disabled)
-        .cloned()
-        .collect()
+    default_enabled().difference(disabled).cloned().collect()
 }
 
 /// Protected comms set: built-in defaults plus user additions, normalized.
@@ -357,7 +354,10 @@ mod tests {
 
     #[test]
     fn idle_or_disabled_nuisance_apps_are_left_alone() {
-        let processes = vec![process("chrome.exe", 60, 10), process("onedrive.exe", 61, 90)];
+        let processes = vec![
+            process("chrome.exe", 60, 10),
+            process("onedrive.exe", 61, 90),
+        ];
         let cpu = cpu_map(&[(60, 0.5), (61, 40.0)]);
         // Chrome is idle; OneDrive is busy but disabled by the user.
         let mut enabled = default_enabled();
@@ -391,16 +391,18 @@ mod tests {
             .len(),
             1
         );
-        assert!(evaluate_candidates(
-            &processes,
-            &cpu,
-            &enabled,
-            &effective_protected(&HashSet::new()),
-            4242,
-            "titan-desktop.exe",
-            &with_game,
-        )
-        .is_empty());
+        assert!(
+            evaluate_candidates(
+                &processes,
+                &cpu,
+                &enabled,
+                &effective_protected(&HashSet::new()),
+                4242,
+                "titan-desktop.exe",
+                &with_game,
+            )
+            .is_empty()
+        );
     }
 
     #[test]

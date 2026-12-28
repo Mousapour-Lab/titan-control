@@ -1106,7 +1106,8 @@ fn poll_playtime(
         if session_started {
             shared.closed_this_session.clear();
         }
-        let mut cpu_percents: std::collections::HashMap<u32, f64> = std::collections::HashMap::new();
+        let mut cpu_percents: std::collections::HashMap<u32, f64> =
+            std::collections::HashMap::new();
         for process in &processes {
             let percent = match shared.prev_cpu.get(&process.pid) {
                 Some(&(previous_secs, previous_at)) => processes::cpu_percent_between(
@@ -1202,7 +1203,10 @@ fn poll_playtime(
 fn self_identity() -> (u32, String) {
     let exe_name = std::env::current_exe()
         .ok()
-        .and_then(|path| path.file_name().map(|name| name.to_string_lossy().into_owned()))
+        .and_then(|path| {
+            path.file_name()
+                .map(|name| name.to_string_lossy().into_owned())
+        })
         .unwrap_or_default();
     (std::process::id(), exe_name)
 }
@@ -1227,17 +1231,12 @@ fn apply_nuisance_to_ui(ui: &MainWindow, shared: &GamingShared) {
         if shared.closed_this_session.is_empty() {
             "Nuisance evaluation happens while a game is running.".to_owned()
         } else {
-            "No game is running. Apps closed during the last session are listed below."
-                .to_owned()
+            "No game is running. Apps closed during the last session are listed below.".to_owned()
         }
     } else if shared.candidates.is_empty() {
-        "No enabled nuisance app is over the CPU 5% / 50-thread thresholds right now."
-            .to_owned()
+        "No enabled nuisance app is over the CPU 5% / 50-thread thresholds right now.".to_owned()
     } else {
-        let mut text = format!(
-            "Candidates ({}):",
-            shared.candidates.len()
-        );
+        let mut text = format!("Candidates ({}):", shared.candidates.len());
         for candidate in &shared.candidates {
             text.push_str(&format!(
                 "\n• {} ({}, pid {}) — {}",
