@@ -147,6 +147,7 @@ mod tests {
             start_minimized: true,
             launch_at_startup: false,
             theme: "tactical".to_owned(),
+            game_folders: vec!["D:\\Games".to_owned()],
         };
         config.save_to(&path).expect("config should save");
         assert_eq!(

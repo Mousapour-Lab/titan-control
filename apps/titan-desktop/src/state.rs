@@ -46,6 +46,23 @@ impl Page {
         }
     }
 
+    /// True for pages that still render only an honest "planned" hero with
+    /// no real backend data. Gaming (ticket 03) and Network (ticket 15)
+    /// left this set when their real data landed.
+    pub const fn is_placeholder(self) -> bool {
+        match self {
+            Self::Performance | Self::Overlay | Self::Recording => true,
+            Self::Overview
+            | Self::Hardware
+            | Self::Gaming
+            | Self::CoolingGpu
+            | Self::Network
+            | Self::System
+            | Self::History
+            | Self::Settings => false,
+        }
+    }
+
     pub const fn from_id(id: i32) -> Option<Self> {
         match id {
             0 => Some(Self::Overview),

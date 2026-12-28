@@ -43,6 +43,19 @@ fn main() -> Result<()> {
     }
     let config_path = AppConfig::default_path().context("could not determine config path")?;
 
+    // Game library (ticket 03): load the on-disk cache when present so
+    // later launches do not rescan the whole PC; the first run scans
+    // Steam, the uninstall registry, the Start menu and `game_folders`.
+    let library_cache_path = games::library_cache_path();
+    let scan_roots = games::default_scan_roots(&config.game_folders);
+    let (initial_games, library_from_cache) =
+        games::library_or_cache(library_cache_path.as_deref(), &scan_roots);
+    info!(
+        count = initial_games.len(),
+        from_cache = library_from_cache,
+        "game library ready"
+    );
+
     let ui = MainWindow::new().context("failed to create Slint window")?;
     ui.set_module_notice("Read-only discovery is active where a platform provider is available; target-PC validation is pending.".into());
     // Apply the persisted theme before the first frame (restart persistence).
@@ -341,6 +354,67 @@ fn initialize_logging() -> Result<()> {
         Err(error) => {
             eprintln!("TITAN Control: log directory unavailable ({error}); logging to stderr only");
             None
+        }
+    };
+
+    let subscriber = tracing_subscriber::fmt().json().with_env_filter(filter);
+    if let Some(file) = file_writer {
+        let writer_file = Arc::clone(&file);
+        subscriber
+            .with_writer(move || TeeLogWriter {
+                file: Arc::clone(&writer_file),
+            })
+            .try_init()
+            .map_err(|error| anyhow::anyhow!("failed to initialize structured logging: {error}"))
+    } else {
+        subscriber
+            .with_writer(std::io::stderr)
+            .try_init()
+            .map_err(|error| anyhow::anyhow!("failed to initialize structured logging: {error}"))
+    }
+}
+
+fn module_notice(page: Page) -> &'static str {
+    match page {
+        Page::Overview | Page::Hardware => {
+            "Read-only provider data is provisional until compared with independent tools on the target PC."
+        }
+        Page::Gaming => {
+            "Steam games launch through Steam; standalone games launch from their exe. The full scan result is cached locally."
+        }
+        _ => {
+            "This section is reserved for a later milestone; read-only hardware sampling remains active."
+        }
+    }
+}
+
+fn apply_snapshot(ui: &MainWindow, snapshot: &TelemetrySnapshot, is_stale: bool) {
+    let stale_snapshot = if is_stale {
+        Some(
+            (*snapshot)
+                .clone()
+                .into_stale("last provider snapshot retained"),
+        )
+    } else {
+        None
+    };
+    let snapshot = stale_snapshot.as_ref().unwrap_or(snapshot);
+
+    let cpu = snapshot.reading("cpu.utilization");
+    let (cpu_value, cpu_status) = format_percent(cpu);
+    ui.set_cpu_value(cpu_value.into());
+    ui.set_cpu_status(cpu_status.into());
+    ui.set_cpu_percent(percent_value(cpu) as f32);
+
+    let gpu = snapshot.readings.iter().find(|reading| {
+        reading.device_id.starts_with("gpu:") && reading.display_name == "GPU utilization"
+    });
+    let (gpu_value, gpu_status) = format_percent(gpu);
+    ui.set_gpu_value(gpu_value.into());
+    ui.set_gpu_status(gpu_status.into());
+    ui.set_gpu_percent(percent_value(gpu) as f32);
+
+    let used = snapshot.readinne
         }
     };
 

@@ -387,9 +387,10 @@ component EmptyState inherits Surface {
 component ActionButton inherits Rectangle {
     in property <string> label;
     in property <bool> active: false;
+    in property <length> btn-width: 168px;
     callback clicked;
 
-    width: 168px;
+    width: root.btn-width;
     height: 38px;
     border-radius: ThemeTokens.radius-sm;
     background: root.active ? ThemeTokens.accent : ThemeTokens.card-hover;
@@ -902,7 +903,58 @@ component HardwarePage inherits Rectangle {
     }
 }
 
+component GameRow inherits Surface {
+    in property <string> game-name;
+    in property <string> game-detail;
+    callback launch;
+
+    preferred-height: 56px;
+    border-radius: ThemeTokens.radius-sm;
+
+    HorizontalLayout {
+        x: ThemeTokens.sp-md;
+        width: parent.width - 32px;
+        height: parent.height;
+        spacing: ThemeTokens.sp-md;
+        alignment: center;
+
+        VerticalLayout {
+            vertical-stretch: 1;
+            spacing: 2px;
+
+            Text {
+                text: root.game-name;
+                color: ThemeTokens.text;
+                font-size: 13px;
+                font-weight: 600;
+                overflow: elide;
+            }
+
+            Text {
+                text: root.game-detail;
+                color: ThemeTokens.text-muted;
+                font-size: 11px;
+                overflow: elide;
+            }
+        }
+
+        ActionButton {
+            label: "Launch";
+            active: true;
+            btn-width: 96px;
+            clicked => { root.launch(); }
+        }
+    }
+}
+
 component GamingPage inherits Rectangle {
+    in property <[string]> game-names;
+    in property <[string]> game-details;
+    in property <string> games-count;
+    in property <string> games-status;
+    callback launch-game(int);
+    callback rescan-library;
+
     VerticalLayout {
         x: ThemeTokens.sp-xl;
         y: ThemeTokens.sp-md;
@@ -911,39 +963,59 @@ component GamingPage inherits Rectangle {
         spacing: ThemeTokens.sp-sm;
 
         FeatureHero {
-            title: "Gaming";
-            description: "Detect running games, build a library and track sessions — planned for a later milestone. TITAN does not stop, suspend or modify unrelated processes.";
-            badge-text: "PLANNED";
-            badge-kind: 0;
+            title: "Gaming library";
+            description: "Games found on this PC from Steam, Windows uninstall registration, the Start menu and your own folders. Steam games launch through Steam; standalone games launch from their exe.";
+            badge-text: root.games-count;
+            badge-kind: 1;
         }
 
-        EmptyState {
+        HorizontalLayout {
+            spacing: ThemeTokens.sp-md;
+            alignment: center;
+
+            ActionButton {
+                label: "Rescan library";
+                active: true;
+                clicked => { root.rescan-library(); }
+            }
+
+            Text {
+                text: root.games-status;
+                color: ThemeTokens.text-muted;
+                font-size: 12px;
+                wrap: word-wrap;
+                overflow: clip;
+                vertical-stretch: 1;
+            }
+        }
+
+        if root.game-names.length == 0 : EmptyState {
             glyph: "GM";
-            title: "No game has been detected";
-            message: "Game detection is not implemented in this build, so the library is intentionally empty. No process list is inspected today.";
-            badge-text: "DETECTION NOT IMPLEMENTED";
+            title: "No games found yet";
+            message: "Nothing launchable was discovered. Add folders under game_folders in settings.toml (next to this app's logs), then choose Rescan library.";
+            badge-text: "EMPTY LIBRARY";
         }
 
-        CapabilityRow {
-            name: "Game detection";
-            detail: "Verified window/process detection method still to be integrated and validated";
-            badge-text: "Planned";
-            badge-kind: 0;
-        }
-        CapabilityRow {
-            name: "Game library & profiles";
-            detail: "Per-game profiles require detection and a local store first";
-            badge-text: "Not implemented";
-            badge-kind: 2;
-        }
-        CapabilityRow {
-            name: "Playtime & sessions";
-            detail: "Requires detection plus persistent history (SQLite roadmap)";
-            badge-text: "Not implemented";
-            badge-kind: 2;
+        if root.game-names.length > 0 : ScrollView {
+            vertical-stretch: 1;
+
+            VerticalLayout {
+                spacing: ThemeTokens.sp-xs;
+
+                for game-name[idx] in root.game-names: GameRow {
+                    game-name: game-name;
+                    game-detail: root.game-details[idx];
+                    launch => { root.launch-game(idx); }
+                }
+            }
         }
 
-        Rectangle { vertical-stretch: 1; }
+        Text {
+            text: "The scan result is cached on disk (game-library.json) so later launches do not rescan everything. Playtime tracking arrives with session detection.";
+            color: ThemeTokens.text-faint;
+            font-size: 11px;
+            wrap: word-wrap;
+        }
     }
 }
 
@@ -1900,6 +1972,12 @@ export component MainWindow inherits Window {
                         width: parent.width;
                         height: parent.height;
                         visible: root.active-page == 2;
+                        game-names: root.game-names;
+                        game-details: root.game-details;
+                        games-count: root.games-count;
+                        games-status: root.games-status;
+                        launch-game(idx) => { root.launch-game(idx); }
+                        rescan-library => { root.rescan-library(); }
                     }
 
                     PerformancePage {
