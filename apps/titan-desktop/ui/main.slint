@@ -1052,7 +1052,7 @@ component GameDetailsPanel inherits Surface {
 
         if root.reasons == "" && !root.manual: Text {
             text: "No requirement data for this game yet. Suggestions appear once Steam data is fetched or specs are entered below.";
-            color: ThemeTokens.text-3;
+            color: ThemeTokens.text-muted;
             font-size: 11px;
             wrap: word-wrap;
         }
@@ -1062,14 +1062,14 @@ component GameDetailsPanel inherits Surface {
 
             Text {
                 text: "Suggested settings (پیشنهاد)";
-                color: ThemeTokens.text-2;
+                color: ThemeTokens.text-secondary;
                 font-size: 11px;
                 font-weight: 600;
             }
 
-            for reason in root.reasons.split("\n"): Text {
-                text: reason;
-                color: ThemeTokens.text-3;
+            Text {
+                text: root.reasons;
+                color: ThemeTokens.text-muted;
                 font-size: 11px;
                 wrap: word-wrap;
             }
@@ -1090,7 +1090,7 @@ component GameDetailsPanel inherits Surface {
 
             Text {
                 text: "Your specs for this game (GB):";
-                color: ThemeTokens.text-2;
+                color: ThemeTokens.text-secondary;
                 font-size: 11px;
                 font-weight: 600;
             }
@@ -1100,7 +1100,7 @@ component GameDetailsPanel inherits Surface {
 
                 Text {
                     text: "Min RAM";
-                    color: ThemeTokens.text-3;
+                    color: ThemeTokens.text-muted;
                     font-size: 11px;
                     width: 52px;
                     height: 28px;
@@ -1115,7 +1115,7 @@ component GameDetailsPanel inherits Surface {
 
                 Text {
                     text: "Min VRAM";
-                    color: ThemeTokens.text-3;
+                    color: ThemeTokens.text-muted;
                     font-size: 11px;
                     width: 56px;
                     height: 28px;
@@ -1130,7 +1130,7 @@ component GameDetailsPanel inherits Surface {
 
                 Text {
                     text: "Rec RAM";
-                    color: ThemeTokens.text-3;
+                    color: ThemeTokens.text-muted;
                     font-size: 11px;
                     width: 56px;
                     height: 28px;
@@ -1145,7 +1145,7 @@ component GameDetailsPanel inherits Surface {
 
                 Text {
                     text: "Rec VRAM";
-                    color: ThemeTokens.text-3;
+                    color: ThemeTokens.text-muted;
                     font-size: 11px;
                     width: 56px;
                     height: 28px;
@@ -1173,7 +1173,7 @@ component GameDetailsPanel inherits Surface {
 
             if root.specs-status != "": Text {
                 text: root.specs-status;
-                color: ThemeTokens.text-3;
+                color: ThemeTokens.text-muted;
                 font-size: 11px;
             }
         }
