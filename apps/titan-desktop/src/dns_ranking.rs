@@ -29,26 +29,55 @@ pub struct Thresholds {
 /// If every query was lost, the mean and jitter are `f64::INFINITY` and the
 /// loss is 100 %, so such a server can never pass.
 pub fn summarize(samples: &[Option<f64>]) -> Option<DnsMetrics> {
-    todo!("ticket 14: summarize({samples:?})")
+    if samples.is_empty() {
+        return None;
+    }
+    let successes: Vec<f64> = samples.iter().flatten().copied().collect();
+    let lost = samples.len() - successes.len();
+    let loss_pct = lost as f64 * 100.0 / samples.len() as f64;
+    if successes.is_empty() {
+        return Some(DnsMetrics {
+            mean_ms: f64::INFINITY,
+            jitter_ms: f64::INFINITY,
+            loss_pct,
+        });
+    }
+    let mean_ms = successes.iter().sum::<f64>() / successes.len() as f64;
+    let jitter_ms = if successes.len() < 2 {
+        0.0
+    } else {
+        let diffs: f64 = successes.windows(2).map(|w| (w[1] - w[0]).abs()).sum();
+        diffs / (successes.len() - 1) as f64
+    };
+    Some(DnsMetrics {
+        mean_ms,
+        jitter_ms,
+        loss_pct,
+    })
 }
 
 /// Weighted score used for ranking. Lower is better.
 pub fn score(metrics: &DnsMetrics) -> f64 {
-    todo!("ticket 14: score({metrics:?})")
+    metrics.mean_ms + 2.0 * metrics.jitter_ms + 5.0 * metrics.loss_pct
 }
 
 /// True when every metric is within its threshold.
 pub fn passes(metrics: &DnsMetrics, thresholds: &Thresholds) -> bool {
-    todo!("ticket 14: passes({metrics:?}, {thresholds:?})")
+    metrics.mean_ms <= thresholds.max_mean_ms
+        && metrics.jitter_ms <= thresholds.max_jitter_ms
+        && metrics.loss_pct <= thresholds.max_loss_pct
 }
 
 /// Keep only passing candidates and order them by ascending score.
 /// Ties are broken by name so the result is deterministic.
 pub fn rank(candidates: &[(String, DnsMetrics)], thresholds: &Thresholds) -> Vec<String> {
-    todo!(
-        "ticket 14: rank({} candidates, {thresholds:?})",
-        candidates.len()
-    )
+    let mut passing: Vec<(f64, &String)> = candidates
+        .iter()
+        .filter(|(_, m)| passes(m, thresholds))
+        .map(|(name, m)| (score(m), name))
+        .collect();
+    passing.sort_by(|a, b| a.0.total_cmp(&b.0).then_with(|| a.1.cmp(b.1)));
+    passing.into_iter().map(|(_, name)| name.clone()).collect()
 }
 
 #[cfg(test)]
