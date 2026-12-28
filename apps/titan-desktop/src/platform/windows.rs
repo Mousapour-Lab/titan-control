@@ -755,7 +755,8 @@ pub fn fetch_text_https(url: &str, timeout_ms: u32) -> Option<String> {
                 }
                 let mut chunk = vec![0u8; available as usize];
                 let mut read: u32 = 0;
-                if WinHttpReadData(request, chunk.as_mut_ptr() as *mut _, available, &mut read) == 0 {
+                if WinHttpReadData(request, chunk.as_mut_ptr() as *mut _, available, &mut read) == 0
+                {
                     break;
                 }
                 chunk.truncate(read as usize);
