@@ -130,6 +130,7 @@ pub fn process_io_total(pid: u32) -> Option<u64> {
 mod windows {
     use super::*;
     use std::collections::HashMap;
+    use std::os::windows::ffi::OsStrExt;
     use windows_sys::Win32::{
         Foundation::{CloseHandle, FILETIME, HANDLE},
         NetworkManagement::IpHelper::{
