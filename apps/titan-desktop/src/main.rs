@@ -5,8 +5,12 @@ mod config;
 // Wired into the runtime by a later ticket; kept compiled and tested now.
 #[allow(dead_code)]
 mod dns_ranking;
+#[allow(dead_code)]
+mod fan;
 mod provider;
 mod providers;
+#[allow(dead_code)]
+mod rgb;
 mod scheduler;
 mod state;
 mod telemetry;
