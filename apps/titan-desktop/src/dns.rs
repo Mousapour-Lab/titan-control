@@ -118,10 +118,7 @@ pub fn candidate_servers(system_dns: &[IpAddr]) -> Vec<DnsServer> {
     let mut servers = default_public_dns();
     for ip in dedup_ip_addresses(system_dns) {
         let address = ip.to_string();
-        if let Some(existing) = servers
-            .iter_mut()
-            .find(|server| server.address == address)
-        {
+        if let Some(existing) = servers.iter_mut().find(|server| server.address == address) {
             existing.is_system = true;
         } else {
             servers.push(DnsServer::new("Current system DNS", address, true));
@@ -259,11 +256,7 @@ pub fn weighted_score(stats: &SampleStats, weights: &ScoreWeights) -> Option<f64
     let score = weights.latency * mean_ms
         + weights.jitter * stats.jitter_ms.unwrap_or(0.0)
         + weights.loss * stats.loss_rate * 1_000.0;
-    if score.is_finite() {
-        Some(score)
-    } else {
-        None
-    }
+    if score.is_finite() { Some(score) } else { None }
 }
 
 /// Knobs for one benchmark run.
@@ -605,12 +598,11 @@ pub fn parse_windows_ipconfig_dns(contents: &str) -> Vec<IpAddr> {
         if in_dns_section {
             let trimmed = line.trim();
             if trimmed.starts_with(':') {
-                if let Some(suffix) = trimmed.split(": ").nth(1).or_else(|| {
-                    trimmed
-                        .split(':')
-                        .nth(1)
-                        .map(|rest| rest.trim())
-                }) {
+                if let Some(suffix) = trimmed
+                    .split(": ")
+                    .nth(1)
+                    .or_else(|| trimmed.split(':').nth(1).map(|rest| rest.trim()))
+                {
                     if let Some(ip) = parse_ip_suffix(suffix) {
                         push_unique_ip(&mut out, ip);
                     }
@@ -760,13 +752,10 @@ fn run_benchmark_once(
     let system_dns = system_dns_servers();
     let servers = candidate_servers(&system_dns);
     let prober = UdpDnsProber::new(config.timeout, config.query_name.clone());
-    let report = benchmark_with_prober_cancellable(
-        &servers,
-        &system_dns,
-        config,
-        cancelled,
-        |server| prober.probe(server),
-    )?;
+    let report =
+        benchmark_with_prober_cancellable(&servers, &system_dns, config, cancelled, |server| {
+            prober.probe(server)
+        })?;
     if cancelled.load(AtomicOrdering::Acquire) {
         return None;
     }
@@ -832,12 +821,7 @@ impl DnsBenchmarkWorker {
 
     pub(crate) fn try_begin_run(&self) -> bool {
         self.running
-            .compare_exchange(
-                false,
-                true,
-                AtomicOrdering::AcqRel,
-                AtomicOrdering::Acquire,
-            )
+            .compare_exchange(false, true, AtomicOrdering::AcqRel, AtomicOrdering::Acquire)
             .is_ok()
     }
 
@@ -864,12 +848,10 @@ impl DnsBenchmarkWorker {
                     run_benchmark_once(&report_path, &config, &cancelled)
                 }));
                 match outcome {
-                    Ok(Some(report)) => {
-                        match latest.lock() {
-                            Ok(mut slot) => *slot = Some(Arc::new(report)),
-                            Err(_) => warn!("DNS report mailbox lock poisoned; result dropped"),
-                        }
-                    }
+                    Ok(Some(report)) => match latest.lock() {
+                        Ok(mut slot) => *slot = Some(Arc::new(report)),
+                        Err(_) => warn!("DNS report mailbox lock poisoned; result dropped"),
+                    },
                     Ok(None) => info!("DNS benchmark cancelled before completion"),
                     Err(_) => warn!("DNS benchmark panicked; keeping any previous report"),
                 }
@@ -951,18 +933,12 @@ mod tests {
         let steady = server("Steady", "8.8.8.8");
         let lossy = server("Lossy", "9.9.9.9");
 
-        let fast_result = evaluate_server(
-            &fast,
-            &ms(&[Some(10.0), Some(12.0), Some(11.0)]),
-            &config,
-        );
+        let fast_result =
+            evaluate_server(&fast, &ms(&[Some(10.0), Some(12.0), Some(11.0)]), &config);
         let steady_result =
             evaluate_server(&steady, &ms(&[Some(20.0), Some(20.0), Some(20.0)]), &config);
-        let lossy_result = evaluate_server(
-            &lossy,
-            &ms(&[Some(5.0), Some(5.0), None, None]),
-            &config,
-        );
+        let lossy_result =
+            evaluate_server(&lossy, &ms(&[Some(5.0), Some(5.0), None, None]), &config);
 
         // fast: 0.6*11 + 0.25*0.8165 = 6.80; steady: 0.6*20 = 12.
         let fast_score = fast_result.score.expect("score");
@@ -1026,7 +1002,8 @@ mod tests {
         );
         assert!(!erratic.accepted);
         assert!(
-            erratic.rejection_reason
+            erratic
+                .rejection_reason
                 .as_deref()
                 .is_some_and(|reason| reason.contains("jitter"))
         );
@@ -1039,10 +1016,12 @@ mod tests {
         let report = benchmark_with_prober(&servers, &[], &config, |_server| None);
         assert!(report.ranked.is_empty());
         assert_eq!(report.rejected.len(), 2);
-        assert!(report
-            .rejected
-            .iter()
-            .all(|result| result.stats.loss_rate == 1.0 && !result.accepted));
+        assert!(
+            report
+                .rejected
+                .iter()
+                .all(|result| result.stats.loss_rate == 1.0 && !result.accepted)
+        );
         assert!(report.current_system_dns.is_empty());
 
         // No servers at all is equally harmless.
@@ -1205,13 +1184,28 @@ Wireless LAN adapter Wi-Fi:\r\n\
         assert!(build_dns_query(1, "bad..name").is_none());
         assert!(build_dns_query(1, "bad name!.com").is_none());
 
-        assert!(is_successful_dns_response(0x1234, &response_packet(0x1234, true, 0, 1)));
+        assert!(is_successful_dns_response(
+            0x1234,
+            &response_packet(0x1234, true, 0, 1)
+        ));
         // Wrong ID, a query (not a response), SERVFAIL-ish RCODE,
         // zero answers and a truncated packet are all failures.
-        assert!(!is_successful_dns_response(0x1234, &response_packet(0x9999, true, 0, 1)));
-        assert!(!is_successful_dns_response(0x1234, &response_packet(0x1234, false, 0, 1)));
-        assert!(!is_successful_dns_response(0x1234, &response_packet(0x1234, true, 3, 0)));
-        assert!(!is_successful_dns_response(0x1234, &response_packet(0x1234, true, 0, 0)));
+        assert!(!is_successful_dns_response(
+            0x1234,
+            &response_packet(0x9999, true, 0, 1)
+        ));
+        assert!(!is_successful_dns_response(
+            0x1234,
+            &response_packet(0x1234, false, 0, 1)
+        ));
+        assert!(!is_successful_dns_response(
+            0x1234,
+            &response_packet(0x1234, true, 3, 0)
+        ));
+        assert!(!is_successful_dns_response(
+            0x1234,
+            &response_packet(0x1234, true, 0, 0)
+        ));
         assert!(!is_successful_dns_response(0x1234, &[0x12, 0x34]));
     }
 
@@ -1227,7 +1221,10 @@ Wireless LAN adapter Wi-Fi:\r\n\
             |_server| Some(Duration::from_millis(8)),
         );
         let text = format_ranking(&report);
-        assert!(text.contains("#1 Current system DNS (192.168.1.1)"), "{text}");
+        assert!(
+            text.contains("#1 Current system DNS (192.168.1.1)"),
+            "{text}"
+        );
         assert!(text.contains("current system"), "{text}");
         assert!(text.contains("8.0 ms avg"), "{text}");
         assert_eq!(
