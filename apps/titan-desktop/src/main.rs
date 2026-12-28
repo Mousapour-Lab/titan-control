@@ -534,7 +534,11 @@ fn main() -> Result<()> {
         // refresh happen here on the UI thread.
         let fetched = {
             let mut req = watcher_requirements.borrow_mut();
-            let taken = req.pending_fetch.lock().ok().and_then(|mut slot| slot.take());
+            let taken = req
+                .pending_fetch
+                .lock()
+                .ok()
+                .and_then(|mut slot| slot.take());
             match taken {
                 Some(entries) => {
                     req.fetch_in_flight = false;
@@ -543,8 +547,7 @@ fn main() -> Result<()> {
                     }
                     let cache_path = req.cache_path.clone();
                     if let Some(path) = &cache_path {
-                        if let Err(error) =
-                            requirements::save_requirements_cache(path, &req.cache)
+                        if let Err(error) = requirements::save_requirements_cache(path, &req.cache)
                         {
                             warn!(%error, "requirements cache could not be saved");
                         }

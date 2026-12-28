@@ -699,7 +699,10 @@ pub fn fetch_text_https(url: &str, timeout_ms: u32) -> Option<String> {
     }
     let host_wide: Vec<u16> = host.encode_utf16().chain(std::iter::once(0)).collect();
     let path_wide: Vec<u16> = path.encode_utf16().chain(std::iter::once(0)).collect();
-    let agent_wide: Vec<u16> = "TITAN Control".encode_utf16().chain(std::iter::once(0)).collect();
+    let agent_wide: Vec<u16> = "TITAN Control"
+        .encode_utf16()
+        .chain(std::iter::once(0))
+        .collect();
 
     // SAFETY: every pointer below references NUL-terminated storage owned
     // by this function for the whole call; handles are closed exactly once.
@@ -732,15 +735,8 @@ pub fn fetch_text_https(url: &str, timeout_ms: u32) -> Option<String> {
                 WinHttpCloseHandle(connect);
                 return None;
             }
-            let sent = WinHttpSendRequest(
-                request,
-                std::ptr::null(),
-                0,
-                std::ptr::null_mut(),
-                0,
-                0,
-                0,
-            );
+            let sent =
+                WinHttpSendRequest(request, std::ptr::null(), 0, std::ptr::null_mut(), 0, 0, 0);
             if sent == 0 {
                 WinHttpCloseHandle(request);
                 WinHttpCloseHandle(connect);

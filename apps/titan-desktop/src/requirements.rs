@@ -205,8 +205,7 @@ pub fn evaluate(
     if hardware.ram_gb.is_none() {
         reasons.push("System RAM could not be detected".to_owned());
     }
-    if hardware.vram_gb.is_none() && (minimum.vram_gb.is_some() || recommended.vram_gb.is_some())
-    {
+    if hardware.vram_gb.is_none() && (minimum.vram_gb.is_some() || recommended.vram_gb.is_some()) {
         reasons.push("GPU memory (VRAM) could not be detected".to_owned());
     }
     if !minimum.cpu.is_empty() {
@@ -238,7 +237,9 @@ pub fn evaluate(
 
     let outcomes = [ram, vram];
     let any_below = outcomes.contains(&DimOutcome::BelowMinimum);
-    let any_known = outcomes.iter().any(|outcome| *outcome != DimOutcome::Unknown);
+    let any_known = outcomes
+        .iter()
+        .any(|outcome| *outcome != DimOutcome::Unknown);
     let any_recommended = [recommended.ram_gb, recommended.vram_gb]
         .iter()
         .any(|value| value.is_some());
@@ -417,9 +418,7 @@ fn extract_gb(text: &str) -> Option<f64> {
         if bytes[index].is_ascii_digit() {
             let start = index;
             while index < bytes.len()
-                && (bytes[index].is_ascii_digit()
-                    || bytes[index] == '.'
-                    || bytes[index] == ',')
+                && (bytes[index].is_ascii_digit() || bytes[index] == '.' || bytes[index] == ',')
             {
                 index += 1;
             }
@@ -523,8 +522,9 @@ pub fn save_requirements_cache(
     let mut temp_name = path.as_os_str().to_owned();
     temp_name.push(format!(".{}.tmp", std::process::id()));
     let temp_path = std::path::PathBuf::from(temp_name);
-    std::fs::write(&temp_path, contents)
-        .map_err(|error| format!("could not write temporary requirements cache {temp_path:?}: {error}"))?;
+    std::fs::write(&temp_path, contents).map_err(|error| {
+        format!("could not write temporary requirements cache {temp_path:?}: {error}")
+    })?;
     std::fs::rename(&temp_path, path)
         .map_err(|error| format!("could not replace requirements cache at {path:?}: {error}"))?;
     Ok(())
@@ -703,7 +703,10 @@ mod tests {
         let report = evaluate(&minimum, &recommended, &hardware(Some(32.0), Some(12.0)));
         assert_eq!(report.level, SuggestionLevel::LikelySmooth);
         let joined = report.reasons.join("\n");
-        assert!(joined.contains("RAM 32 GB meets the recommended 16 GB"), "{joined}");
+        assert!(
+            joined.contains("RAM 32 GB meets the recommended 16 GB"),
+            "{joined}"
+        );
         assert!(joined.contains("i5-12400F"), "{joined}");
         assert!(joined.contains("not auto-compared"), "{joined}");
     }
@@ -715,7 +718,11 @@ mod tests {
     }
 
     fn exe_game() -> GameEntry {
-        GameEntry::from_exe("Other", "C:\\Games\\Other\\other.exe", GameSource::UserFolder)
+        GameEntry::from_exe(
+            "Other",
+            "C:\\Games\\Other\\other.exe",
+            GameSource::UserFolder,
+        )
     }
 
     #[test]
