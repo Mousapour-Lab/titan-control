@@ -8,7 +8,7 @@
 
 use crate::{
     game_library::{Game, normalize_path_key},
-    processes::{ProcessInfo, normalize_exe_name},
+    processes::ProcessInfo,
 };
 use serde::{Deserialize, Serialize};
 use std::{
@@ -466,7 +466,6 @@ mod tests {
         let names: Vec<&str> = matched.iter().map(|(_, name)| name.as_str()).collect();
         assert_eq!(names, vec!["Shooter", "quest"]);
         assert!(match_running_games(&processes[2..], &games).is_empty());
-        let _ = normalize_exe_name("x.exe");
     }
 
     #[test]

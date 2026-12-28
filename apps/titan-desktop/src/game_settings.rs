@@ -623,7 +623,10 @@ fn fetch_http_path(
     );
     stream.write_all(request.as_bytes()).ok()?;
     let mut raw: Vec<u8> = Vec::new();
-    stream.by_ref().take(1_000_000).read_to_end(&mut raw).ok()?;
+    std::io::Read::by_ref(&mut stream)
+        .take(1_000_000)
+        .read_to_end(&mut raw)
+        .ok()?;
     let text = String::from_utf8_lossy(&raw).into_owned();
     let (head, body) = text.split_once("\r\n\r\n")?;
     let status = head.lines().next().unwrap_or_default();
@@ -641,9 +644,9 @@ fn fetch_http_path(
                 .strip_prefix("location:")
                 .map(|value| value.trim().to_owned())
             {
-                if let Some(slash) =
-                    location.find('/', location.find("://").map(|i| i + 3).unwrap_or(0))
-                {
+                let search_from = location.find("://").map(|i| i + 3).unwrap_or(0);
+                if let Some(offset) = location[search_from..].find('/') {
+                    let slash = search_from + offset;
                     return fetch_http_path(host, &location[slash..], timeout, redirects_left - 1);
                 }
             }

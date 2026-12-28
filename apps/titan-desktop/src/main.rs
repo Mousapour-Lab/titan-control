@@ -332,10 +332,10 @@ fn main() -> Result<()> {
     let select_gaming = std::rc::Rc::clone(&gaming_shared);
     ui.on_select_game(move |index| {
         let mut shared = select_gaming.borrow_mut();
-        match shared.games.get(index as usize) {
-            Some(game) => {
+        let name = shared.games.get(index as usize).map(|game| game.name.clone());
+        match name {
+            Some(name) => {
                 shared.selected_game = Some(index as usize);
-                let name = game.name.clone();
                 drop(shared);
                 if let Some(ui) = ui_weak.upgrade() {
                     ui.set_selected_game_name(name.into());
@@ -349,7 +349,7 @@ fn main() -> Result<()> {
     let manual_gaming = std::rc::Rc::clone(&gaming_shared);
     ui.on_save_manual_spec(move |min_ram, rec_ram, min_vram, rec_vram, storage| {
         let (status, refresh) = {
-            let mut shared = manual_gaming.borrow_mut();
+            let shared = manual_gaming.borrow();
             match shared
                 .selected_game
                 .and_then(|index| shared.games.get(index))
