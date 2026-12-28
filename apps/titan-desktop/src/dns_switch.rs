@@ -84,7 +84,8 @@ pub fn decide(state: &mut State, policy: &Policy, limits: &Limits, input: &Input
         return Decision::Stay;
     }
     state.consecutive_bad = state.consecutive_bad.saturating_add(1);
-    if input.now_ms < state.cooldown_until_ms || state.consecutive_bad < policy.bad_samples_required {
+    if input.now_ms < state.cooldown_until_ms || state.consecutive_bad < policy.bad_samples_required
+    {
         return Decision::Stay;
     }
     let best = input
