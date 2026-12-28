@@ -267,7 +267,13 @@ fn requirements_text_to_lines(text: &str) -> Vec<String> {
                 // Block-ish tags become line breaks.
                 let tag: String = chars.by_ref().take_while(|c| *c != '>').collect();
                 let tag_lower = tag.to_lowercase();
-                if tag_lower.starts_with('b') || tag_lower.starts_with('/') {
+                // Only block boundaries become newlines: `<br>` and the
+                // closing list/item tags. Inline closers like
+                // `</strong>` must stay glued (`Memory:</strong> 8 GB`
+                // is one label/value line, not two).
+                if tag_lower.starts_with('b')
+                    || matches!(tag_lower.as_str(), "/li" | "/ul" | "/p")
+                {
                     cleaned.push('\n');
                 }
             }
