@@ -165,8 +165,7 @@ pub fn visible_traffic(
     rates
         .iter()
         .filter(|rate| {
-            !ignored_exe_names.contains(&rate.exe_name)
-                && !game_exe_names.contains(&rate.exe_name)
+            !ignored_exe_names.contains(&rate.exe_name) && !game_exe_names.contains(&rate.exe_name)
         })
         .cloned()
         .collect()
@@ -248,7 +247,14 @@ pub fn parse_owner_pids(buffer: &[u8], stride: usize, pid_offset: usize) -> Vec<
 
 #[cfg(target_os = "windows")]
 fn fetch_owner_table(
-    get_table: unsafe extern "system" fn(*mut std::ffi::c_void, *mut u32, i32, u32, i32, u32) -> u32,
+    get_table: unsafe extern "system" fn(
+        *mut std::ffi::c_void,
+        *mut u32,
+        i32,
+        u32,
+        i32,
+        u32,
+    ) -> u32,
     table_class: i32,
     family: u32,
 ) -> Vec<u8> {
@@ -450,7 +456,10 @@ mod tests {
     fn sampler_baseline_then_rates_then_reset() {
         let mut sampler = TrafficSampler::new();
         let first = sampler.sample(vec![sample(10, "discord.exe", 1_000, 1)], 100.0);
-        assert!(first.is_empty(), "first sample only establishes the baseline");
+        assert!(
+            first.is_empty(),
+            "first sample only establishes the baseline"
+        );
         let second = sampler.sample(vec![sample(10, "discord.exe", 11_000, 1)], 110.0);
         assert_eq!(second[0].bytes_per_sec, 1_000.0);
         sampler.reset();

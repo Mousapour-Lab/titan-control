@@ -127,8 +127,9 @@ fn main() -> Result<()> {
     ));
     let traffic_sampler_state =
         std::rc::Rc::new(std::cell::RefCell::new(netmonitor::TrafficSampler::new()));
-    let traffic_rates_state =
-        std::rc::Rc::new(std::cell::RefCell::new(Vec::<netmonitor::TrafficRate>::new()));
+    let traffic_rates_state = std::rc::Rc::new(std::cell::RefCell::new(Vec::<
+        netmonitor::TrafficRate,
+    >::new()));
     refresh_gaming_ui(
         &ui,
         &games_state.borrow(),
@@ -827,8 +828,7 @@ fn poll_game_sessions(
                 let rates = traffic_sampler.borrow_mut().sample(samples, now_secs);
                 let ignored: std::collections::HashSet<String> =
                     ignored_apps.borrow().iter().cloned().collect();
-                let visible =
-                    netmonitor::visible_traffic(&rates, &ignored, &game_exe_names, true);
+                let visible = netmonitor::visible_traffic(&rates, &ignored, &game_exe_names, true);
                 *traffic_rates.borrow_mut() = visible.clone();
                 (visible, true)
             }
