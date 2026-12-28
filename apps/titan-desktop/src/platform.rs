@@ -88,7 +88,7 @@ mod windows {
             HKEY, HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE, KEY_READ, RegCloseKey, RegEnumKeyExW,
             RegOpenKeyExW, RegQueryValueExW,
         },
-        UI::Shell::ShellExecuteW,
+        UI::Shell::{SHELLEXECUTEINFOW, ShellExecuteExW},
     };
 
     fn wide(value: &str) -> Vec<u16> {
@@ -272,25 +272,19 @@ mod windows {
     fn shell_open_wide(target: &[u16]) -> Result<(), String> {
         let operation = wide("open");
         // SAFETY: all pointers refer to NUL-terminated wide strings that
-        // outlive the call; ShellExecuteW with a null window handle is the
-        // documented shell-open form. A return value <= 32 is an error code.
-        let result = unsafe {
-            ShellExecuteW(
-                std::ptr::null_mut(),
-                operation.as_ptr(),
-                target.as_ptr(),
-                std::ptr::null(),
-                std::ptr::null(),
-                1, // SW_SHOWNORMAL
-            )
-        };
-        if result as isize > 32 {
+        // outlive the call; cbSize is set as required and the remaining
+        // fields are zero (null window handle, no parameters). A false
+        // return means the shell could not open the target.
+        let mut info: SHELLEXECUTEINFOW = unsafe { std::mem::zeroed() };
+        info.cbSize = std::mem::size_of::<SHELLEXECUTEINFOW>() as u32;
+        info.lpVerb = operation.as_ptr();
+        info.lpFile = target.as_ptr();
+        info.nShow = 1; // SW_SHOWNORMAL
+        let ok = unsafe { ShellExecuteExW(&mut info) };
+        if ok != 0 {
             Ok(())
         } else {
-            Err(format!(
-                "ShellExecuteW(open) failed with status {}",
-                result as isize
-            ))
+            Err("ShellExecuteExW(open) failed".to_owned())
         }
     }
 }

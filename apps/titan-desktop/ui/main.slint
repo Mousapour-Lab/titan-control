@@ -998,7 +998,7 @@ component GamingPage inherits Rectangle {
 
         if root.games.length > 0: Flickable {
             preferred-height: 310px;
-            viewport-height: games-list.preferred-height;
+            content-height: games-list.preferred-height;
 
             games-list := VerticalLayout {
                 spacing: ThemeTokens.sp-xs;
