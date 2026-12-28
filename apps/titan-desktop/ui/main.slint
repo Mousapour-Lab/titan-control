@@ -26,6 +26,12 @@ export struct NetworkAppEntry {
     ignored: bool,
 }
 
+export struct NuisanceEntry {
+    name: string,
+    exe-name: string,
+    enabled: bool,
+}
+
 export global ThemeTokens {
     // 0 = Vice City (default) · 1 = Cyberpunk · 2 = Tactical
     in-out property <int> theme-id: 0;
@@ -954,165 +960,274 @@ component GamingPage inherits Rectangle {
     in property <[GameEntry]> games;
     in property <string> gaming-status;
     in property <string> selected-game-name;
+    in property <[NuisanceEntry]> nuisance-apps;
+    in property <bool> auto-close;
+    in property <string> nuisance-candidates;
+    in property <string> gaming-closed;
     callback launch-game(int);
     callback select-game(int);
     callback rescan-games();
     callback add-game-folder(string);
     callback save-manual-spec(string, string, string, string, string);
+    callback toggle-nuisance(string, bool);
+    callback set-auto-close(bool);
+    callback close-candidates();
 
-    VerticalLayout {
+    Flickable {
         x: ThemeTokens.sp-xl;
         y: ThemeTokens.sp-md;
         width: parent.width - 48px;
         height: parent.height - 32px;
-        spacing: ThemeTokens.sp-sm;
+        content-height: gaming-page-layout.preferred-height;
 
-        FeatureHero {
-            title: "Gaming";
-            description: "Games found on this PC are listed below. Launching runs a Steam game through steam://rungameid/<appid> or a standalone executable directly, with its install folder as the working directory.";
-            badge-text: "LOCAL LIBRARY";
-            badge-kind: 1;
-        }
-
-        HorizontalLayout {
+        gaming-page-layout := VerticalLayout {
+            width: parent.width;
             spacing: ThemeTokens.sp-sm;
-            alignment: center;
 
-            SmallButton {
-                label: "Rescan library";
-                clicked => { root.rescan-games(); }
-            }
-
-            folder-edit := LineEdit {
-                placeholder-text: "Folder containing games, e.g. D:\\Games";
-                horizontal-stretch: 1;
-            }
-
-            SmallButton {
-                label: "Add folder";
-                clicked => { root.add-game-folder(folder-edit.text); }
-            }
-        }
-
-        Text {
-            text: root.gaming-status;
-            color: ThemeTokens.text-secondary;
-            font-size: 12px;
-            wrap: word-wrap;
-            overflow: clip;
-        }
-
-        if root.games.length == 0: EmptyState {
-            glyph: "GM";
-            title: "No games found yet";
-            message: "Rescan the library, or add a folder that contains games. Sources: the Steam library, Windows game registrations, the Start menu and your folders.";
-            badge-text: "LIBRARY EMPTY";
-        }
-
-        if root.games.length > 0: Flickable {
-            preferred-height: 310px;
-            content-height: games-list.preferred-height;
-
-            games-list := VerticalLayout {
-                spacing: ThemeTokens.sp-xs;
-                width: parent.width;
-
-                for a-game[index] in root.games: Surface {
-                    preferred-height: 62px;
-                    border-radius: ThemeTokens.radius-sm;
-
-                    HorizontalLayout {
-                        x: ThemeTokens.sp-md;
-                        width: parent.width - 32px;
-                        height: parent.height;
-                        spacing: ThemeTokens.sp-md;
-                        alignment: center;
-
-                        VerticalLayout {
-                            vertical-stretch: 1;
-                            spacing: 2px;
-
-                            Text {
-                                text: a-game.name;
-                                color: ThemeTokens.text;
-                                font-size: 14px;
-                                font-weight: 600;
-                                overflow: elide;
-                            }
-
-                            Text {
-                                text: a-game.source + " · " + a-game.detail;
-                                color: ThemeTokens.text-muted;
-                                font-size: 11px;
-                                overflow: elide;
-                            }
-                        }
-
-                        SmallButton {
-                            label: "Spec…";
-                            clicked => { root.select-game(index); }
-                        }
-
-                        SmallButton {
-                            label: "Launch";
-                            clicked => { root.launch-game(index); }
-                        }
-                    }
-                }
-            }
-        }
-
-        VerticalLayout {
-            spacing: ThemeTokens.sp-xs;
-
-            Text {
-                text: "Manual spec (پیشنهاد) for standalone games — selected: " + root.selected-game-name;
-                color: ThemeTokens.text-secondary;
-                font-size: 12px;
-                overflow: elide;
+            FeatureHero {
+                title: "Gaming";
+                description: "Games found on this PC are listed below. Launching runs a Steam game through steam://rungameid/<appid> or a standalone executable directly, with its install folder as the working directory.";
+                badge-text: "LOCAL LIBRARY";
+                badge-kind: 1;
             }
 
             HorizontalLayout {
-                spacing: ThemeTokens.sp-xs;
+                spacing: ThemeTokens.sp-sm;
                 alignment: center;
 
-                min-ram-edit := LineEdit {
-                    placeholder-text: "Min RAM (GB)";
-                    horizontal-stretch: 1;
-                }
-                rec-ram-edit := LineEdit {
-                    placeholder-text: "Rec RAM (GB)";
-                    horizontal-stretch: 1;
-                }
-                min-vram-edit := LineEdit {
-                    placeholder-text: "Min VRAM (MB)";
-                    horizontal-stretch: 1;
-                }
-                rec-vram-edit := LineEdit {
-                    placeholder-text: "Rec VRAM (MB)";
-                    horizontal-stretch: 1;
-                }
-                storage-edit := LineEdit {
-                    placeholder-text: "Storage (GB)";
-                    horizontal-stretch: 1;
-                }
                 SmallButton {
-                    label: "Save spec";
-                    clicked => {
-                        root.save-manual-spec(min-ram-edit.text, rec-ram-edit.text, min-vram-edit.text, rec-vram-edit.text, storage-edit.text);
+                    label: "Rescan library";
+                    clicked => { root.rescan-games(); }
+                }
+
+                folder-edit := LineEdit {
+                    placeholder-text: "Folder containing games, e.g. D:\\Games";
+                    horizontal-stretch: 1;
+                }
+
+                SmallButton {
+                    label: "Add folder";
+                    clicked => { root.add-game-folder(folder-edit.text); }
+                }
+            }
+
+            Text {
+                text: root.gaming-status;
+                color: ThemeTokens.text-secondary;
+                font-size: 12px;
+                wrap: word-wrap;
+                overflow: clip;
+            }
+
+            if root.games.length == 0: EmptyState {
+                glyph: "GM";
+                title: "No games found yet";
+                message: "Rescan the library, or add a folder that contains games. Sources: the Steam library, Windows game registrations, the Start menu and your folders.";
+                badge-text: "LIBRARY EMPTY";
+            }
+
+            for a-game[index] in root.games: Surface {
+                preferred-height: 62px;
+                border-radius: ThemeTokens.radius-sm;
+
+                HorizontalLayout {
+                    x: ThemeTokens.sp-md;
+                    width: parent.width - 32px;
+                    height: parent.height;
+                    spacing: ThemeTokens.sp-md;
+                    alignment: center;
+
+                    VerticalLayout {
+                        vertical-stretch: 1;
+                        spacing: 2px;
+
+                        Text {
+                            text: a-game.name;
+                            color: ThemeTokens.text;
+                            font-size: 14px;
+                            font-weight: 600;
+                            overflow: elide;
+                        }
+
+                        Text {
+                            text: a-game.source + " · " + a-game.detail;
+                            color: ThemeTokens.text-muted;
+                            font-size: 11px;
+                            overflow: elide;
+                        }
+                    }
+
+                    SmallButton {
+                        label: "Spec…";
+                        clicked => { root.select-game(index); }
+                    }
+
+                    SmallButton {
+                        label: "Launch";
+                        clicked => { root.launch-game(index); }
                     }
                 }
             }
-        }
 
-        Text {
-            text: "The scan result is cached locally and re-used until you rescan. Entries from the registry and common folders are heuristic-filtered; everything in a folder you add is listed.";
-            color: ThemeTokens.text-faint;
-            font-size: 11px;
-            wrap: word-wrap;
-        }
+            VerticalLayout {
+                spacing: ThemeTokens.sp-xs;
 
-        Rectangle { vertical-stretch: 1; }
+                Text {
+                    text: "Manual spec (پیشنهاد) for standalone games — selected: " + root.selected-game-name;
+                    color: ThemeTokens.text-secondary;
+                    font-size: 12px;
+                    overflow: elide;
+                }
+
+                HorizontalLayout {
+                    spacing: ThemeTokens.sp-xs;
+                    alignment: center;
+
+                    min-ram-edit := LineEdit {
+                        placeholder-text: "Min RAM (GB)";
+                        horizontal-stretch: 1;
+                    }
+                    rec-ram-edit := LineEdit {
+                        placeholder-text: "Rec RAM (GB)";
+                        horizontal-stretch: 1;
+                    }
+                    min-vram-edit := LineEdit {
+                        placeholder-text: "Min VRAM (MB)";
+                        horizontal-stretch: 1;
+                    }
+                    rec-vram-edit := LineEdit {
+                        placeholder-text: "Rec VRAM (MB)";
+                        horizontal-stretch: 1;
+                    }
+                    storage-edit := LineEdit {
+                        placeholder-text: "Storage (GB)";
+                        horizontal-stretch: 1;
+                    }
+                    SmallButton {
+                        label: "Save spec";
+                        clicked => {
+                            root.save-manual-spec(min-ram-edit.text, rec-ram-edit.text, min-vram-edit.text, rec-vram-edit.text, storage-edit.text);
+                        }
+                    }
+                }
+            }
+
+            Surface {
+                border-radius: ThemeTokens.radius-sm;
+
+                VerticalLayout {
+                    x: ThemeTokens.sp-lg;
+                    y: ThemeTokens.sp-md;
+                    width: parent.width - 40px;
+                    spacing: ThemeTokens.sp-xs;
+
+                    HorizontalLayout {
+                        spacing: ThemeTokens.sp-sm;
+                        alignment: center;
+
+                        SectionLabel { text: "GAMING MODE — NUISANCE APPS"; }
+                        Rectangle { horizontal-stretch: 1; }
+                        StatusBadge { width: 230px; text: "PROTECTED APPS NEVER CLOSE"; kind: 3; }
+                    }
+
+                    Text {
+                        text: "Browsers, OneDrive, Teams and sync tools are only considered during a game, and only when they cross the CPU (5%) or thread (50) thresholds. System processes, security software, TITAN itself, the game and protected comms apps are never closed.";
+                        color: ThemeTokens.text-muted;
+                        font-size: 11px;
+                        wrap: word-wrap;
+                        overflow: clip;
+                    }
+
+                    for app in root.nuisance-apps: Surface {
+                        preferred-height: 48px;
+                        border-radius: ThemeTokens.radius-sm;
+
+                        HorizontalLayout {
+                            x: ThemeTokens.sp-md;
+                            width: parent.width - 32px;
+                            height: parent.height;
+                            spacing: ThemeTokens.sp-md;
+                            alignment: center;
+
+                            VerticalLayout {
+                                vertical-stretch: 1;
+                                spacing: 2px;
+
+                                Text {
+                                    text: app.name;
+                                    color: ThemeTokens.text;
+                                    font-size: 13px;
+                                    font-weight: 600;
+                                    overflow: elide;
+                                }
+
+                                Text {
+                                    text: app.exe-name;
+                                    color: ThemeTokens.text-muted;
+                                    font-size: 11px;
+                                    overflow: elide;
+                                }
+                            }
+
+                            ToggleSwitch {
+                                checked: app.enabled;
+                                toggled(v) => { root.toggle-nuisance(app.exe-name, v); }
+                            }
+                        }
+                    }
+
+                    SettingRow {
+                        label: "Close automatically";
+                        detail: "Off: candidates below wait for your button press. On: over-threshold apps are closed as soon as they are detected during a game.";
+                        checked: root.auto-close;
+                        toggled(v) => { root.set-auto-close(v); }
+                    }
+
+                    HorizontalLayout {
+                        spacing: ThemeTokens.sp-sm;
+                        alignment: center;
+
+                        SmallButton {
+                            label: "Close listed apps";
+                            width: 150px;
+                            clicked => { root.close-candidates(); }
+                        }
+
+                        Text {
+                            text: "Manual mode: nothing closes until you press this.";
+                            color: ThemeTokens.text-faint;
+                            font-size: 11px;
+                            overflow: elide;
+                        }
+                    }
+
+                    Text {
+                        text: root.nuisance-candidates;
+                        color: ThemeTokens.text-secondary;
+                        font-size: 12px;
+                        wrap: word-wrap;
+                        overflow: clip;
+                    }
+
+                    if root.gaming-closed.length > 0: Text {
+                        text: root.gaming-closed;
+                        color: ThemeTokens.warning;
+                        font-size: 12px;
+                        wrap: word-wrap;
+                        overflow: clip;
+                    }
+                }
+            }
+
+            Text {
+                text: "The scan result is cached locally and re-used until you rescan. Entries from the registry and common folders are heuristic-filtered; everything in a folder you add is listed.";
+                color: ThemeTokens.text-faint;
+                font-size: 11px;
+                wrap: word-wrap;
+            }
+
+            Rectangle { vertical-stretch: 1; }
+        }
     }
 }
 
@@ -1840,6 +1955,10 @@ export component MainWindow inherits Window {
     in-out property <string> selected-game-name: "no game selected";
     in-out property <[NetworkAppEntry]> network-apps;
     in-out property <string> network-status: "The traffic monitor activates while a game is running.";
+    in-out property <[NuisanceEntry]> nuisance-apps;
+    in-out property <bool> auto-close: false;
+    in-out property <string> nuisance-candidates: "Nuisance evaluation happens while a game is running.";
+    in-out property <string> gaming-closed: "";
 
     callback navigate(int);
     callback apply-theme(int);
@@ -1851,6 +1970,9 @@ export component MainWindow inherits Window {
     callback add-game-folder(string);
     callback save-manual-spec(string, string, string, string, string);
     callback toggle-ignore-app(string, bool);
+    callback toggle-nuisance(string, bool);
+    callback set-auto-close(bool);
+    callback close-candidates();
 
     Rectangle {
         width: parent.width;
@@ -2165,11 +2287,18 @@ export component MainWindow inherits Window {
                         games: root.games;
                         gaming-status: root.gaming-status;
                         selected-game-name: root.selected-game-name;
+                        nuisance-apps: root.nuisance-apps;
+                        auto-close: root.auto-close;
+                        nuisance-candidates: root.nuisance-candidates;
+                        gaming-closed: root.gaming-closed;
                         launch-game(index) => { root.launch-game(index); }
                         select-game(index) => { root.select-game(index); }
                         rescan-games() => { root.rescan-games(); }
                         add-game-folder(folder) => { root.add-game-folder(folder); }
                         save-manual-spec(a, b, c, d, e) => { root.save-manual-spec(a, b, c, d, e); }
+                        toggle-nuisance(exe, enabled) => { root.toggle-nuisance(exe, enabled); }
+                        set-auto-close(enabled) => { root.set-auto-close(enabled); }
+                        close-candidates() => { root.close-candidates(); }
                     }
 
                     PerformancePage {

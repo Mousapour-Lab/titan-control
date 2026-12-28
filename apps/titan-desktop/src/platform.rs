@@ -112,6 +112,20 @@ pub fn tcp_connection_counts() -> HashMap<u32, u32> {
     }
 }
 
+/// Terminates a process (ticket 18). Callers must apply the gaming-mode
+/// safety policy first; this is the raw guarded OS call only.
+pub fn terminate_process(pid: u32) -> bool {
+    #[cfg(target_os = "windows")]
+    {
+        windows::terminate_process(pid)
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        let _ = pid;
+        false
+    }
+}
+
 /// Total read+write bytes a process has transferred (IO counters), used
 /// for approximate per-app traffic rates. `None` when unavailable.
 pub fn process_io_total(pid: u32) -> Option<u64> {
@@ -147,7 +161,8 @@ mod windows {
             },
             Threading::{
                 GetProcessIoCounters, GetProcessTimes, IO_COUNTERS, OpenProcess,
-                PROCESS_QUERY_INFORMATION, PROCESS_VM_READ, QueryFullProcessImageNameW,
+                PROCESS_QUERY_INFORMATION, PROCESS_TERMINATE, PROCESS_VM_READ,
+                QueryFullProcessImageNameW, TerminateProcess,
             },
         },
         UI::Shell::{SHELLEXECUTEINFOW, ShellExecuteExW},
@@ -319,6 +334,24 @@ mod windows {
                 *counts.entry(pid).or_insert(0) += 1;
             }
         }
+    }
+
+    pub(super) fn terminate_process(pid: u32) -> bool {
+        if pid <= 4 {
+            return false;
+        }
+        // SAFETY: the handle is closed on every path below.
+        let handle: HANDLE = unsafe { OpenProcess(PROCESS_TERMINATE, 0, pid) };
+        if handle.is_null() {
+            return false;
+        }
+        // SAFETY: handle is a live process handle with PROCESS_TERMINATE.
+        let ok = unsafe { TerminateProcess(handle, 1) };
+        // SAFETY: handle came from OpenProcess above and is closed once.
+        unsafe {
+            let _ = CloseHandle(handle);
+        }
+        ok != 0
     }
 
     pub(super) fn process_io_total(pid: u32) -> Option<u64> {

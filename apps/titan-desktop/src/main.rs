@@ -3,6 +3,7 @@
 mod config;
 mod game_library;
 mod game_settings;
+mod gaming_mode;
 mod network_monitor;
 mod platform;
 mod playtime;
@@ -124,6 +125,26 @@ fn main() -> Result<()> {
         network_samples: Vec::new(),
         prev_io: std::collections::HashMap::new(),
         game_app_keys: std::collections::HashSet::new(),
+        nuisance_enabled: gaming_mode::effective_enabled(
+            &config
+                .nuisance_disabled_apps
+                .iter()
+                .map(|name| processes::normalize_exe_name(name))
+                .collect(),
+        ),
+        protected_comms: gaming_mode::effective_protected(
+            &config
+                .protected_comms_apps
+                .iter()
+                .map(|name| processes::normalize_exe_name(name))
+                .collect(),
+        ),
+        auto_close: config.nuisance_auto_close,
+        prev_cpu: std::collections::HashMap::new(),
+        candidates: Vec::new(),
+        closed_this_session: Vec::new(),
+        self_pid: self_identity().0,
+        self_exe: self_identity().1,
     }));
     if !gaming_shared.borrow().games.is_empty() {
         spawn_requirements_refresh(
@@ -150,6 +171,7 @@ fn main() -> Result<()> {
     {
         let shared = gaming_shared.borrow();
         apply_games_to_ui(&ui, &shared);
+        apply_nuisance_to_ui(&ui, &shared);
         if shared.scanned {
             ui.set_gaming_status(
                 format!(
@@ -500,6 +522,108 @@ fn main() -> Result<()> {
         }
     });
 
+    // Gaming-mode controls (ticket 18): per-app toggles, auto-close opt-in
+    // and the manual close button. All persisted via the shared config.
+    let ui_weak = ui.as_weak();
+    let nuisance_gaming = std::rc::Rc::clone(&gaming_shared);
+    let nuisance_config = std::rc::Rc::clone(&shared_config);
+    let nuisance_config_path = config_path.clone();
+    ui.on_toggle_nuisance(move |exe_name, enabled| {
+        let key = processes::normalize_exe_name(&exe_name);
+        let disabled: Vec<String> = {
+            let mut shared = nuisance_gaming.borrow_mut();
+            if enabled {
+                shared.nuisance_enabled.insert(key.clone());
+            } else {
+                shared.nuisance_enabled.remove(&key);
+            }
+            let mut values: Vec<String> = gaming_mode::DEFAULT_NUISANCE
+                .iter()
+                .map(|app| app.exe_name.to_owned())
+                .filter(|exe| !shared.nuisance_enabled.contains(exe))
+                .collect();
+            values.sort();
+            values
+        };
+        let saved = {
+            let mut current = nuisance_config.borrow_mut();
+            current.nuisance_disabled_apps = disabled;
+            current.save_to(&nuisance_config_path)
+        };
+        if let Err(error) = saved {
+            warn!(%error, "nuisance toggles could not be persisted");
+        }
+        if let Some(ui) = ui_weak.upgrade() {
+            apply_nuisance_to_ui(&ui, &nuisance_gaming.borrow());
+        }
+    });
+
+    let ui_weak = ui.as_weak();
+    let auto_gaming = std::rc::Rc::clone(&gaming_shared);
+    let auto_config = std::rc::Rc::clone(&shared_config);
+    let auto_config_path = config_path.clone();
+    ui.on_set_auto_close(move |enabled| {
+        auto_gaming.borrow_mut().auto_close = enabled;
+        let saved = {
+            let mut current = auto_config.borrow_mut();
+            current.nuisance_auto_close = enabled;
+            current.save_to(&auto_config_path)
+        };
+        if let Err(error) = saved {
+            warn!(%error, "auto-close preference could not be persisted");
+        }
+        if let Some(ui) = ui_weak.upgrade() {
+            apply_nuisance_to_ui(&ui, &auto_gaming.borrow());
+        }
+    });
+
+    let ui_weak = ui.as_weak();
+    let close_gaming = std::rc::Rc::clone(&gaming_shared);
+    ui.on_close_candidates(move || {
+        let (closed_count, failed_count) = {
+            let mut shared = close_gaming.borrow_mut();
+            let candidates = std::mem::take(&mut shared.candidates);
+            let mut closed_lines: Vec<String> = Vec::new();
+            let mut failed: Vec<gaming_mode::CloseCandidate> = Vec::new();
+            for candidate in &candidates {
+                // The button press is the manual confirmation (R3).
+                if gaming_mode::close_decision(shared.auto_close, true)
+                    && platform::terminate_process(candidate.pid)
+                {
+                    closed_lines.push(format!(
+                        "{} ({}) — {}",
+                        candidate.display_name,
+                        candidate.exe_name,
+                        candidate.reasons.join("; ")
+                    ));
+                    info!(
+                        exe = %candidate.exe_name,
+                        pid = candidate.pid,
+                        "closed nuisance app (manual confirmation)"
+                    );
+                } else {
+                    failed.push(candidate.clone());
+                }
+            }
+            let closed_count = closed_lines.len();
+            let failed_count = failed.len();
+            shared.closed_this_session.extend(closed_lines);
+            shared.candidates = failed;
+            (closed_count, failed_count)
+        };
+        let status = if closed_count == 0 && failed_count == 0 {
+            "No candidates are listed right now.".to_owned()
+        } else if failed_count == 0 {
+            format!("Closed {closed_count} app(s).")
+        } else {
+            format!("Closed {closed_count} app(s); {failed_count} could not be closed.")
+        };
+        if let Some(ui) = ui_weak.upgrade() {
+            apply_nuisance_to_ui(&ui, &close_gaming.borrow());
+            ui.set_gaming_status(status.into());
+        }
+    });
+
     let (latest_snapshot, worker) = SamplingWorker::start(SamplingMode::Normal)
         .context("failed to start bounded telemetry worker")?;
     // Shared with the UI timer so play-time polls can switch the sampling
@@ -695,6 +819,14 @@ struct GamingShared {
     network_samples: Vec<network_monitor::AppTrafficSample>,
     prev_io: std::collections::HashMap<u32, (u64, u64)>,
     game_app_keys: std::collections::HashSet<String>,
+    nuisance_enabled: std::collections::HashSet<String>,
+    protected_comms: std::collections::HashSet<String>,
+    auto_close: bool,
+    prev_cpu: std::collections::HashMap<u32, (f64, u64)>,
+    candidates: Vec<gaming_mode::CloseCandidate>,
+    closed_this_session: Vec<String>,
+    self_pid: u32,
+    self_exe: String,
 }
 
 impl GamingShared {
@@ -968,6 +1100,73 @@ fn poll_playtime(
         } else if !shared.network_samples.is_empty() {
             shared.network_samples.clear();
         }
+        // Gaming mode (ticket 18): per-process CPU percentages from the
+        // previous poll, then candidate evaluation while a game runs.
+        let session_started = now_active && !*was_gaming_active;
+        if session_started {
+            shared.closed_this_session.clear();
+        }
+        let mut cpu_percents: std::collections::HashMap<u32, f64> = std::collections::HashMap::new();
+        for process in &processes {
+            let percent = match shared.prev_cpu.get(&process.pid) {
+                Some(&(previous_secs, previous_at)) => processes::cpu_percent_between(
+                    previous_secs,
+                    process.cpu_time_secs,
+                    now.saturating_sub(previous_at) as f64,
+                ),
+                None => 0.0,
+            };
+            cpu_percents.insert(process.pid, percent);
+        }
+        shared.prev_cpu = processes
+            .iter()
+            .map(|process| (process.pid, (process.cpu_time_secs, now)))
+            .collect();
+        if now_active {
+            let candidates = gaming_mode::evaluate_candidates(
+                &processes,
+                &cpu_percents,
+                &shared.nuisance_enabled,
+                &shared.protected_comms,
+                shared.self_pid,
+                &shared.self_exe,
+                &shared.game_app_keys,
+            );
+            shared.candidates = candidates;
+            if gaming_mode::close_decision(shared.auto_close, false) {
+                let current = shared.candidates.clone();
+                let mut terminated: Vec<u32> = Vec::new();
+                let mut closed_lines: Vec<String> = Vec::new();
+                for candidate in &current {
+                    if platform::terminate_process(candidate.pid) {
+                        terminated.push(candidate.pid);
+                        closed_lines.push(format!(
+                            "{} ({}) — {}",
+                            candidate.display_name,
+                            candidate.exe_name,
+                            candidate.reasons.join("; ")
+                        ));
+                        info!(
+                            exe = %candidate.exe_name,
+                            pid = candidate.pid,
+                            "auto-closed nuisance app during game"
+                        );
+                    } else {
+                        warn!(
+                            exe = %candidate.exe_name,
+                            pid = candidate.pid,
+                            "nuisance app could not be closed"
+                        );
+                    }
+                }
+                shared.closed_this_session.extend(closed_lines);
+                shared
+                    .candidates
+                    .retain(|candidate| !terminated.contains(&candidate.pid));
+            }
+        } else {
+            shared.candidates.clear();
+        }
         let gaming_changed = now_active != *was_gaming_active;
         *was_gaming_active = now_active;
         (changed, active_info, gaming_changed, now_active)
@@ -990,12 +1189,78 @@ fn poll_playtime(
             set_active_game_ui(&ui, active_info);
         }
     }
-    // Traffic rows change every poll while gaming (ticket 15).
+    // Traffic rows and nuisance candidates change every poll while gaming
+    // (tickets 15 and 18).
     if now_active || gaming_changed {
         if let Some(ui) = ui_weak.upgrade() {
             apply_network_to_ui(&ui, &shared.borrow());
+            apply_nuisance_to_ui(&ui, &shared.borrow());
         }
     }
+}
+
+fn self_identity() -> (u32, String) {
+    let exe_name = std::env::current_exe()
+        .ok()
+        .and_then(|path| path.file_name().map(|name| name.to_string_lossy().into_owned()))
+        .unwrap_or_default();
+    (std::process::id(), exe_name)
+}
+
+/// Rebuilds the gaming-mode nuisance section (ticket 18): per-app toggles,
+/// the current candidate list with reasons, and the closed-this-session
+/// record. Closed apps are listed, never reopened automatically (R5).
+fn apply_nuisance_to_ui(ui: &MainWindow, shared: &GamingShared) {
+    let entries: Vec<NuisanceEntry> = gaming_mode::DEFAULT_NUISANCE
+        .iter()
+        .map(|app| NuisanceEntry {
+            name: app.display_name.into(),
+            exe_name: app.exe_name.into(),
+            enabled: shared.nuisance_enabled.contains(app.exe_name),
+        })
+        .collect();
+    ui.set_nuisance_apps(ModelRc::new(VecModel::from(entries)));
+    ui.set_auto_close(shared.auto_close);
+
+    let gaming_active = shared.tracker.active_session().is_some();
+    let candidates_text = if !gaming_active {
+        if shared.closed_this_session.is_empty() {
+            "Nuisance evaluation happens while a game is running.".to_owned()
+        } else {
+            "No game is running. Apps closed during the last session are listed below."
+                .to_owned()
+        }
+    } else if shared.candidates.is_empty() {
+        "No enabled nuisance app is over the CPU 5% / 50-thread thresholds right now."
+            .to_owned()
+    } else {
+        let mut text = format!(
+            "Candidates ({}):",
+            shared.candidates.len()
+        );
+        for candidate in &shared.candidates {
+            text.push_str(&format!(
+                "\n• {} ({}, pid {}) — {}",
+                candidate.display_name,
+                candidate.exe_name,
+                candidate.pid,
+                candidate.reasons.join("; ")
+            ));
+        }
+        text
+    };
+    ui.set_nuisance_candidates(candidates_text.into());
+
+    let closed_text = if shared.closed_this_session.is_empty() {
+        String::new()
+    } else {
+        let mut text = "Closed this session — not reopened automatically:".to_owned();
+        for line in &shared.closed_this_session {
+            text.push_str(&format!("\n• {line}"));
+        }
+        text
+    };
+    ui.set_gaming_closed(closed_text.into());
 }
 
 /// Rebuilds the Network page traffic list (ticket 15 R1/R2): visible apps

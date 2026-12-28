@@ -757,7 +757,7 @@ impl LibrarySnapshot {
             PathBuf::from(name)
         };
         fs::write(&temp, text)?;
-        fs::rename(&temp, path)
+        crate::config::rename_with_retry(&temp, path)
     }
 }
 

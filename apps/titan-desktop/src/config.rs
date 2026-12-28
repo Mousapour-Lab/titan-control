@@ -22,6 +22,14 @@ pub struct AppConfig {
     /// Normalized executable names the user hides from the in-game network
     /// monitor (ticket 15). Missing key means none ignored.
     pub network_ignored_apps: Vec<String>,
+    /// Default nuisance apps the user switched off (ticket 18). Missing key
+    /// means every default app is enabled.
+    pub nuisance_disabled_apps: Vec<String>,
+    /// Close over-threshold nuisance apps automatically during a game
+    /// (ticket 18). Default false: candidates are listed for confirmation.
+    pub nuisance_auto_close: bool,
+    /// Extra communication apps that must never be closed (ticket 18).
+    pub protected_comms_apps: Vec<String>,
 }
 
 impl Default for AppConfig {
@@ -33,6 +41,9 @@ impl Default for AppConfig {
             theme: ThemeId::default().as_str().to_owned(),
             game_folders: Vec::new(),
             network_ignored_apps: Vec::new(),
+            nuisance_disabled_apps: Vec::new(),
+            nuisance_auto_close: false,
+            protected_comms_apps: Vec::new(),
         }
     }
 }
@@ -83,7 +94,7 @@ impl AppConfig {
         let temp_path = temporary_path(path);
         fs::write(&temp_path, contents)
             .with_context(|| format!("could not write temporary config {}", temp_path.display()))?;
-        fs::rename(&temp_path, path)
+        rename_with_retry(&temp_path, path)
             .with_context(|| format!("could not replace config at {}", path.display()))?;
         Ok(())
     }
@@ -115,6 +126,21 @@ impl AppConfig {
         }
         Ok(())
     }
+}
+
+/// Atomic-replace rename with a short retry: on Windows a just-written
+/// temp file can be momentarily locked by antivirus scanning, which makes
+/// the first rename fail with Access Denied. Shared by all local stores.
+pub(crate) fn rename_with_retry(temp_path: &Path, path: &Path) -> std::io::Result<()> {
+    let mut last_error: Option<std::io::Error> = None;
+    for _ in 0..3 {
+        match fs::rename(temp_path, path) {
+            Ok(()) => return Ok(()),
+            Err(error) => last_error = Some(error),
+        }
+        std::thread::sleep(std::time::Duration::from_millis(30));
+    }
+    Err(last_error.expect("retry loop runs at least once"))
 }
 
 fn temporary_path(path: &Path) -> PathBuf {
@@ -157,6 +183,9 @@ mod tests {
             theme: "tactical".to_owned(),
             game_folders: vec![r"D:\Games".to_owned()],
             network_ignored_apps: vec!["discord.exe".to_owned()],
+            nuisance_disabled_apps: vec!["brave.exe".to_owned()],
+            nuisance_auto_close: true,
+            protected_comms_apps: vec!["signal.exe".to_owned()],
         };
         config.save_to(&path).expect("config should save");
         assert_eq!(
