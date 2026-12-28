@@ -32,10 +32,15 @@ pub struct HardwareProfile {
 
 fn numeric_reading(snapshot: &TelemetrySnapshot, sensor_id: &str) -> Option<f64> {
     let reading = snapshot.reading(sensor_id)?;
-    if !matches!(reading.status, ReadingStatus::Valid | ReadingStatus::Stale(_)) {
+    if !matches!(
+        reading.status,
+        ReadingStatus::Valid | ReadingStatus::Stale(_)
+    ) {
         return None;
     }
-    reading.value.filter(|value| value.is_finite() && *value > 0.0)
+    reading
+        .value
+        .filter(|value| value.is_finite() && *value > 0.0)
 }
 
 const GIB: f64 = 1_073_741_824.0;
@@ -49,10 +54,9 @@ pub fn hardware_profile(snapshot: &TelemetrySnapshot) -> HardwareProfile {
         .iter()
         .find(|device| device.class == DeviceClass::Cpu && device.status == DeviceStatus::Available)
         .map(|device| device.name.clone());
-    let gpu = snapshot
-        .devices
-        .iter()
-        .find(|device| device.class == DeviceClass::Gpu && device.status == DeviceStatus::Available);
+    let gpu = snapshot.devices.iter().find(|device| {
+        device.class == DeviceClass::Gpu && device.status == DeviceStatus::Available
+    });
     let vram_bytes = snapshot
         .readings
         .iter()
@@ -60,8 +64,13 @@ pub fn hardware_profile(snapshot: &TelemetrySnapshot) -> HardwareProfile {
             reading.device_id.starts_with("gpu:") && reading.display_name == "GPU memory total"
         })
         .and_then(|reading| {
-            if matches!(reading.status, ReadingStatus::Valid | ReadingStatus::Stale(_)) {
-                reading.value.filter(|value| value.is_finite() && *value > 0.0)
+            if matches!(
+                reading.status,
+                ReadingStatus::Valid | ReadingStatus::Stale(_)
+            ) {
+                reading
+                    .value
+                    .filter(|value| value.is_finite() && *value > 0.0)
             } else {
                 None
             }
@@ -135,7 +144,11 @@ fn scan_gb_value(text: &str, allow_bare: bool) -> Option<f64> {
                 }
                 index += 1;
             }
-            let Ok(number) = chars[start..index].iter().collect::<String>().parse::<f64>() else {
+            let Ok(number) = chars[start..index]
+                .iter()
+                .collect::<String>()
+                .parse::<f64>()
+            else {
                 continue;
             };
             let mut unit = String::new();
@@ -311,8 +324,7 @@ pub fn gpu_tier_score(name: &str) -> Option<i32> {
         || lower.contains("uhd graphics")
         || lower.contains("intel hd")
         || lower.contains("radeon graphics")
-        || lower.contains("vega")
-        && lower.contains("integrated");
+        || lower.contains("vega") && lower.contains("integrated");
     if integrated {
         return Some(50_000 + model.unwrap_or(0));
     }
@@ -383,7 +395,11 @@ enum DimVerdict {
     Unknown,
 }
 
-fn compare_numeric(hardware: Option<f64>, minimum: Option<f64>, recommended: Option<f64>) -> DimVerdict {
+fn compare_numeric(
+    hardware: Option<f64>,
+    minimum: Option<f64>,
+    recommended: Option<f64>,
+) -> DimVerdict {
     let (Some(hw), Some(min)) = (hardware, minimum) else {
         return DimVerdict::Unknown;
     };
@@ -547,8 +563,8 @@ pub fn load_manual_specs(path: &Path) -> ManualSpecStore {
 }
 
 pub fn save_manual_specs(path: &Path, specs: &ManualSpecStore) -> Result<(), String> {
-    let content = serde_json::to_string_pretty(specs)
-        .map_err(|e| format!("serialize manual specs: {e}"))?;
+    let content =
+        serde_json::to_string_pretty(specs).map_err(|e| format!("serialize manual specs: {e}"))?;
     write_json_atomic(path, &content)
 }
 
@@ -790,18 +806,20 @@ mod tests {
         assert_eq!(req.recommended.ram_gb, Some(16.0));
         assert_eq!(req.minimum.storage_gb, Some(85.0));
         assert_eq!(req.recommended.vram_gb, Some(6.0));
-        assert!(req
-            .minimum
-            .cpu
-            .as_deref()
-            .unwrap_or_default()
-            .contains("i5 750"));
-        assert!(req
-            .recommended
-            .gpu
-            .as_deref()
-            .unwrap_or_default()
-            .contains("GTX 1060"));
+        assert!(
+            req.minimum
+                .cpu
+                .as_deref()
+                .unwrap_or_default()
+                .contains("i5 750")
+        );
+        assert!(
+            req.recommended
+                .gpu
+                .as_deref()
+                .unwrap_or_default()
+                .contains("GTX 1060")
+        );
     }
 
     #[test]
@@ -827,8 +845,12 @@ mod tests {
         assert!(cpu_tier_score("Intel Core i7-12700K") > cpu_tier_score("Intel Core i5-12400"));
         assert!(cpu_tier_score("Intel Core i5-12400") > cpu_tier_score("Intel Core i3-12100"));
         assert!(cpu_tier_score("AMD Ryzen 7 7800X3D") > cpu_tier_score("AMD Ryzen 5 5600"));
-        assert!(gpu_tier_score("NVIDIA GeForce RTX 4070") > gpu_tier_score("NVIDIA GeForce GTX 1060"));
-        assert!(gpu_tier_score("NVIDIA GeForce GTX 1060") > gpu_tier_score("NVIDIA GeForce GT 1030"));
+        assert!(
+            gpu_tier_score("NVIDIA GeForce RTX 4070") > gpu_tier_score("NVIDIA GeForce GTX 1060")
+        );
+        assert!(
+            gpu_tier_score("NVIDIA GeForce GTX 1060") > gpu_tier_score("NVIDIA GeForce GT 1030")
+        );
         assert!(gpu_tier_score("AMD Radeon RX 6700 XT") > gpu_tier_score("AMD Radeon RX 580"));
         assert_eq!(cpu_tier_score("Mystery Chip 9000"), None);
         assert_eq!(gpu_tier_score("Mystery GPU 1234"), None);
@@ -838,7 +860,12 @@ mod tests {
     fn verdict_boundary_table() {
         let req = fixture_requirements();
         // Everything at/above recommended -> likely smooth.
-        let strong = profile("Intel Core i7-13700K", 32.0, "NVIDIA GeForce RTX 4070", 12.0);
+        let strong = profile(
+            "Intel Core i7-13700K",
+            32.0,
+            "NVIDIA GeForce RTX 4070",
+            12.0,
+        );
         assert_eq!(suggest(&strong, &req), Suggestion::LikelySmooth);
         // Exactly at recommended boundaries -> still smooth.
         let at_rec = profile("Intel Core i7 7700K", 16.0, "NVIDIA GeForce GTX 1060", 6.0);
@@ -912,7 +939,8 @@ mod tests {
                 requirements: fixture_requirements(),
             },
         );
-        let got = requirements_for_steam(730, &offline, &mut cache, 100_000 + REQUIREMENTS_TTL_SECS);
+        let got =
+            requirements_for_steam(730, &offline, &mut cache, 100_000 + REQUIREMENTS_TTL_SECS);
         assert_eq!(got.map(|r| r.minimum.ram_gb), Some(Some(8.0)));
     }
 

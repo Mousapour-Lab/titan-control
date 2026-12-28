@@ -97,8 +97,9 @@ fn main() -> Result<()> {
     // Suggestion inputs (ticket 05): hardware profile starts unknown and
     // is filled from the first telemetry snapshot; Steam requirements and
     // manual specs load from their local caches.
-    let hardware_state =
-        std::rc::Rc::new(std::cell::RefCell::new(recommend::HardwareProfile::default()));
+    let hardware_state = std::rc::Rc::new(std::cell::RefCell::new(
+        recommend::HardwareProfile::default(),
+    ));
     let requirements_cache_file = recommend::requirements_cache_path();
     let requirements_cache_state = std::rc::Rc::new(std::cell::RefCell::new(
         requirements_cache_file
@@ -299,8 +300,7 @@ fn main() -> Result<()> {
         if let Some(ui) = ui_weak.upgrade() {
             let games = check_games.borrow();
             let tracker = check_sessions.borrow();
-            let extras =
-                collect_gaming_extras(&check_hardware, &check_requirements, &check_manual);
+            let extras = collect_gaming_extras(&check_hardware, &check_requirements, &check_manual);
             refresh_gaming_ui(
                 &ui,
                 &games,
@@ -333,7 +333,9 @@ fn main() -> Result<()> {
         };
         let status = match key {
             None => {
-                format!("Manual spec: no library game named '{trimmed_name}' — copy its exact name.")
+                format!(
+                    "Manual spec: no library game named '{trimmed_name}' — copy its exact name."
+                )
             }
             Some(key) => {
                 let non_empty = |value: String| {
@@ -724,8 +726,7 @@ fn poll_game_sessions(
             let status = ui.get_games_status().to_string();
             let games = games_state.borrow();
             let tracker = sessions_state.borrow();
-            let extras =
-                collect_gaming_extras(hardware_state, requirements_cache, manual_specs);
+            let extras = collect_gaming_extras(hardware_state, requirements_cache, manual_specs);
             refresh_gaming_ui(&ui, &games, &tracker, &extras, &status);
         }
         let tracker = sessions_state.borrow();
