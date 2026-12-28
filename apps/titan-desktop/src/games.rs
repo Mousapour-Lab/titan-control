@@ -457,27 +457,23 @@ fn execute_launch_plan(plan: &LaunchPlan) -> Result<(), String> {
 
 #[cfg(target_os = "windows")]
 fn shell_open(target: &str) -> Result<(), String> {
-    use std::ffi::c_void;
-    use windows_sys::Win32::UI::Shell::ShellExecuteW;
+    use windows_sys::Win32::UI::Shell::{SHELLEXECUTEINFOW, ShellExecuteExW};
     let operation: Vec<u16> = "open".encode_utf16().chain([0]).collect();
     let file: Vec<u16> = target.encode_utf16().chain([0]).collect();
+    // SAFETY: the info struct is zero-initialized first; every pointer we
+    // set stays valid for the duration of the call.
+    let mut info: SHELLEXECUTEINFOW = unsafe { std::mem::zeroed() };
+    info.cbSize = std::mem::size_of::<SHELLEXECUTEINFOW>() as u32;
+    info.lpVerb = operation.as_ptr();
+    info.lpFile = file.as_ptr();
     // SW_SHOWNORMAL = 1.
-    let result = unsafe {
-        ShellExecuteW(
-            std::ptr::null_mut::<c_void>(),
-            operation.as_ptr(),
-            file.as_ptr(),
-            std::ptr::null(),
-            std::ptr::null(),
-            1,
-        )
-    };
-    if result as isize > 32 {
+    info.nShow = 1;
+    let result = unsafe { ShellExecuteExW(&mut info) };
+    if result != 0 {
         Ok(())
     } else {
         Err(format!(
-            "shell could not open {target} (ShellExecuteW result {})",
-            result as isize
+            "shell could not open {target} (ShellExecuteExW failed)"
         ))
     }
 }
@@ -886,7 +882,10 @@ fn wide_null(text: &str) -> Vec<u16> {
 }
 
 #[cfg(target_os = "windows")]
-fn reg_open(root: isize, subkey: &str) -> Option<windows_sys::Win32::Foundation::HANDLE> {
+fn reg_open(
+    root: windows_sys::Win32::System::Registry::HKEY,
+    subkey: &str,
+) -> Option<windows_sys::Win32::Foundation::HANDLE> {
     use windows_sys::Win32::System::Registry::{KEY_READ, RegOpenKeyExW};
     let mut handle: windows_sys::Win32::Foundation::HANDLE = std::ptr::null_mut();
     let subkey_wide = wide_null(subkey);
@@ -894,7 +893,7 @@ fn reg_open(root: isize, subkey: &str) -> Option<windows_sys::Win32::Foundation:
     // used while open and always closed by the caller helpers below.
     let status = unsafe {
         RegOpenKeyExW(
-            root as windows_sys::Win32::Foundation::HANDLE,
+            root,
             subkey_wide.as_ptr(),
             0,
             KEY_READ,
@@ -905,7 +904,11 @@ fn reg_open(root: isize, subkey: &str) -> Option<windows_sys::Win32::Foundation:
 }
 
 #[cfg(target_os = "windows")]
-fn reg_read_string_value(root: isize, subkey: &str, value_name: &str) -> Option<String> {
+fn reg_read_string_value(
+    root: windows_sys::Win32::System::Registry::HKEY,
+    subkey: &str,
+    value_name: &str,
+) -> Option<String> {
     use windows_sys::Win32::System::Registry::{RegCloseKey, RegQueryValueExW};
     let handle = reg_open(root, subkey)?;
     let result = (|| {
@@ -947,11 +950,7 @@ fn reg_read_string_value(root: isize, subkey: &str, value_name: &str) -> Option<
 #[cfg(target_os = "windows")]
 fn windows_steam_path() -> Option<String> {
     use windows_sys::Win32::System::Registry::HKEY_CURRENT_USER;
-    reg_read_string_value(
-        HKEY_CURRENT_USER as isize,
-        "Software\\Valve\\Steam",
-        "SteamPath",
-    )
+    reg_read_string_value(HKEY_CURRENT_USER, "Software\\Valve\\Steam", "SteamPath")
 }
 
 #[cfg(target_os = "windows")]
@@ -959,25 +958,24 @@ fn scan_uninstall_registry() -> Vec<GameEntry> {
     use windows_sys::Win32::System::Registry::{
         HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE, RegCloseKey, RegEnumKeyExW,
     };
-    const UNINSTALL_PATHS: &[(isize, &str, bool)] = &[
+    // Built at runtime (not const): HKEY values are pointers and cannot be
+    // cast to integers in const contexts.
+    let uninstall_paths: [(windows_sys::Win32::System::Registry::HKEY, &str); 3] = [
         (
-            HKEY_LOCAL_MACHINE as isize,
+            HKEY_LOCAL_MACHINE,
             "SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Uninstall",
-            false,
         ),
         (
-            HKEY_LOCAL_MACHINE as isize,
+            HKEY_LOCAL_MACHINE,
             "SOFTWARE\\WOW6432Node\\Microsoft\\Windows\\CurrentVersion\\Uninstall",
-            false,
         ),
         (
-            HKEY_CURRENT_USER as isize,
+            HKEY_CURRENT_USER,
             "SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Uninstall",
-            false,
         ),
     ];
     let mut games = Vec::new();
-    for &(root, subkey, _) in UNINSTALL_PATHS {
+    for &(root, subkey) in &uninstall_paths {
         let Some(handle) = reg_open(root, subkey) else {
             continue;
         };

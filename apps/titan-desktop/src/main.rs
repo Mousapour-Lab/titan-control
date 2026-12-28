@@ -362,8 +362,12 @@ fn install_panic_hook(log_path: std::path::PathBuf) {
 fn refresh_gaming_ui(ui: &MainWindow, games: &[GameEntry], status: &str) {
     let names: Vec<String> = games.iter().map(|game| game.name.clone()).collect();
     let details: Vec<String> = games.iter().map(GameEntry::display_detail).collect();
-    ui.set_game_names(slint::ModelRc::new(slint::VecModel::from(names)));
-    ui.set_game_details(slint::ModelRc::new(slint::VecModel::from(details)));
+    let name_model: Vec<slint::SharedString> =
+        names.into_iter().map(slint::SharedString::from).collect();
+    let detail_model: Vec<slint::SharedString> =
+        details.into_iter().map(slint::SharedString::from).collect();
+    ui.set_game_names(slint::ModelRc::new(slint::VecModel::from(name_model)));
+    ui.set_game_details(slint::ModelRc::new(slint::VecModel::from(detail_model)));
     let count = if games.len() == 1 {
         "1 game".to_owned()
     } else {
