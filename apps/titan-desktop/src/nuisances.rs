@@ -190,7 +190,10 @@ pub fn protection_reason(exe: &str) -> Option<&'static str> {
     if exe == TITAN_EXECUTABLE {
         return Some("TITAN Control itself is never closed");
     }
-    if SECURITY_EXECUTABLES.iter().any(|name| *name == exe.as_str()) {
+    if SECURITY_EXECUTABLES
+        .iter()
+        .any(|name| *name == exe.as_str())
+    {
         return Some("security software is never closed");
     }
     if SYSTEM_EXECUTABLES.iter().any(|name| *name == exe.as_str()) {
@@ -229,18 +232,14 @@ pub fn threshold_decision(metrics: &ProcessMetrics) -> Decision {
             parts.push(format!("CPU {cpu:.1}% ≥ {CPU_PERCENT_THRESHOLD:.0}%"));
         }
         if threads >= THREAD_COUNT_THRESHOLD {
-            parts.push(format!(
-                "{threads} threads ≥ {THREAD_COUNT_THRESHOLD}"
-            ));
+            parts.push(format!("{threads} threads ≥ {THREAD_COUNT_THRESHOLD}"));
         }
         Decision::Close {
             reason: parts.join(" and "),
         }
     } else {
         Decision::Keep {
-            reason: format!(
-                "below the threshold (CPU {cpu:.1}%, {threads} threads)"
-            ),
+            reason: format!("below the threshold (CPU {cpu:.1}%, {threads} threads)"),
         }
     }
 }
@@ -278,10 +277,7 @@ impl GamingModePlan {
         if self.close.is_empty() {
             return "No nuisance app is above the threshold; nothing will be closed.".to_owned();
         }
-        let mut lines = vec![format!(
-            "{} app(s) would be closed:",
-            self.close.len()
-        )];
+        let mut lines = vec![format!("{} app(s) would be closed:", self.close.len())];
         for request in &self.close {
             lines.push(format!("• {} — {}", request.display_name, request.reason));
         }
@@ -355,9 +351,7 @@ pub fn plan_gaming_mode(
                 exe: process.exe.clone(),
                 reason,
             }),
-            Decision::Keep { reason } => plan
-                .keep
-                .push(format!("{}: {reason}", app.display_name)),
+            Decision::Keep { reason } => plan.keep.push(format!("{}: {reason}", app.display_name)),
         }
     }
     plan.close
@@ -387,8 +381,7 @@ pub fn end_of_gaming_mode_report(closed: &[ClosedApp]) -> String {
         lines.push(format!("• {} ({})", app.display_name, app.exe));
     }
     lines.push(
-        "Closed apps are listed only — TITAN does not re-open them automatically."
-            .to_owned(),
+        "Closed apps are listed only — TITAN does not re-open them automatically.".to_owned(),
     );
     lines.join("\n")
 }
@@ -570,10 +563,7 @@ mod tests {
         let plan = plan_gaming_mode(&processes, &settings, None);
         assert_eq!(plan.close.len(), 1);
         assert_eq!(plan.close[0].app_id, "onedrive");
-        assert!(plan
-            .keep
-            .iter()
-            .any(|line| line.contains("Google Chrome")));
+        assert!(plan.keep.iter().any(|line| line.contains("Google Chrome")));
     }
 
     #[test]
@@ -604,10 +594,12 @@ mod tests {
         for expected in ["chrome", "edge", "firefox", "onedrive", "teams", "dropbox"] {
             assert!(ids.contains(&expected), "missing default entry {expected}");
         }
-        assert!(DEFAULT_NUISANCE_APPS
-            .iter()
-            .find(|app| app.id == "teams")
-            .is_some_and(|app| app.matches("MS-Teams.exe")));
+        assert!(
+            DEFAULT_NUISANCE_APPS
+                .iter()
+                .find(|app| app.id == "teams")
+                .is_some_and(|app| app.matches("MS-Teams.exe"))
+        );
     }
 
     #[test]

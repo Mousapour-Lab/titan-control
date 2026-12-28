@@ -114,10 +114,11 @@ pub fn normalize_path_str(path: &str) -> String {
 pub fn dedup_games(games: Vec<Game>) -> Vec<Game> {
     let mut sorted = games;
     sorted.sort_by(|a, b| {
-        a.source
-            .priority()
-            .cmp(&b.source.priority())
-            .then_with(|| a.name.to_ascii_lowercase().cmp(&b.name.to_ascii_lowercase()))
+        a.source.priority().cmp(&b.source.priority()).then_with(|| {
+            a.name
+                .to_ascii_lowercase()
+                .cmp(&b.name.to_ascii_lowercase())
+        })
     });
     let mut seen: HashSet<String> = HashSet::new();
     let mut deduped: Vec<Game> = Vec::new();
@@ -126,7 +127,11 @@ pub fn dedup_games(games: Vec<Game>) -> Vec<Game> {
             deduped.push(game);
         }
     }
-    deduped.sort_by(|a, b| a.name.to_ascii_lowercase().cmp(&b.name.to_ascii_lowercase()));
+    deduped.sort_by(|a, b| {
+        a.name
+            .to_ascii_lowercase()
+            .cmp(&b.name.to_ascii_lowercase())
+    });
     deduped
 }
 
@@ -330,7 +335,10 @@ pub fn exe_from_display_icon(display_icon: &str) -> Option<PathBuf> {
         return None;
     }
     let path = PathBuf::from(value);
-    if path.extension().is_some_and(|ext| ext.eq_ignore_ascii_case("exe")) {
+    if path
+        .extension()
+        .is_some_and(|ext| ext.eq_ignore_ascii_case("exe"))
+    {
         Some(path)
     } else {
         None
@@ -379,9 +387,7 @@ pub fn scan_steam_library(library_path: &Path) -> Vec<Game> {
         let is_manifest = path
             .file_name()
             .and_then(|name| name.to_str())
-            .is_some_and(|name| {
-                name.starts_with("appmanifest_") && name.ends_with(".acf")
-            });
+            .is_some_and(|name| name.starts_with("appmanifest_") && name.ends_with(".acf"));
         if !is_manifest {
             continue;
         }
@@ -418,7 +424,10 @@ pub fn scan_custom_folder(folder: &Path) -> Vec<Game> {
                 if depth < 3 {
                     stack.push((path, depth + 1));
                 }
-            } else if path.extension().is_some_and(|ext| ext.eq_ignore_ascii_case("exe")) {
+            } else if path
+                .extension()
+                .is_some_and(|ext| ext.eq_ignore_ascii_case("exe"))
+            {
                 let name = path
                     .file_stem()
                     .and_then(|stem| stem.to_str())
@@ -440,10 +449,7 @@ pub fn scan_custom_folder(folder: &Path) -> Vec<Game> {
 
 #[cfg(target_os = "windows")]
 fn run_reg_query(args: &[&str]) -> Option<String> {
-    let output = std::process::Command::new("reg")
-        .args(args)
-        .output()
-        .ok()?;
+    let output = std::process::Command::new("reg").args(args).output().ok()?;
     if !output.status.success() {
         return None;
     }
@@ -455,7 +461,9 @@ fn discover_steam_libraries() -> Vec<PathBuf> {
     let mut libraries: Vec<PathBuf> = Vec::new();
     let mut seen: HashSet<String> = HashSet::new();
     let mut push = |path: PathBuf, libraries: &mut Vec<PathBuf>, seen: &mut HashSet<String>| {
-        if path.join("steamapps").is_dir() && seen.insert(normalize_path_str(&path.to_string_lossy())) {
+        if path.join("steamapps").is_dir()
+            && seen.insert(normalize_path_str(&path.to_string_lossy()))
+        {
             libraries.push(path);
         }
     };
@@ -563,10 +571,9 @@ fn scan_start_menu() -> Vec<Game> {
                     if depth < 2 {
                         stack.push((path, depth + 1));
                     }
-                } else if path
-                    .extension()
-                    .is_some_and(|ext| ext.eq_ignore_ascii_case("lnk") || ext.eq_ignore_ascii_case("exe"))
-                {
+                } else if path.extension().is_some_and(|ext| {
+                    ext.eq_ignore_ascii_case("lnk") || ext.eq_ignore_ascii_case("exe")
+                }) {
                     let name = path
                         .file_stem()
                         .and_then(|stem| stem.to_str())
@@ -605,7 +612,10 @@ pub fn launch_game(game: &Game) -> Result<()> {
     if !exe.is_file() {
         bail!("executable not found: {}", exe.display());
     }
-    if exe.extension().is_some_and(|ext| ext.eq_ignore_ascii_case("lnk")) {
+    if exe
+        .extension()
+        .is_some_and(|ext| ext.eq_ignore_ascii_case("lnk"))
+    {
         return launch_url(&exe.to_string_lossy());
     }
     let working_dir = exe.parent().map(Path::to_path_buf);
@@ -658,9 +668,7 @@ impl LibraryCache {
     /// Returns the cached games, scanning first when the cache is empty or
     /// older than the TTL.
     pub fn get_or_scan(&mut self, options: &ScanOptions) -> &[Game] {
-        let fresh = self
-            .scanned_at
-            .is_some_and(|at| at.elapsed() < self.ttl);
+        let fresh = self.scanned_at.is_some_and(|at| at.elapsed() < self.ttl);
         if !fresh {
             self.games = scan_games(options);
             self.scanned_at = Some(Instant::now());
@@ -833,10 +841,7 @@ HKEY_LOCAL_MACHINE\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\Foo
         let entries = parse_uninstall_output(output);
         assert_eq!(entries.len(), 2);
         assert_eq!(entries[0].0, "Foo Game");
-        assert_eq!(
-            entries[0].1.as_deref(),
-            Some(r"C:\Games\Foo\foo.exe,0")
-        );
+        assert_eq!(entries[0].1.as_deref(), Some(r"C:\Games\Foo\foo.exe,0"));
         assert_eq!(entries[0].2.as_deref(), Some(r"C:\Games\Foo"));
         assert_eq!(entries[1].0, "Bar Tool");
         assert_eq!(entries[1].1, None);

@@ -201,7 +201,9 @@ pub fn parse_appdetails_json(json: &str) -> Option<RequirementsPair> {
     let (minimum_text, recommended_text) = match &requirements {
         serde_json::Value::Object(map) => (
             map.get("minimum").and_then(|v| v.as_str()).unwrap_or(""),
-            map.get("recommended").and_then(|v| v.as_str()).unwrap_or(""),
+            map.get("recommended")
+                .and_then(|v| v.as_str())
+                .unwrap_or(""),
         ),
         // Some apps return an array; there is nothing usable then.
         _ => ("", ""),
@@ -345,7 +347,11 @@ pub fn verdict_model(required: Option<&str>, detected: Option<&str>) -> Verdict 
     }
     // Vendor family must match before numbers are compared.
     let family = |text: &str| -> Option<&'static str> {
-        if text.contains("nvidia") || text.contains("geforce") || text.contains("gtx") || text.contains("rtx") {
+        if text.contains("nvidia")
+            || text.contains("geforce")
+            || text.contains("gtx")
+            || text.contains("rtx")
+        {
             Some("nvidia")
         } else if text.contains("amd") || text.contains("radeon") || text.contains("rx ") {
             Some("amd")
@@ -355,7 +361,8 @@ pub fn verdict_model(required: Option<&str>, detected: Option<&str>) -> Verdict 
             None
         }
     };
-    let (Some(required_family), Some(detected_family)) = (family(&required_lower), family(&detected_lower))
+    let (Some(required_family), Some(detected_family)) =
+        (family(&required_lower), family(&detected_lower))
     else {
         return Verdict::Unknown;
     };
@@ -370,7 +377,10 @@ pub fn verdict_model(required: Option<&str>, detected: Option<&str>) -> Verdict 
             .collect();
         digits.first().and_then(|part| part.parse::<u32>().ok())
     };
-    match (first_model_number(&required_lower), first_model_number(&detected_lower)) {
+    match (
+        first_model_number(&required_lower),
+        first_model_number(&detected_lower),
+    ) {
         (Some(required), Some(detected)) if detected + 50 >= required => Verdict::Meets,
         (Some(_), Some(_)) => Verdict::Below,
         _ => Verdict::Unknown,
@@ -418,7 +428,11 @@ pub fn suggest(requirements: &RequirementsPair, hardware: &HardwareProfile) -> S
     reasons.push(match (tier.ram_gb, hardware.ram_gb) {
         (Some(required), Some(available)) => format!(
             "RAM: {available:.0} GB detected, {required:.0} GB required — {}",
-            if ram == Verdict::Meets { "meets" } else { "below" }
+            if ram == Verdict::Meets {
+                "meets"
+            } else {
+                "below"
+            }
         ),
         _ => "RAM: requirement or detection is unknown".to_owned(),
     });
@@ -447,9 +461,9 @@ pub fn suggest(requirements: &RequirementsPair, hardware: &HardwareProfile) -> S
     if tier.vram_gb.is_some() {
         verdicts.push(vram);
         reasons.push(match (tier.vram_gb, hardware.vram_gb) {
-            (Some(required), Some(available)) => format!(
-                "VRAM: {available:.1} GB detected, {required:.1} GB required"
-            ),
+            (Some(required), Some(available)) => {
+                format!("VRAM: {available:.1} GB detected, {required:.1} GB required")
+            }
             _ => "VRAM: requirement or detection is unknown".to_owned(),
         });
     }
@@ -658,18 +672,14 @@ mod tests {
         assert_eq!(pair.recommended.ram_gb, Some(8.0));
         assert_eq!(pair.recommended.vram_gb, Some(3.0));
         assert_eq!(pair.recommended.storage_gb, Some(30.0));
-        assert!(pair
-            .recommended
-            .cpu
-            .as_deref()
-            .unwrap_or("")
-            .contains("i5-750"));
-        assert!(pair
-            .minimum
-            .gpu
-            .as_deref()
-            .unwrap_or("")
-            .contains("8600"));
+        assert!(
+            pair.recommended
+                .cpu
+                .as_deref()
+                .unwrap_or("")
+                .contains("i5-750")
+        );
+        assert!(pair.minimum.gpu.as_deref().unwrap_or("").contains("8600"));
     }
 
     #[test]
@@ -718,11 +728,17 @@ mod tests {
     #[test]
     fn model_comparison_is_conservative() {
         assert_eq!(
-            verdict_model(Some("NVIDIA GeForce GTX 1060"), Some("NVIDIA GeForce GTX 1660")),
+            verdict_model(
+                Some("NVIDIA GeForce GTX 1060"),
+                Some("NVIDIA GeForce GTX 1660")
+            ),
             Verdict::Meets
         );
         assert_eq!(
-            verdict_model(Some("NVIDIA GeForce GTX 1660"), Some("NVIDIA GeForce GTX 1050")),
+            verdict_model(
+                Some("NVIDIA GeForce GTX 1660"),
+                Some("NVIDIA GeForce GTX 1050")
+            ),
             Verdict::Below
         );
         // Different vendors cannot be ordered: unknown, not a guess.
@@ -731,7 +747,10 @@ mod tests {
             Verdict::Unknown
         );
         assert_eq!(verdict_model(Some("GTX 1060"), None), Verdict::Unknown);
-        assert_eq!(verdict_model(Some("Some CPU"), Some("Other CPU")), Verdict::Unknown);
+        assert_eq!(
+            verdict_model(Some("Some CPU"), Some("Other CPU")),
+            Verdict::Unknown
+        );
     }
 
     #[test]

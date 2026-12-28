@@ -180,8 +180,7 @@ fn main() -> Result<()> {
     let selected_game: Rc<RefCell<Option<usize>>> = Rc::new(RefCell::new(None));
     let running_keys: Rc<RefCell<Vec<String>>> = Rc::new(RefCell::new(Vec::new()));
     let running_exe: Rc<RefCell<Option<String>>> = Rc::new(RefCell::new(None));
-    let net_rows_state: Rc<RefCell<Vec<netmon::AppTrafficRow>>> =
-        Rc::new(RefCell::new(Vec::new()));
+    let net_rows_state: Rc<RefCell<Vec<netmon::AppTrafficRow>>> = Rc::new(RefCell::new(Vec::new()));
     let tracker: Rc<RefCell<playtime::SessionTracker>> =
         Rc::new(RefCell::new(playtime::SessionTracker::new()));
     let sessions_path = playtime::default_sessions_path().ok();
@@ -210,7 +209,10 @@ fn main() -> Result<()> {
         let games_for_fetch = Rc::clone(&library_games);
         let cache_dir = requirements_cache_dir.clone();
         Rc::new(move |index: usize| {
-            let appid = games_for_fetch.borrow().get(index).and_then(|game| game.appid);
+            let appid = games_for_fetch
+                .borrow()
+                .get(index)
+                .and_then(|game| game.appid);
             let (Some(appid), Some(cache_dir)) = (appid, cache_dir.clone()) else {
                 return;
             };
@@ -461,8 +463,7 @@ fn main() -> Result<()> {
 
     // The plan is stored by "Review & close" and applied by "Apply plan",
     // so nothing is closed before the user saw the list and the reasons.
-    let pending_plan: Rc<RefCell<Option<nuisances::GamingModePlan>>> =
-        Rc::new(RefCell::new(None));
+    let pending_plan: Rc<RefCell<Option<nuisances::GamingModePlan>>> = Rc::new(RefCell::new(None));
 
     let ui_weak = ui.as_weak();
     let review_config = Rc::clone(&shared_config);
@@ -1130,7 +1131,12 @@ fn game_rows(
             let total = tracker.total_secs(&key, now);
             let last = tracker
                 .last_session(&key)
-                .map(|session| format!("last {}", playtime::format_duration(session.duration_secs(now))))
+                .map(|session| {
+                    format!(
+                        "last {}",
+                        playtime::format_duration(session.duration_secs(now))
+                    )
+                })
                 .unwrap_or_else(|| "never played".to_owned());
             GameRow {
                 key: key.clone().into(),

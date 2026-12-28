@@ -97,23 +97,22 @@ pub fn build_app_rows(
     ignored_apps: &[String],
     running_game_exe: Option<&str>,
 ) -> Vec<AppTrafficRow> {
-    let pid_to_name: HashMap<u32, String> =
-        processes.iter().cloned().collect();
+    let pid_to_name: HashMap<u32, String> = processes.iter().cloned().collect();
     let mut connection_counts: HashMap<String, usize> = HashMap::new();
     for connection in connections {
         if connection.state.eq_ignore_ascii_case("LISTEN") {
             continue;
         }
         if let Some(name) = pid_to_name.get(&connection.pid) {
-            *connection_counts.entry(normalize_app_name(name)).or_insert(0) += 1;
+            *connection_counts
+                .entry(normalize_app_name(name))
+                .or_insert(0) += 1;
         }
     }
     let mut bytes_by_app: HashMap<String, u64> = HashMap::new();
     for sample in samples {
         if let Some(name) = pid_to_name.get(&sample.pid) {
-            *bytes_by_app
-                .entry(normalize_app_name(name))
-                .or_insert(0) += sample.bytes;
+            *bytes_by_app.entry(normalize_app_name(name)).or_insert(0) += sample.bytes;
         }
     }
     let mut rows: Vec<AppTrafficRow> = connection_counts
@@ -205,7 +204,8 @@ pub fn list_connections() -> Vec<Connection> {
         let Some(connection) = wmi_connection() else {
             return Vec::new();
         };
-        let query = "SELECT RemoteAddress, RemotePort, OwningProcess, State FROM MSFT_NetTCPConnection";
+        let query =
+            "SELECT RemoteAddress, RemotePort, OwningProcess, State FROM MSFT_NetTCPConnection";
         let Ok(rows) = connection.raw_query::<TcpRow>(query) else {
             return Vec::new();
         };
@@ -346,11 +346,23 @@ mod tests {
             })
             .collect();
         let samples = vec![
-            TrafficSample { pid: 10, bytes: 5_000 },
-            TrafficSample { pid: 11, bytes: 900_000 },
-            TrafficSample { pid: 12, bytes: 120_000 },
+            TrafficSample {
+                pid: 10,
+                bytes: 5_000,
+            },
+            TrafficSample {
+                pid: 11,
+                bytes: 900_000,
+            },
+            TrafficSample {
+                pid: 12,
+                bytes: 120_000,
+            },
             // Another process of the same app is summed.
-            TrafficSample { pid: 11, bytes: 100_000 },
+            TrafficSample {
+                pid: 11,
+                bytes: 100_000,
+            },
         ];
         let rows = build_app_rows(&processes, &connections, &samples, &[], None);
         let names: Vec<&str> = rows.iter().map(|row| row.app.as_str()).collect();

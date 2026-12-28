@@ -105,12 +105,14 @@ impl SessionTracker {
     /// Starts a session with a display name (used when the caller knows the
     /// game name). No-op when the game is already tracked.
     pub fn start(&mut self, game_key: &str, game_name: &str, now_unix: i64) {
-        self.active.entry(game_key.to_owned()).or_insert(PlaySession {
-            game_key: game_key.to_owned(),
-            game_name: game_name.to_owned(),
-            started_at_unix: now_unix,
-            ended_at_unix: None,
-        });
+        self.active
+            .entry(game_key.to_owned())
+            .or_insert(PlaySession {
+                game_key: game_key.to_owned(),
+                game_name: game_name.to_owned(),
+                started_at_unix: now_unix,
+                ended_at_unix: None,
+            });
     }
 
     /// Ends the open session for a game, if any.
@@ -170,10 +172,7 @@ impl SessionTracker {
 /// name, or when its path lives under the game's install directory.
 /// Returns the game's deduplication key.
 pub fn match_process_to_game(process: &ProcessInfo, games: &[Game]) -> Option<String> {
-    let process_exe = process
-        .name
-        .trim()
-        .to_ascii_lowercase();
+    let process_exe = process.name.trim().to_ascii_lowercase();
     let process_path_norm = process
         .path
         .as_ref()
@@ -282,7 +281,8 @@ pub fn save_sessions(path: &Path, sessions: &[PlaySession]) -> Result<()> {
         std::fs::create_dir_all(parent)
             .with_context(|| format!("could not create {}", parent.display()))?;
     }
-    let contents = serde_json::to_string_pretty(sessions).context("could not serialize sessions")?;
+    let contents =
+        serde_json::to_string_pretty(sessions).context("could not serialize sessions")?;
     let temp = {
         let mut name = path.as_os_str().to_owned();
         name.push(format!(".{}.tmp", std::process::id()));
@@ -445,7 +445,9 @@ mod tests {
         // By install-dir prefix (Steam games have no exe path).
         let by_dir = ProcessInfo {
             name: "dota2.exe".to_owned(),
-            path: Some(PathBuf::from(r"D:\Steam\steamapps\common\dota 2\bin\dota2.exe")),
+            path: Some(PathBuf::from(
+                r"D:\Steam\steamapps\common\dota 2\bin\dota2.exe",
+            )),
             pid: 2,
         };
         assert_eq!(
