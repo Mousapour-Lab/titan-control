@@ -1,17 +1,28 @@
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 
+mod autostart;
 mod config;
 mod dns_bench;
+// DNS ranking core is used by the benchmark module.
+#[allow(dead_code)]
 mod dns_ranking;
+#[allow(dead_code)]
+mod dns_switch;
+#[allow(dead_code)]
+mod fan;
 mod game_library;
 mod game_settings;
 mod gaming_mode;
 mod json;
 mod network_monitor;
+#[allow(dead_code)]
+mod overlay;
 mod playtime;
 mod processes;
 mod provider;
 mod providers;
+#[allow(dead_code)]
+mod rgb;
 mod scheduler;
 mod state;
 mod store;
@@ -46,10 +57,9 @@ fn main() -> Result<()> {
     let mut config = AppConfig::load().context("failed to load application configuration")?;
     let initial_theme = config.theme_id();
     info!(language = %config.language, start_minimized = config.start_minimized, theme = initial_theme.as_str(), "configuration loaded");
-    if config.launch_at_startup {
-        warn!(
-            "launch-at-startup preference is stored but applying OS startup registration is not implemented in this milestone"
-        );
+    match autostart::sync(config.launch_at_startup) {
+        Ok(action) => info!(?action, "start-with-Windows task synchronised"),
+        Err(error) => warn!(error = %error, "start-with-Windows task could not be synchronised"),
     }
     let config_path = AppConfig::default_path().context("could not determine config path")?;
 

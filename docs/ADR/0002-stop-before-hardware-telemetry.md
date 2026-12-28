@@ -1,5 +1,6 @@
 # ADR 0002: Stop at the shell before hardware telemetry
 
+- Superseded in direction by ADR 0005 (control and analysis). The historical decision below remains valid for the earlier milestone only.
 - Status: accepted for the first checkpoint. A later read-only Milestone 2 preview was integrated with explicit owner approval on 2026-12-25; this is not full hardware acceptance.
 - Date: 2026-12-25
 
