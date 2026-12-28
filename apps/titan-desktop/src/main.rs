@@ -1,5 +1,8 @@
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 
+// Wired into the runtime by a later ticket; kept compiled and tested now.
+#[allow(dead_code)]
+mod dns_ranking;
 mod config;
 mod provider;
 mod providers;
