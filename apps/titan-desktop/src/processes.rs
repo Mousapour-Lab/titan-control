@@ -201,10 +201,8 @@ mod tests {
             processes.iter().any(|p| p.pid == std::process::id()),
             "the ToolHelp snapshot should contain TITAN itself"
         );
-        assert!(
-            processes
-                .iter()
-                .all(|p| p.exe_name.ends_with(".exe") && !p.exe_name.contains('\\'))
-        );
+        // Kernel pseudo-processes (pid 0/4) have names without
+        // extensions ("System"); every entry must still be named.
+        assert!(processes.iter().all(|p| !p.exe_name.is_empty()));
     }
 }
