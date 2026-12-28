@@ -49,6 +49,10 @@ impl Default for AppConfig {
             start_minimized: false,
             launch_at_startup: false,
             theme: ThemeId::default().as_str().to_owned(),
+            custom_game_folders: Vec::new(),
+            ignored_network_apps: Vec::new(),
+            gaming_auto_close: false,
+            nuisance_toggles: Vec::new(),
         }
     }
 }

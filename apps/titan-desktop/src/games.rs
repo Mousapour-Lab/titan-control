@@ -737,7 +737,7 @@ fn collect_user_executables(dir: &Path, depth_left: u8, out: &mut Vec<GameEntry>
             name,
             appid: None,
             exe_path: Some(path),
-            install_dir: dir.to_path_buf(),
+            install_dir: Some(dir.to_path_buf()),
             source: GameSource::UserFolder,
         });
     }
@@ -841,31 +841,15 @@ pub fn launch_game(game: &GameEntry) -> Result<(), String> {
 
 #[cfg(target_os = "windows")]
 fn launch_url(url: &str) -> Result<(), String> {
-    use windows_sys::Win32::UI::Shell::ShellExecuteW;
-
-    let wide = |text: &str| -> Vec<u16> { text.encode_utf16().chain(std::iter::once(0)).collect() };
-    // SAFETY: all strings are NUL-terminated wide strings that outlive
-    // the call; hwnd is null (no owner window needed for an open verb).
-    let result = unsafe {
-        ShellExecuteW(
-            std::ptr::null_mut(),
-            wide("open").as_ptr(),
-            wide(url).as_ptr(),
-            std::ptr::null(),
-            std::ptr::null(),
-            5, // SW_SHOWNORMAL
-        )
-    };
-    // ShellExecuteW returns an HINSTANCE; values <= 32 are errors
-    // (SE_ERR_* codes). The handle is isize-sized in windows-sys 0.101.
-    let code = result as isize;
-    if code <= 32 {
-        return Err(format!(
-            "ShellExecute failed to open {url} (error {code}); is Steam installed and signed in?"
-        ));
-    }
-    let _ = CString::new(""); // silence unused-import style lints on some targets
-    Ok(())
+    // rundll32's FileProtocolHandler opens the URL through the
+    // registered protocol handler (steam://). Args pass through
+    // CreateProcess without a shell, so no quoting/injection hazard
+    // exists for our generated numeric-appid URLs.
+    std::process::Command::new("rundll32")
+        .args(["url.dll,FileProtocolHandler", url])
+        .spawn()
+        .map(|_| ())
+        .map_err(|error| format!("could not open {url} via rundll32: {error}"))
 }
 
 #[cfg(not(target_os = "windows"))]
@@ -1023,7 +1007,7 @@ pub mod platform {
                 subkey_wide.as_ptr(),
                 0,
                 KEY_READ_FLAGS | view,
-                &mut opened as *mut isize as *mut core::ffi::c_void,
+                &mut opened as *mut *mut core::ffi::c_void,
             )
         };
         if status != 0 {
