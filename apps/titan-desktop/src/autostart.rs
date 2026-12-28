@@ -71,15 +71,7 @@ pub fn sync(enabled: bool) -> Result<Action> {
     match &action {
         Action::Register { command } => {
             let out = schtasks(&[
-                "/create",
-                "/f",
-                "/sc",
-                "onlogon",
-                "/rl",
-                "highest",
-                "/tn",
-                TASK_NAME,
-                "/tr",
+                "/create", "/f", "/sc", "onlogon", "/rl", "highest", "/tn", TASK_NAME, "/tr",
                 command,
             ])?;
             if !out.status.success() {

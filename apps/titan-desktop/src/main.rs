@@ -1,7 +1,7 @@
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 
-mod config;
 mod autostart;
+mod config;
 // Wired into the runtime by a later ticket; kept compiled and tested now.
 #[allow(dead_code)]
 mod dns_ranking;
