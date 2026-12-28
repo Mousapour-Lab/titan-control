@@ -1,6 +1,11 @@
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 
 mod config;
+mod game_library;
+mod game_requirements;
+mod gaming_mode;
+mod network_monitor;
+mod playtime;
 mod provider;
 mod providers;
 mod scheduler;
@@ -286,7 +291,9 @@ fn page_subtitle(page: Page) -> &'static str {
             "Live system snapshot from the read-only provider — nothing here is simulated."
         }
         Page::Hardware => "Discovered devices and provider-reported sensor readings.",
-        Page::Gaming => "Game detection and library are planned; no process is touched today.",
+        Page::Gaming => {
+            "Game library scan, launcher, playtime sessions, requirements recommendation, and gaming mode."
+        }
         Page::Performance => {
             "Frame-time analysis is planned; unsupported metrics stay unsupported."
         }
@@ -365,6 +372,9 @@ fn module_notice(page: Page) -> &'static str {
     match page {
         Page::Overview | Page::Hardware => {
             "Read-only provider data is provisional until compared with independent tools on the target PC."
+        }
+        Page::Gaming => {
+            "Game library scanning is cached in memory; recommendations are advisory only and protected processes are never closed."
         }
         _ => {
             "This section is reserved for a later milestone; read-only hardware sampling remains active."

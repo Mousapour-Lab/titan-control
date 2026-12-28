@@ -62,6 +62,14 @@ impl Page {
             _ => None,
         }
     }
+
+    /// Returns whether the page is still a planned placeholder.
+    pub const fn is_placeholder(self) -> bool {
+        !matches!(
+            self,
+            Self::Overview | Self::Hardware | Self::Gaming | Self::CoolingGpu | Self::Settings
+        )
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -144,5 +152,10 @@ mod tests {
             assert!(!page.title().is_empty());
             assert_eq!(page.id(), id);
         }
+    }
+
+    #[test]
+    fn gaming_page_is_no_longer_a_placeholder() {
+        assert!(!Page::Gaming.is_placeholder());
     }
 }
