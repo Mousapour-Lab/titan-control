@@ -1,6 +1,9 @@
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 
 mod config;
+// Start-with-Windows registration; wired into startup by ticket 02 green step.
+#[allow(dead_code)]
+mod autostart;
 // Wired into the runtime by a later ticket; kept compiled and tested now.
 #[allow(dead_code)]
 mod dns_ranking;
