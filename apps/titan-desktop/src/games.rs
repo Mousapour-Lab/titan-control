@@ -894,13 +894,20 @@ HKEY_LOCAL_MACHINE\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\Foo
         let options = ScanOptions {
             custom_folders: vec![dir.clone()],
         };
+        let count_custom = |cache: &mut LibraryCache| {
+            cache
+                .get_or_scan(&options)
+                .iter()
+                .filter(|game| game.source == GameSource::Custom)
+                .count()
+        };
         let mut cache = LibraryCache::new(Duration::from_secs(300));
-        assert_eq!(cache.get_or_scan(&options).len(), 1);
+        assert_eq!(count_custom(&mut cache), 1);
         // A new file appears, but the fresh cache still returns one game.
         std::fs::write(dir.join("second.exe"), b"x").expect("write fake exe");
-        assert_eq!(cache.get_or_scan(&options).len(), 1);
+        assert_eq!(count_custom(&mut cache), 1);
         cache.invalidate();
-        assert_eq!(cache.get_or_scan(&options).len(), 2);
+        assert_eq!(count_custom(&mut cache), 2);
         let _ = std::fs::remove_dir_all(&dir);
     }
 

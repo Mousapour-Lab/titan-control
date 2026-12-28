@@ -328,58 +328,83 @@ fn verdict_at_least(required: Option<f64>, available: Option<f64>) -> Verdict {
 /// as *meets*; otherwise the first 3+-digit model number in the requirement
 /// is compared with the detected model number within the same vendor family
 /// (NVIDIA/AMD/Intel). Anything else stays *unknown* rather than guessing.
+/// Requirements that list alternatives (`"A / B"`) count as met when any
+/// alternative is met and as below only when every alternative is below.
 pub fn verdict_model(required: Option<&str>, detected: Option<&str>) -> Verdict {
     let (Some(required), Some(detected)) = (required, detected) else {
         return Verdict::Unknown;
     };
-    let required_lower = required.to_ascii_lowercase();
     let detected_lower = detected.to_ascii_lowercase();
-    if required_lower.trim().is_empty() || detected_lower.trim().is_empty() {
+    if detected_lower.trim().is_empty() {
         return Verdict::Unknown;
     }
-    // A detected name that contains one of the required alternatives is a
-    // direct hit (`"GTX 1060 / RX 580"` contains `"gtx 1060"`).
-    for alternative in required_lower.split(['/', ',', '|']) {
-        let alternative = alternative.trim();
-        if alternative.len() >= 4 && detected_lower.contains(alternative) {
-            return Verdict::Meets;
-        }
+    let alternatives: Vec<&str> = required
+        .split(['/', ',', '|'])
+        .map(str::trim)
+        .filter(|alternative| !alternative.is_empty())
+        .collect();
+    if alternatives.is_empty() {
+        return Verdict::Unknown;
     }
-    // Vendor family must match before numbers are compared.
-    let family = |text: &str| -> Option<&'static str> {
-        if text.contains("nvidia")
-            || text.contains("geforce")
-            || text.contains("gtx")
-            || text.contains("rtx")
-        {
-            Some("nvidia")
-        } else if text.contains("amd") || text.contains("radeon") || text.contains("rx ") {
-            Some("amd")
-        } else if text.contains("intel") || text.contains("core i") || text.contains("ryzen") {
-            Some("x86")
-        } else {
-            None
-        }
-    };
-    let (Some(required_family), Some(detected_family)) =
-        (family(&required_lower), family(&detected_lower))
-    else {
+    let verdicts: Vec<Verdict> = alternatives
+        .iter()
+        .map(|alternative| verdict_single_model(alternative, &detected_lower))
+        .collect();
+    if verdicts.contains(&Verdict::Meets) {
+        Verdict::Meets
+    } else if verdicts.iter().all(|verdict| *verdict == Verdict::Below) {
+        Verdict::Below
+    } else {
+        Verdict::Unknown
+    }
+}
+
+/// Vendor family of a model string, used to keep number comparisons
+/// meaningful.
+fn vendor_family(text: &str) -> Option<&'static str> {
+    if text.contains("nvidia") || text.contains("geforce") || text.contains("gtx") || text.contains("rtx")
+    {
+        Some("nvidia")
+    } else if text.contains("amd") || text.contains("radeon") || text.contains(" rx ") {
+        Some("amd")
+    } else if text.contains("intel") || text.contains("core i") || text.contains("ryzen") {
+        Some("x86")
+    } else {
+        None
+    }
+}
+
+/// First number with at least three digits (e.g. `GTX 1060` → 1060).
+fn first_model_number(text: &str) -> Option<u32> {
+    // Only numeric chunks count; the alphabetic chunks that `split`
+    // produces are skipped instead of hiding the model number.
+    text.split(|c: char| !c.is_ascii_digit())
+        .filter(|part| part.len() >= 3)
+        .find_map(|part| part.parse::<u32>().ok())
+}
+
+fn verdict_single_model(required: &str, detected_lower: &str) -> Verdict {
+    let required_lower = required.to_ascii_lowercase();
+    if required_lower.trim().is_empty() {
+        return Verdict::Unknown;
+    }
+    // A detected name that contains the requirement is a direct hit.
+    if required_lower.len() >= 4 && detected_lower.contains(&required_lower) {
+        return Verdict::Meets;
+    }
+    let (Some(required_family), Some(detected_family)) = (
+        vendor_family(&required_lower),
+        vendor_family(detected_lower),
+    ) else {
         return Verdict::Unknown;
     };
     if required_family != detected_family {
         // Different vendors: no ordered comparison is meaningful.
         return Verdict::Unknown;
     }
-    let first_model_number = |text: &str| -> Option<u32> {
-        // Only numeric chunks count; the alphabetic chunks that `split`
-        // produces are skipped instead of hiding the model number.
-        text.split(|c: char| !c.is_ascii_digit())
-            .filter(|part| part.len() >= 3)
-            .find_map(|part| part.parse::<u32>().ok())
-    };
     match (
         first_model_number(&required_lower),
-        first_model_number(&detected_lower),
+        first_model_number(detected_lower),
     ) {
         (Some(required), Some(detected)) if detected + 50 >= required => Verdict::Meets,
         (Some(_), Some(_)) => Verdict::Below,
