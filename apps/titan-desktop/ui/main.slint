@@ -1107,8 +1107,7 @@ component GameDetailsPanel inherits Surface {
                     vertical-alignment: center;
                 }
 
-                TextInput {
-                    input-min-ram;
+                input-min-ram := TextInput {
                     width: 52px;
                     height: 28px;
                     text: root.prefill-min-ram;
@@ -1123,8 +1122,7 @@ component GameDetailsPanel inherits Surface {
                     vertical-alignment: center;
                 }
 
-                TextInput {
-                    input-min-vram;
+                input-min-vram := TextInput {
                     width: 52px;
                     height: 28px;
                     text: root.prefill-min-vram;
@@ -1139,8 +1137,7 @@ component GameDetailsPanel inherits Surface {
                     vertical-alignment: center;
                 }
 
-                TextInput {
-                    input-rec-ram;
+                input-rec-ram := TextInput {
                     width: 52px;
                     height: 28px;
                     text: root.prefill-rec-ram;
@@ -1155,8 +1152,7 @@ component GameDetailsPanel inherits Surface {
                     vertical-alignment: center;
                 }
 
-                TextInput {
-                    input-rec-vram;
+                input-rec-vram := TextInput {
                     width: 52px;
                     height: 28px;
                     text: root.prefill-rec-vram;
@@ -1188,16 +1184,9 @@ component GamingPage inherits Rectangle {
     in-out property <[GameRow]> games;
     in property <string> scan-status;
     in property <string> now-playing;
-    in property <[string]> expanded-games;
+    in property <string> expanded-key: "";
     in property <string> manual-specs-status: "";
     in-out property <string> folder-input: "";
-
-    function is-expanded(key: string) -> bool {
-        for g in root.expanded-games {
-            if g == key { return true; }
-        }
-        return false;
-    }
     callback launch-game(string);
     callback rescan-games;
     callback add-game-folder(string);
@@ -1293,12 +1282,12 @@ component GamingPage inherits Rectangle {
                         meta: game.meta;
                         suggestion: game.suggestion;
                         suggestion-kind: game.suggestion-kind;
-                        expanded: root.is-expanded(game.key);
+                        expanded: root.expanded-key == game.key;
                         launch(k) => { root.launch-game(k); }
-                        toggle-details => { root.toggle-game-details(game.key, root.is-expanded(game.key)); }
+                        toggle-details => { root.toggle-game-details(game.key, root.expanded-key == game.key); }
                     }
 
-                    if root.is-expanded(game.key): GameDetailsPanel {
+                    if root.expanded-key == game.key: GameDetailsPanel {
                         reasons: game.suggestion-reasons;
                         kind: game.suggestion-kind;
                         manual: game.manual;
@@ -2010,7 +1999,7 @@ export component MainWindow inherits Window {
     in-out property <[GameRow]> games;
     in-out property <string> games-scan-status: "Not scanned yet";
     in-out property <string> now-playing: "";
-    in-out property <[string]> expanded-games;
+    in-out property <string> expanded-key: "";
     in-out property <string> manual-specs-status: "";
 
     callback navigate(int);
@@ -2334,7 +2323,7 @@ export component MainWindow inherits Window {
                         games: root.games;
                         scan-status: root.games-scan-status;
                         now-playing: root.now-playing;
-                        expanded-games: root.expanded-games;
+                        expanded-key: root.expanded-key;
                         manual-specs-status: root.manual-specs-status;
                         launch-game(k) => { root.launch-game(k); }
                         rescan-games => { root.rescan-games(); }

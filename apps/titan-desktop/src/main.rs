@@ -114,7 +114,7 @@ fn main() -> Result<()> {
             .unwrap_or_default(),
         cache_path: requirements_cache_path.clone(),
         manual: config.manual_requirements.clone(),
-        expanded: Vec::new(),
+        expanded_key: String::new(),
         hardware: requirements::DetectedHardware::default(),
         fetch_in_flight: false,
         last_fetch_attempt_unix: 0,
@@ -357,17 +357,14 @@ fn main() -> Result<()> {
         let expanded_now = {
             let mut req = toggle_requirements.borrow_mut();
             if currently_expanded {
-                req.expanded.retain(|existing| existing != &key);
-            } else if !req.expanded.contains(&key) {
-                req.expanded.push(key.clone());
+                req.expanded_key.clear();
+            } else {
+                req.expanded_key = key.clone();
             }
-            req.expanded
-                .iter()
-                .map(|entry| slint::SharedString::from(entry.as_str()))
-                .collect::<Vec<_>>()
+            req.expanded_key.clone()
         };
         if let Some(ui) = toggle_ui_weak.upgrade() {
-            ui.set_expanded_games(slint::ModelRc::new(slint::VecModel::from(expanded_now)));
+            ui.set_expanded_key(expanded_now.into());
         }
     });
 
@@ -940,7 +937,7 @@ struct RequirementsState {
     cache: std::collections::BTreeMap<String, requirements::CachedRequirements>,
     cache_path: Option<std::path::PathBuf>,
     manual: std::collections::BTreeMap<String, requirements::ManualRequirements>,
-    expanded: Vec<String>,
+    expanded_key: String,
     hardware: requirements::DetectedHardware,
     fetch_in_flight: bool,
     last_fetch_attempt_unix: i64,
