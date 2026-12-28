@@ -233,7 +233,7 @@ jobs:
       # as gzip+base64 log annotations so it can be retrieved through the
       # GitHub API. Removed together with the step above once --locked is
       # restored with the committed Cargo.lock.
-      - name: Emit resolved Cargo.lock for harvest
+      - name: Emit resolved Cargo.lock part 1 (harvest)
         if: success()
         shell: pwsh
         run: |
@@ -243,9 +243,28 @@ jobs:
           $gzip.Write($bytes, 0, $bytes.Length)
           $gzip.Dispose()
           $encoded = [Convert]::ToBase64String($memory.ToArray())
-          $chunkSize = 7000
+          $chunkSize = 3500
           $total = [int][Math]::Max(1, [Math]::Ceiling($encoded.Length / $chunkSize))
-          for ($index = 0; $index -lt $total; $index++) {
+          for ($index = 0; $index -le [Math]::Min(6, $total - 1); $index++) {
+            $offset = $index * $chunkSize
+            $length = [Math]::Min($chunkSize, $encoded.Length - $offset)
+            $chunk = if ($length -gt 0) { $encoded.Substring($offset, $length) } else { '' }
+            Write-Output "::error title=cargo-lock-part$index-of$total::TITAN_LOG_GZIP_CHUNK:$chunk"
+          }
+
+      - name: Emit resolved Cargo.lock part 2 (harvest)
+        if: success()
+        shell: pwsh
+        run: |
+          $bytes = [System.IO.File]::ReadAllBytes("Cargo.lock")
+          $memory = [System.IO.MemoryStream]::new()
+          $gzip = [System.IO.Compression.GzipStream]::new($memory, [System.IO.Compression.CompressionMode]::Compress)
+          $gzip.Write($bytes, 0, $bytes.Length)
+          $gzip.Dispose()
+          $encoded = [Convert]::ToBase64String($memory.ToArray())
+          $chunkSize = 3500
+          $total = [int][Math]::Max(1, [Math]::Ceiling($encoded.Length / $chunkSize))
+          for ($index = 7; $index -lt $total; $index++) {
             $offset = $index * $chunkSize
             $length = [Math]::Min($chunkSize, $encoded.Length - $offset)
             $chunk = if ($length -gt 0) { $encoded.Substring($offset, $length) } else { '' }
