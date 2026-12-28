@@ -168,29 +168,12 @@ fn main() -> Result<()> {
     let dns_run_for_click = std::rc::Rc::clone(&dns_run);
     let dns_report_path_for_click = dns_report_path.clone();
     ui.on_run_dns_benchmark(move || {
-        if dns_run_for_click.borrow().is_some() {
-            warn!("DNS benchmark already running; duplicate request ignored");
-            return;
-        }
-        match dns_bench::spawn_benchmark(dns_report_path_for_click.clone()) {
-            Ok(run) => {
-                *dns_run_for_click.borrow_mut() = Some(run);
-                info!("manual DNS benchmark started on a background thread");
-                if let Some(ui) = ui_weak.upgrade() {
-                    ui.set_dns_running(true);
-                    ui.set_dns_summary(
-                        "Benchmark running in the background at low priority…".into(),
-                    );
-                }
-            }
-            Err(error) => {
-                warn!(%error, "could not start the DNS benchmark");
-                if let Some(ui) = ui_weak.upgrade() {
-                    ui.set_dns_summary(format!("Could not start the benchmark: {error}").into());
-                }
-            }
-        }
+        start_dns_benchmark(&ui_weak, &dns_run_for_click, dns_report_path_for_click.clone());
     });
+
+    // The benchmark also runs at launch (R4: full run in the background at low
+    // priority). A saved report keeps a ranking visible until the new one lands.
+    start_dns_benchmark(&ui.as_weak(), &dns_run, dns_report_path.clone());
 
     let dns_timer = Timer::default();
     let ui_weak = ui.as_weak();
@@ -394,6 +377,35 @@ fn install_panic_hook(log_path: std::path::PathBuf) {
         }
         previous_hook(panic_info);
     }));
+}
+
+/// Starts a DNS benchmark unless one is already running. Shared by the launch
+/// run and the manual "Run DNS benchmark" action.
+fn start_dns_benchmark(
+    ui_weak: &slint::Weak<MainWindow>,
+    run_slot: &std::rc::Rc<std::cell::RefCell<Option<dns_bench::BenchmarkRun>>>,
+    report_path: std::path::PathBuf,
+) {
+    if run_slot.borrow().is_some() {
+        warn!("DNS benchmark already running; duplicate request ignored");
+        return;
+    }
+    match dns_bench::spawn_benchmark(report_path) {
+        Ok(run) => {
+            *run_slot.borrow_mut() = Some(run);
+            info!("DNS benchmark started on a low-priority background thread");
+            if let Some(ui) = ui_weak.upgrade() {
+                ui.set_dns_running(true);
+                ui.set_dns_summary("Benchmark running in the background at low priority…".into());
+            }
+        }
+        Err(error) => {
+            warn!(%error, "could not start the DNS benchmark");
+            if let Some(ui) = ui_weak.upgrade() {
+                ui.set_dns_summary(format!("Could not start the benchmark: {error}").into());
+            }
+        }
+    }
 }
 
 fn page_subtitle(page: Page) -> &'static str {
