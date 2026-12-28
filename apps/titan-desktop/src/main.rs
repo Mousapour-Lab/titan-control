@@ -49,33 +49,32 @@ fn main() -> Result<()> {
     // normal start does not walk the registry and every Steam library
     // again; scan fresh on first run and on demand via Rescan.
     let library_cache_path = app_data_file("games-cache.json");
-    let (library, library_from_cache) =
-        match library_cache_path
-            .as_ref()
-            .and_then(|path| games::load_library_cache(path))
-        {
-            Some(cached) => {
-                info!(
-                    count = cached.len(),
-                    "game library loaded from cache (no rescan)"
-                );
-                (cached, true)
-            }
-            None => {
-                let scanned = scan_library(&config.game_folders);
-                if let Some(path) = &library_cache_path {
-                    if let Err(error) = games::save_library_cache(path, &scanned) {
-                        warn!(
-                            %error,
-                            games = scanned.len(),
-                            "game library cache could not be saved"
-                        );
-                    }
+    let (library, library_from_cache) = match library_cache_path
+        .as_ref()
+        .and_then(|path| games::load_library_cache(path))
+    {
+        Some(cached) => {
+            info!(
+                count = cached.len(),
+                "game library loaded from cache (no rescan)"
+            );
+            (cached, true)
+        }
+        None => {
+            let scanned = scan_library(&config.game_folders);
+            if let Some(path) = &library_cache_path {
+                if let Err(error) = games::save_library_cache(path, &scanned) {
+                    warn!(
+                        %error,
+                        games = scanned.len(),
+                        "game library cache could not be saved"
+                    );
                 }
-                info!(count = scanned.len(), "game library scanned");
-                (scanned, false)
             }
-        };
+            info!(count = scanned.len(), "game library scanned");
+            (scanned, false)
+        }
+    };
     let library_state = std::rc::Rc::new(std::cell::RefCell::new(library));
 
     let ui = MainWindow::new().context("failed to create Slint window")?;
