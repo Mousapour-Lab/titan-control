@@ -106,6 +106,7 @@ impl ResolverCandidate {
 #[serde(default)]
 pub struct DnsReportEntry {
     /// 1-based rank among accepted servers; `None` when rejected.
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub rank: Option<u32>,
     pub id: String,
     pub name: String,
@@ -113,12 +114,15 @@ pub struct DnsReportEntry {
     pub ipv6: String,
     pub system: bool,
     /// Mean round-trip time in ms; `None` when no query was answered.
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub mean_ms: Option<f64>,
     /// Population standard deviation of the round-trip times in ms.
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub jitter_ms: Option<f64>,
     /// Lost-query percentage (0.0 ..= 100.0).
     pub loss_pct: f64,
     /// Weighted score (lower is better); `None` when unbounded.
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub score: Option<f64>,
     /// False when the server exceeded at least one threshold.
     pub accepted: bool,
@@ -779,11 +783,17 @@ mod tests {
     }
 
     fn temp_report_path() -> PathBuf {
+        use std::sync::atomic::{AtomicU64, Ordering};
+        static COUNTER: AtomicU64 = AtomicU64::new(0);
         let nonce = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .expect("clock")
             .as_nanos();
-        let directory = format!("titan-dns-benchmark-test-{}-{nonce}", std::process::id());
+        let sequence = COUNTER.fetch_add(1, Ordering::Relaxed);
+        let directory = format!(
+            "titan-dns-benchmark-test-{}-{nonce}-{sequence}",
+            std::process::id()
+        );
         std::env::temp_dir().join(directory).join(REPORT_FILE_NAME)
     }
 

@@ -121,13 +121,17 @@ mod tests {
     use std::time::{SystemTime, UNIX_EPOCH};
 
     fn unique_test_path() -> PathBuf {
+        use std::sync::atomic::{AtomicU64, Ordering};
+        // A timestamp alone can repeat on Windows when tests run in parallel,
+        // which made these tests read each other's files.
+        static COUNTER: AtomicU64 = AtomicU64::new(0);
         let nonce = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .expect("clock before Unix epoch")
             .as_nanos();
-        env::temp_dir()
-            .join(format!("titan-config-test-{}-{nonce}", std::process::id()))
-            .join("settings.toml")
+        let sequence = COUNTER.fetch_add(1, Ordering::Relaxed);
+        let directory = format!("titan-config-test-{}-{nonce}-{sequence}", std::process::id());
+        env::temp_dir().join(directory).join("settings.toml")
     }
 
     #[test]
