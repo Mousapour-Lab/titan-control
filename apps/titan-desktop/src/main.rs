@@ -160,13 +160,11 @@ fn main() -> Result<()> {
             .filter(|name| !name.is_empty())
             .collect::<Vec<String>>(),
     ));
-    let network_rows_state =
-        std::rc::Rc::new(std::cell::RefCell::new(Vec::<
-            network_monitor::VisibleApp,
-        >::new()));
-    let network_game_state = std::rc::Rc::new(std::cell::RefCell::new(
-        None::<game_library::GameEntry>,
-    ));
+    let network_rows_state = std::rc::Rc::new(std::cell::RefCell::new(Vec::<
+        network_monitor::VisibleApp,
+    >::new()));
+    let network_game_state =
+        std::rc::Rc::new(std::cell::RefCell::new(None::<game_library::GameEntry>));
 
     let suggestions_state =
         std::rc::Rc::new(std::cell::RefCell::new(std::collections::BTreeMap::<

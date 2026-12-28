@@ -109,7 +109,11 @@ pub fn is_game_app(exe_name: &str, game: Option<&GameEntry>) -> bool {
         return false;
     };
     let lower = exe_name.to_lowercase();
-    if game.exe_names.iter().any(|n| n.eq_ignore_ascii_case(&lower)) {
+    if game
+        .exe_names
+        .iter()
+        .any(|n| n.eq_ignore_ascii_case(&lower))
+    {
         return true;
     }
     if let Some(exe_path) = &game.exe_path {
@@ -148,7 +152,9 @@ pub fn detail_text(app: &VisibleApp) -> String {
     } else {
         format!(
             "{}, {} +{} more",
-            row.pids[0], row.pids[1], row.pids.len() - 2
+            row.pids[0],
+            row.pids[1],
+            row.pids.len() - 2
         )
     };
     format!(
@@ -193,9 +199,7 @@ mod windows {
     const TCP_ROW_BYTES: usize = 24;
     const UDP_ROW_BYTES: usize = 12;
 
-    fn read_table(
-        tcp: bool,
-    ) -> Vec<u8> {
+    fn read_table(tcp: bool) -> Vec<u8> {
         let mut size: u32 = 0;
         let status = unsafe {
             if tcp {
@@ -376,14 +380,23 @@ mod tests {
         ];
         let ignored = effective_ignored_set(&["Discord.EXE".to_owned()], Some(&game()));
         assert!(ignored.contains("discord.exe"));
-        assert!(ignored.contains("cs2.exe"), "game exe ignored by default (R3)");
+        assert!(
+            ignored.contains("cs2.exe"),
+            "game exe ignored by default (R3)"
+        );
 
         let visible = visible_apps(&samples, &ignored, Some(&game()));
         assert_eq!(visible.len(), 2);
         assert!(visible.iter().all(|v| v.row.exe_name != "cs2.exe"));
-        let discord = visible.iter().find(|v| v.row.exe_name == "discord.exe").unwrap();
+        let discord = visible
+            .iter()
+            .find(|v| v.row.exe_name == "discord.exe")
+            .unwrap();
         assert!(discord.ignored);
-        let chrome = visible.iter().find(|v| v.row.exe_name == "chrome.exe").unwrap();
+        let chrome = visible
+            .iter()
+            .find(|v| v.row.exe_name == "chrome.exe")
+            .unwrap();
         assert!(!chrome.ignored);
         assert!(detail_text(chrome).contains("approx."));
         assert!(detail_text(discord).contains("PID 11"));
