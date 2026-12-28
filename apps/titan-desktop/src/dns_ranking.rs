@@ -45,7 +45,10 @@ pub fn passes(metrics: &DnsMetrics, thresholds: &Thresholds) -> bool {
 /// Keep only passing candidates and order them by ascending score.
 /// Ties are broken by name so the result is deterministic.
 pub fn rank(candidates: &[(String, DnsMetrics)], thresholds: &Thresholds) -> Vec<String> {
-    todo!("ticket 14: rank({} candidates, {thresholds:?})", candidates.len())
+    todo!(
+        "ticket 14: rank({} candidates, {thresholds:?})",
+        candidates.len()
+    )
 }
 
 #[cfg(test)]
@@ -155,7 +158,10 @@ mod tests {
 
     #[test]
     fn rank_returns_empty_when_nothing_passes() {
-        let candidates = vec![("dead".to_string(), metrics(f64::INFINITY, f64::INFINITY, 100.0))];
+        let candidates = vec![(
+            "dead".to_string(),
+            metrics(f64::INFINITY, f64::INFINITY, 100.0),
+        )];
         assert!(rank(&candidates, &LIMITS).is_empty());
     }
 }
