@@ -2,7 +2,7 @@
 
 Category: تحقیق
 Type: research
-Status: ready-for-human
+Status: resolved
 Blocked by: None (can start immediately)
 
 ## What to build
@@ -30,3 +30,7 @@ Blocked by: None (can start immediately)
 - Cycle: write failing test → push → read CI log → implement → push → repeat until green.
 - Do not modify docs/PRODUCT_SPEC.md or other tickets' files. Do not change the branch name; push only to arena/8816d5e4-titan-control.
 - Final report: list requirements done (R-numbers), tests added, CI run URL and conclusion, and anything that remains open. Mark Status: resolved only when CI is green.
+
+## Resolution
+
+- سیاست و روش در docs/research تأیید شد (۲۰۲۶-۱۲-۲۸).
