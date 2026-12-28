@@ -371,11 +371,11 @@ pub fn verdict_model(required: Option<&str>, detected: Option<&str>) -> Verdict 
         return Verdict::Unknown;
     }
     let first_model_number = |text: &str| -> Option<u32> {
-        let digits: Vec<&str> = text
-            .split(|c: char| !c.is_ascii_digit())
+        // Only numeric chunks count; the alphabetic chunks that `split`
+        // produces are skipped instead of hiding the model number.
+        text.split(|c: char| !c.is_ascii_digit())
             .filter(|part| part.len() >= 3)
-            .collect();
-        digits.first().and_then(|part| part.parse::<u32>().ok())
+            .find_map(|part| part.parse::<u32>().ok())
     };
     match (
         first_model_number(&required_lower),

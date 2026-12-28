@@ -259,23 +259,32 @@ pub fn parse_appmanifest(contents: &str) -> Option<(u64, String, Option<PathBuf>
 // Registry output parsing (pure, fixture-tested)
 // ---------------------------------------------------------------------------
 
+/// Splits one `reg query` data line into `(value name, value kind, data)`.
+/// The columns are separated by runs of whitespace and the data itself may
+/// contain spaces, so the split is done in two steps instead of with
+/// `split_whitespace`.
+fn split_reg_line(line: &str) -> Option<(&str, &str, &str)> {
+    let line = line.trim();
+    let (name, rest) = line.split_once(char::is_whitespace)?;
+    let rest = rest.trim_start();
+    let (kind, data) = rest.split_once(char::is_whitespace)?;
+    Some((name, kind, data.trim_start()))
+}
+
 /// Parses `reg query <key> /v <value>` output and returns the value data.
 /// Handles the `REG_SZ` / `REG_EXPAND_SZ` lines; anything else yields
 /// `None`.
 pub fn parse_reg_value_output(output: &str, value_name: &str) -> Option<String> {
     for line in output.lines() {
-        let line = line.trim();
-        // Format: `    SteamPath    REG_SZ    C:\Program Files (x86)\Steam`
-        let mut parts = line.split_whitespace();
-        let name = parts.next()?;
+        let Some((name, _kind, data)) = split_reg_line(line) else {
+            continue;
+        };
         if !name.eq_ignore_ascii_case(value_name) {
             continue;
         }
-        let _kind = parts.next()?;
-        let rest: String = parts.collect::<Vec<_>>().join(" ");
-        let rest = rest.trim().to_owned();
-        if !rest.is_empty() {
-            return Some(rest);
+        let data = data.trim();
+        if !data.is_empty() {
+            return Some(data.to_owned());
         }
     }
     None
@@ -285,31 +294,32 @@ pub fn parse_reg_value_output(output: &str, value_name: &str) -> Option<String> 
 /// `(display_name, display_icon, install_location)` triples. Only entries
 /// with a non-empty display name are returned.
 pub fn parse_uninstall_output(output: &str) -> Vec<(String, Option<String>, Option<String>)> {
-    let mut entries: Vec<(String, Option<String>, Option<String>)> = Vec::new();
-    let mut current: Option<(String, Option<String>, Option<String>)> = None;
-    let flush = |current: &mut Option<(String, Option<String>, Option<String>)>,
-                 entries: &mut Vec<(String, Option<String>, Option<String>)>| {
-        if let Some(entry) = current.take() {
-            if !entry.0.trim().is_empty() {
-                entries.push(entry);
-            }
-        }
-    };
+    type Entry = (String, Option<String>, Option<String>);
+    let mut entries: Vec<Entry> = Vec::new();
+    let mut current: Option<Entry> = None;
     for raw_line in output.lines() {
         let line = raw_line.trim();
         if line.is_empty() {
             continue;
         }
         if line.starts_with("HKEY_") {
-            flush(&mut current, &mut entries);
+            if let Some(entry) = current.take() {
+                if !entry.0.trim().is_empty() {
+                    entries.push(entry);
+                }
+            }
             continue;
         }
-        let mut parts = line.splitn(3, char::is_whitespace);
-        let name = parts.next().unwrap_or("");
-        let _kind = parts.next().unwrap_or("");
-        let data = parts.next().unwrap_or("").trim().to_owned();
+        let Some((name, _kind, data)) = split_reg_line(line) else {
+            continue;
+        };
+        let data = data.trim().to_owned();
         if name.eq_ignore_ascii_case("DisplayName") && !data.is_empty() {
-            flush(&mut current, &mut entries);
+            if let Some(entry) = current.take() {
+                if !entry.0.trim().is_empty() {
+                    entries.push(entry);
+                }
+            }
             current = Some((data, None, None));
         } else if let Some(entry) = current.as_mut() {
             if name.eq_ignore_ascii_case("DisplayIcon") && !data.is_empty() {
@@ -319,7 +329,11 @@ pub fn parse_uninstall_output(output: &str) -> Vec<(String, Option<String>, Opti
             }
         }
     }
-    flush(&mut current, &mut entries);
+    if let Some(entry) = current.take() {
+        if !entry.0.trim().is_empty() {
+            entries.push(entry);
+        }
+    }
     entries
 }
 
@@ -690,6 +704,7 @@ impl LibraryCache {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::time::SystemTime;
 
     const LIBRARYFOLDERS_FIXTURE: &str = r#""libraryfolders"
 {
@@ -861,26 +876,39 @@ HKEY_LOCAL_MACHINE\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\Foo
         assert_eq!(exe_from_display_icon(""), None);
     }
 
+    fn temp_dir(tag: &str) -> PathBuf {
+        let nonce = SystemTime::now()
+            .duration_since(SystemTime::UNIX_EPOCH)
+            .expect("clock")
+            .as_nanos();
+        let dir = std::env::temp_dir().join(format!(
+            "titan-games-{tag}-{}-{nonce}",
+            std::process::id()
+        ));
+        std::fs::create_dir_all(&dir).expect("create temp dir");
+        dir
+    }
+
     #[test]
     fn cache_serves_the_same_scan_until_invalidated() {
-        let mut cache = LibraryCache::new(Duration::from_secs(300));
+        let dir = temp_dir("cache");
+        std::fs::write(dir.join("first.exe"), b"x").expect("write fake exe");
         let options = ScanOptions {
-            custom_folders: vec![PathBuf::from("/nonexistent-titan-test-folder")],
+            custom_folders: vec![dir.clone()],
         };
-        let first = cache.get_or_scan(&options).to_vec();
-        let second = cache.get_or_scan(&options).to_vec();
-        assert_eq!(first, second);
+        let mut cache = LibraryCache::new(Duration::from_secs(300));
+        assert_eq!(cache.get_or_scan(&options).len(), 1);
+        // A new file appears, but the fresh cache still returns one game.
+        std::fs::write(dir.join("second.exe"), b"x").expect("write fake exe");
+        assert_eq!(cache.get_or_scan(&options).len(), 1);
         cache.invalidate();
-        // After invalidation the next access rescans (still empty here).
-        assert!(cache.get_or_scan(&options).is_empty());
+        assert_eq!(cache.get_or_scan(&options).len(), 2);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
     fn scan_of_a_missing_custom_folder_is_empty_not_an_error() {
-        let options = ScanOptions {
-            custom_folders: vec![PathBuf::from("/nonexistent-titan-test-folder")],
-        };
-        assert!(scan_games(&options).is_empty());
+        assert!(scan_custom_folder(Path::new("/nonexistent-titan-test-folder")).is_empty());
     }
 
     #[test]
