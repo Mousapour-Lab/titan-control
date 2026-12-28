@@ -7,7 +7,7 @@
 //! best-effort: a missing or corrupt store yields `None` and the caller
 //! falls back to a safe default instead of failing to start.
 
-use serde::{Deserialize, Serialize, de::DeserializeOwned};
+use serde::{Serialize, de::DeserializeOwned};
 use std::{
     fs,
     path::{Path, PathBuf},

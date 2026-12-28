@@ -176,7 +176,7 @@ fn main() -> Result<()> {
     ui.on_launch_game(move |game_id: slint::SharedString| {
         let games = launch_library.borrow();
         let Some(game) = games.iter().find(|game| game.id == game_id.as_str()) else {
-            warn!(game_id, "launch requested for an unknown library entry");
+            warn!(game_id = %game_id, "launch requested for an unknown library entry");
             return;
         };
         let Some(plan) = game_library::launch_plan(game) else {

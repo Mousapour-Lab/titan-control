@@ -512,33 +512,28 @@ pub fn execute_launch(plan: &LaunchPlan) -> Result<(), String> {
 
 #[cfg(windows)]
 fn shell_open(file: &str, _working_dir: Option<&str>) -> Result<(), String> {
-    use windows_sys::Win32::UI::Shell::ShellExecuteW;
+    use windows_sys::Win32::UI::Shell::{SHELLEXECUTEINFOW, ShellExecuteExW};
     fn wide(text: &str) -> Vec<u16> {
         text.encode_utf16().chain(std::iter::once(0)).collect()
     }
     let operation = wide("open");
     let target = wide(file);
     let empty = wide("");
-    // SAFETY: all pointers reference live, NUL-terminated UTF-16 buffers
-    // for the duration of the call; the window handle is null.
-    let result = unsafe {
-        ShellExecuteW(
-            std::ptr::null_mut(),
-            operation.as_ptr(),
-            target.as_ptr(),
-            std::ptr::null(),
-            empty.as_ptr(),
-            1, // SW_SHOWNORMAL
-        )
-    };
-    // ShellExecuteW returns a value > 32 on success.
-    if (result as isize) > 32 {
+    // SAFETY: the struct is zero-initialized (null handles/pointers are
+    // valid), cbSize is set as ShellExecuteEx requires, and every
+    // referenced UTF-16 buffer outlives the call.
+    let mut info: SHELLEXECUTEINFOW = unsafe { std::mem::zeroed() };
+    info.cbSize = std::mem::size_of::<SHELLEXECUTEINFOW>() as u32;
+    info.lpVerb = operation.as_ptr();
+    info.lpFile = target.as_ptr();
+    info.lpParameters = empty.as_ptr();
+    info.lpDirectory = empty.as_ptr();
+    info.nShow = 1; // SW_SHOWNORMAL
+    let ok = unsafe { ShellExecuteExW(&info) };
+    if ok != 0 {
         Ok(())
     } else {
-        Err(format!(
-            "ShellExecute failed for {file} (code {})",
-            result as isize
-        ))
+        Err(format!("ShellExecute failed for {file}"))
     }
 }
 
@@ -766,7 +761,7 @@ fn top_level_exe_names(dir: &Path) -> Vec<String> {
 fn scan_steam_libraries() -> Vec<GameEntry> {
     let mut libraries: Vec<PathBuf> = Vec::new();
     let mut seen: HashSet<String> = HashSet::new();
-    let mut add_library =
+    let add_library =
         |path: PathBuf, seen: &mut HashSet<String>, libraries: &mut Vec<PathBuf>| {
             if seen.insert(normalize_path_key(&path.to_string_lossy())) {
                 libraries.push(path);
@@ -1078,8 +1073,7 @@ fn scan_uninstall_registry() -> Vec<GameEntry> {
             }
             index += 1;
             let entry_name = String::from_utf16_lossy(&name_buffer[..name_len as usize]);
-            // SAFETY: `key` is open for the whole enumeration.
-            let (display_name, display_icon, install_location, uninstall, system_component) = unsafe {
+            let (display_name, display_icon, install_location, uninstall, system_component) = {
                 (
                     read_registry_value(key, &wide("DisplayName")),
                     read_registry_value(key, &wide("DisplayIcon")),
