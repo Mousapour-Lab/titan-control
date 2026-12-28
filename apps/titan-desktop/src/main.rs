@@ -2,6 +2,7 @@
 
 mod config;
 mod game_library;
+mod game_settings;
 mod playtime;
 mod processes;
 mod provider;
@@ -149,11 +150,31 @@ fn main() -> Result<()> {
         }
     }
 
+    let suggestions_state = std::rc::Rc::new(std::cell::RefCell::new(
+        std::collections::BTreeMap::<String, String>::new(),
+    ));
+    let hw_profile_state = std::rc::Rc::new(std::cell::RefCell::new(
+        None::<game_settings::HardwareProfile>,
+    ));
+    let req_cache_state = std::rc::Rc::new(std::cell::RefCell::new(
+        game_settings::SteamRequirementsCache::load(),
+    ));
+    let manual_specs_state = std::rc::Rc::new(std::cell::RefCell::new(
+        game_settings::ManualSpecs::load(),
+    ));
+    let selected_game_state =
+        std::rc::Rc::new(std::cell::RefCell::new(None::<String>));
+    let suggest_in_flight = std::rc::Rc::new(std::cell::Cell::new(false));
+    let pending_suggest =
+        std::rc::Rc::new(std::cell::RefCell::new(None::<(u32, String)>));
+
     let library_state = std::rc::Rc::new(std::cell::RefCell::new(
         Vec::<game_library::GameEntry>::new(),
     ));
     let scan_in_flight = std::rc::Rc::new(std::cell::Cell::new(false));
     let (scan_tx, scan_rx) = std::sync::mpsc::channel::<Vec<game_library::GameEntry>>();
+    let (suggest_tx, suggest_rx) =
+        std::sync::mpsc::channel::<(u32, Result<String, String>)>();
     let library_folders = config.game_library_folders.clone();
     {
         let now = store::now_epoch_secs();
@@ -165,6 +186,7 @@ fn main() -> Result<()> {
                     &ui,
                     &library_state.borrow(),
                     &tracker_state.borrow(),
+                    &suggestions_state.borrow(),
                     &format!("Cached library · {count} game(s) · loaded from local cache"),
                 );
             }
@@ -174,6 +196,7 @@ fn main() -> Result<()> {
                     &ui,
                     &library_state.borrow(),
                     &tracker_state.borrow(),
+                    &suggestions_state.borrow(),
                     "Cached library is stale — rescanning in the background…",
                 );
                 start_library_scan(scan_tx.clone(), library_folders.clone(), &scan_in_flight);
@@ -239,6 +262,215 @@ fn main() -> Result<()> {
         }
     });
 
+    let ui_weak = ui.as_weak();
+    let suggest_library = std::rc::Rc::clone(&library_state);
+    let suggest_suggestions = std::rc::Rc::clone(&suggestions_state);
+    let suggest_hw = std::rc::Rc::clone(&hw_profile_state);
+    let suggest_cache = std::rc::Rc::clone(&req_cache_state);
+    let suggest_manual = std::rc::Rc::clone(&manual_specs_state);
+    let suggest_tracker = std::rc::Rc::clone(&tracker_state);
+    let suggest_tx_cb = suggest_tx.clone();
+    let suggest_in_flight_cb = std::rc::Rc::clone(&suggest_in_flight);
+    let suggest_pending = std::rc::Rc::clone(&pending_suggest);
+    ui.on_suggest_game(move |game_id: slint::SharedString| {
+        let game_id = game_id.to_string();
+        let game = suggest_library
+            .borrow()
+            .iter()
+            .find(|g| g.id == game_id)
+            .cloned();
+        let Some(game) = game else {
+            warn!(game_id = %game_id, "suggestion requested for an unknown game");
+            return;
+        };
+        let now = store::now_epoch_secs();
+        let has_local_source = suggest_manual.borrow().get(&game.id).is_some()
+            || game
+                .appid
+                .map(|a| suggest_cache.borrow().stale(a).is_some())
+                .unwrap_or(false);
+        let text = if game.appid.is_some() && !has_local_source {
+            if !suggest_in_flight_cb.get() {
+                suggest_in_flight_cb.set(true);
+                let appid = game.appid.unwrap();
+                *suggest_pending.borrow_mut() = Some((appid, game.id.clone()));
+                let tx = suggest_tx_cb.clone();
+                let spawned = std::thread::Builder::new()
+                    .name("titan-steam-req".to_owned())
+                    .spawn(move || {
+                        let _ = tx.send((appid, game_settings::fetch_app_details_text(appid)));
+                    });
+                if spawned.is_err() {
+                    suggest_in_flight_cb.set(false);
+                }
+            }
+            "Suggestion: loading official Steam requirements…".to_owned()
+        } else {
+            compute_suggestion_text(
+                &game,
+                &suggest_hw.borrow(),
+                &suggest_cache.borrow(),
+                &suggest_manual.borrow(),
+                now,
+            )
+        };
+        suggest_suggestions
+            .borrow_mut()
+            .insert(game.id.clone(), text);
+        if let Some(ui) = ui_weak.upgrade() {
+            let status = ui.get_library_status().to_string();
+            refresh_library_ui(
+                &ui,
+                &suggest_library.borrow(),
+                &suggest_tracker.borrow(),
+                &suggest_suggestions.borrow(),
+                &status,
+            );
+        }
+    });
+
+    let ui_weak = ui.as_weak();
+    let select_library = std::rc::Rc::clone(&library_state);
+    let select_manual = std::rc::Rc::clone(&manual_specs_state);
+    let select_selected = std::rc::Rc::clone(&selected_game_state);
+    ui.on_select_game(move |game_id: slint::SharedString| {
+        let game_id = game_id.to_string();
+        let found = {
+            let library = select_library.borrow();
+            let manual = select_manual.borrow();
+            library
+                .iter()
+                .find(|g| g.id == game_id)
+                .map(|g| (g.name.clone(), manual.get(&g.id).cloned()))
+        };
+        let Some((name, spec)) = found else {
+            warn!(game_id = %game_id, "selection requested for an unknown game");
+            return;
+        };
+        *select_selected.borrow_mut() = Some(game_id);
+        if let Some(ui) = ui_weak.upgrade() {
+            ui.set_selected_game(name.into());
+            ui.set_manual_cpu(
+                spec.as_ref()
+                    .and_then(|s| s.cpu.clone())
+                    .unwrap_or_default()
+                    .into(),
+            );
+            ui.set_manual_ram(
+                format_gb_input(spec.as_ref().and_then(|s| s.ram_gb)).into(),
+            );
+            ui.set_manual_gpu(
+                spec.as_ref()
+                    .and_then(|s| s.gpu.clone())
+                    .unwrap_or_default()
+                    .into(),
+            );
+            ui.set_manual_vram(
+                format_gb_input(spec.as_ref().and_then(|s| s.vram_gb)).into(),
+            );
+            ui.set_spec_status(
+                if spec.is_some() {
+                    "Manual spec loaded from saved values."
+                } else {
+                    "No manual spec saved for this game yet — fill in what it needs, then Save."
+                }
+                .into(),
+            );
+        }
+    });
+
+    let ui_weak = ui.as_weak();
+    let save_selected = std::rc::Rc::clone(&selected_game_state);
+    let save_manual = std::rc::Rc::clone(&manual_specs_state);
+    let save_library = std::rc::Rc::clone(&library_state);
+    let save_suggestions = std::rc::Rc::clone(&suggestions_state);
+    let save_hw = std::rc::Rc::clone(&hw_profile_state);
+    let save_cache = std::rc::Rc::clone(&req_cache_state);
+    let save_tracker = std::rc::Rc::clone(&tracker_state);
+    ui.on_save_manual_spec(
+        move |cpu: slint::SharedString,
+              ram: slint::SharedString,
+              gpu: slint::SharedString,
+              vram: slint::SharedString| {
+            let set_status = |ui: &MainWindow, message: String| {
+                ui.set_spec_status(message.into());
+            };
+            let Some(game_id) = save_selected.borrow().clone() else {
+                if let Some(ui) = ui_weak.upgrade() {
+                    set_status(&ui, "Click a game name first, then save its manual spec.".to_owned());
+                }
+                return;
+            };
+            let ram_gb = match parse_opt_gb_input(&ram) {
+                Ok(value) => value,
+                Err(error) => {
+                    if let Some(ui) = ui_weak.upgrade() {
+                        set_status(&ui, error);
+                    }
+                    return;
+                }
+            };
+            let vram_gb = match parse_opt_gb_input(&vram) {
+                Ok(value) => value,
+                Err(error) => {
+                    if let Some(ui) = ui_weak.upgrade() {
+                        set_status(&ui, error);
+                    }
+                    return;
+                }
+            };
+            let trimmed = |text: &slint::SharedString| {
+                let text = text.trim();
+                if text.is_empty() {
+                    None
+                } else {
+                    Some(text.to_owned())
+                }
+            };
+            let spec = game_settings::ManualGameSpec {
+                cpu: trimmed(&cpu),
+                ram_gb,
+                gpu: trimmed(&gpu),
+                vram_gb,
+                storage_gb: None,
+            };
+            let note = {
+                let mut manual = save_manual.borrow_mut();
+                manual.set(&game_id, spec);
+                match manual.save() {
+                    Ok(()) => "Manual spec saved. The suggestion was recomputed from it.".to_owned(),
+                    Err(error) => format!(
+                        "Spec kept for this session but could not be persisted: {error}"
+                    ),
+                }
+            };
+            {
+                let library = save_library.borrow();
+                if let Some(game) = library.iter().find(|g| g.id == game_id) {
+                    let text = compute_suggestion_text(
+                        game,
+                        &save_hw.borrow(),
+                        &save_cache.borrow(),
+                        &save_manual.borrow(),
+                        store::now_epoch_secs(),
+                    );
+                    save_suggestions.borrow_mut().insert(game_id.clone(), text);
+                }
+            }
+            if let Some(ui) = ui_weak.upgrade() {
+                set_status(&ui, note);
+                let status = ui.get_library_status().to_string();
+                refresh_library_ui(
+                    &ui,
+                    &save_library.borrow(),
+                    &save_tracker.borrow(),
+                    &save_suggestions.borrow(),
+                    &status,
+                );
+            }
+        },
+    );
+
     let (latest_snapshot, worker) = SamplingWorker::start(SamplingMode::Normal)
         .context("failed to start bounded telemetry worker")?;
     let worker = std::rc::Rc::new(worker);
@@ -250,6 +482,12 @@ fn main() -> Result<()> {
     let timer_library = std::rc::Rc::clone(&library_state);
     let timer_scan_in_flight = std::rc::Rc::clone(&scan_in_flight);
     let timer_tracker = std::rc::Rc::clone(&tracker_state);
+    let timer_suggestions = std::rc::Rc::clone(&suggestions_state);
+    let timer_hw_profile = std::rc::Rc::clone(&hw_profile_state);
+    let timer_req_cache = std::rc::Rc::clone(&req_cache_state);
+    let timer_manual = std::rc::Rc::clone(&manual_specs_state);
+    let timer_suggest_in_flight = std::rc::Rc::clone(&suggest_in_flight);
+    let timer_pending_suggest = std::rc::Rc::clone(&pending_suggest);
     let timer_worker = std::rc::Rc::clone(&worker);
     let mut poll_ticks: u64 = 0;
     let mut current_mode = SamplingMode::Normal;
@@ -271,7 +509,69 @@ fn main() -> Result<()> {
                     &ui,
                     &timer_library.borrow(),
                     &timer_tracker.borrow(),
+                    &timer_suggestions.borrow(),
                     &format!("Library · {count} game(s) · scanned just now"),
+                );
+            }
+        }
+        // Steam requirements fetch finished: cache it, then recompute
+        // the pending game's suggestion (offline falls back to cache).
+        while let Ok((appid, fetch_result)) = suggest_rx.try_recv() {
+            timer_suggest_in_flight.set(false);
+            let pending = timer_pending_suggest.borrow().clone();
+            let now = store::now_epoch_secs();
+            let pending_game_text = |cache: &game_settings::SteamRequirementsCache| {
+                match &pending {
+                    Some((pending_appid, game_id)) if *pending_appid == appid => {
+                        let library = timer_library.borrow();
+                        match library.iter().find(|g| &g.id == game_id) {
+                            Some(game) => Some(compute_suggestion_text(
+                                game,
+                                &timer_hw_profile.borrow(),
+                                cache,
+                                &timer_manual.borrow(),
+                                now,
+                            )),
+                            None => None,
+                        }
+                    }
+                    _ => None,
+                }
+            };
+            let text = match fetch_result {
+                Ok(body) => match game_settings::parse_app_requirements(&body, appid) {
+                    Ok(set) => {
+                        timer_req_cache.borrow_mut().insert(appid, set, now);
+                        if let Err(error) = timer_req_cache.borrow().save() {
+                            warn!(%error, "Steam requirements cache could not be persisted");
+                        }
+                        pending_game_text(&timer_req_cache.borrow())
+                    }
+                    Err(error) => Some(format!(
+                        "Suggestion: unknown — Steam returned no usable requirements ({error})."
+                    )),
+                },
+                Err(error) => {
+                    if timer_req_cache.borrow().stale(appid).is_some() {
+                        pending_game_text(&timer_req_cache.borrow())
+                    } else {
+                        Some(format!(
+                            "Suggestion: unknown — could not load Steam requirements ({error}); no cached copy on this PC."
+                        ))
+                    }
+                }
+            };
+            if let (Some(text), Some((_, game_id))) = (text, pending) {
+                timer_suggestions.borrow_mut().insert(game_id, text);
+            }
+            if let Some(ui) = ui_weak.upgrade() {
+                let status = ui.get_library_status().to_string();
+                refresh_library_ui(
+                    &ui,
+                    &timer_library.borrow(),
+                    &timer_tracker.borrow(),
+                    &timer_suggestions.borrow(),
+                    &status,
                 );
             }
         }
@@ -337,6 +637,7 @@ fn main() -> Result<()> {
                     &ui,
                     &timer_library.borrow(),
                     &timer_tracker.borrow(),
+                    &timer_suggestions.borrow(),
                     &status,
                 );
                 let now_playing = match timer_tracker.borrow().currently_playing() {
@@ -371,6 +672,17 @@ fn main() -> Result<()> {
                 if let Some(ui) = ui_weak.upgrade() {
                     apply_snapshot(&ui, snapshot.as_ref(), false);
                 }
+                *timer_hw_profile.borrow_mut() = Some(
+                    game_settings::HardwareProfile::from_snapshot(snapshot.as_ref()),
+                );
+                recompute_suggestions(
+                    &timer_library.borrow(),
+                    &timer_hw_profile.borrow(),
+                    &timer_req_cache.borrow(),
+                    &timer_manual.borrow(),
+                    &mut timer_suggestions.borrow_mut(),
+                    store::now_epoch_secs(),
+                );
             }
         }
 
@@ -514,10 +826,98 @@ fn start_library_scan(
 }
 
 /// Pushes the library model + status line to the Gaming page.
+/// Builds the always-suggestion-labelled verdict text for one game
+/// (R5): manual spec first, then fresh/cached Steam requirements.
+fn compute_suggestion_text(
+    game: &game_library::GameEntry,
+    hw: &Option<game_settings::HardwareProfile>,
+    cache: &game_settings::SteamRequirementsCache,
+    manual: &game_settings::ManualSpecs,
+    now: i64,
+) -> String {
+    if let Some(spec) = manual.get(&game.id) {
+        return match hw.as_ref() {
+            Some(hw) => {
+                let (verdict, detail) =
+                    game_settings::recommend(hw, &spec.to_requirement_set());
+                format!(
+                    "Suggestion: {} — {} (your manual spec)",
+                    verdict.label(),
+                    detail
+                )
+            }
+            None => "Suggestion: unknown — hardware not detected yet (open Overview once).".to_owned(),
+        };
+    }
+    if let Some(appid) = game.appid {
+        let fresh = cache.fresh(appid, now);
+        let entry = fresh.or_else(|| cache.stale(appid));
+        return match (entry, hw.as_ref()) {
+            (Some(entry), Some(hw)) => {
+                let (verdict, detail) =
+                    game_settings::recommend(hw, &entry.to_requirement_set());
+                let suffix = if fresh.is_some() { "" } else { " (cached requirements)" };
+                format!("Suggestion: {} — {detail}{suffix}", verdict.label())
+            }
+            (Some(_), None) => {
+                "Suggestion: unknown — hardware not detected yet (open Overview once).".to_owned()
+            }
+            (None, _) => {
+                "Suggestion: unknown — press Suggest to load the official Steam requirements (needs internet once).".to_owned()
+            }
+        };
+    }
+    "Suggestion: unknown — add a manual spec below for this game.".to_owned()
+}
+
+/// Recomputes every already-shown suggestion against the newest
+/// hardware profile (called when a fresh snapshot arrives).
+fn recompute_suggestions(
+    library: &[game_library::GameEntry],
+    hw: &Option<game_settings::HardwareProfile>,
+    cache: &game_settings::SteamRequirementsCache,
+    manual: &game_settings::ManualSpecs,
+    suggestions: &mut std::collections::BTreeMap<String, String>,
+    now: i64,
+) {
+    if suggestions.is_empty() {
+        return;
+    }
+    for (game_id, text) in suggestions.iter_mut() {
+        if let Some(game) = library.iter().find(|g| &g.id == game_id) {
+            *text = compute_suggestion_text(game, hw, cache, manual, now);
+        }
+    }
+}
+
+/// Parses a GB input field: empty is `None`, anything else must be a
+/// positive finite number.
+fn parse_opt_gb_input(text: &str) -> Result<Option<f64>, String> {
+    let trimmed = text.trim();
+    if trimmed.is_empty() {
+        return Ok(None);
+    }
+    match trimmed.parse::<f64>() {
+        Ok(value) if value.is_finite() && value > 0.0 => Ok(Some(value)),
+        _ => Err(format!(
+            "'{trimmed}' is not a positive number — enter GB like 16 or 6.5, or leave it empty."
+        )),
+    }
+}
+
+fn format_gb_input(value: Option<f64>) -> String {
+    match value {
+        Some(v) if v.fract() == 0.0 => format!("{}", v as i64),
+        Some(v) => format!("{v}"),
+        None => String::new(),
+    }
+}
+
 fn refresh_library_ui(
     ui: &MainWindow,
     games: &[game_library::GameEntry],
     tracker: &playtime::SessionTracker,
+    suggestions: &std::collections::BTreeMap<String, String>,
     status: &str,
 ) {
     let rows: Vec<GameRow> = games
@@ -535,6 +935,11 @@ fn refresh_library_ui(
                 name: game.name.clone().into(),
                 detail: detail.into(),
                 source: game.source.clone().into(),
+                suggestion: suggestions
+                    .get(&game.id)
+                    .cloned()
+                    .unwrap_or_default()
+                    .into(),
             }
         })
         .collect();

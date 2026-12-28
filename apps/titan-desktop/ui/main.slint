@@ -909,6 +909,7 @@ export struct GameRow {
     name: string,
     detail: string,
     source: string,
+    suggestion: string,
 }
 
 component SmallButton inherits Rectangle {
@@ -943,9 +944,12 @@ component GameRowCard inherits Surface {
     in property <string> name;
     in property <string> detail;
     in property <string> source;
+    in property <string> suggestion: "";
     callback launch(string);
+    callback select(string);
+    callback suggest(string);
 
-    preferred-height: 52px;
+    preferred-height: 68px;
     border-radius: ThemeTokens.radius-sm;
 
     HorizontalLayout {
@@ -959,12 +963,22 @@ component GameRowCard inherits Surface {
             vertical-stretch: 1;
             spacing: 2px;
 
-            Text {
-                text: root.name;
-                color: ThemeTokens.text;
-                font-size: 13px;
-                font-weight: 600;
-                overflow: elide;
+            Rectangle {
+                height: 18px;
+
+                Text {
+                    width: parent.width;
+                    height: parent.height;
+                    text: root.name;
+                    color: ThemeTokens.text;
+                    font-size: 13px;
+                    font-weight: 600;
+                    overflow: elide;
+                }
+
+                TouchArea {
+                    clicked => { root.select(root.game-id); }
+                }
             }
 
             Text {
@@ -972,6 +986,15 @@ component GameRowCard inherits Surface {
                 color: ThemeTokens.text-muted;
                 font-size: 11px;
                 overflow: elide;
+            }
+
+            Text {
+                text: root.suggestion;
+                visible: root.suggestion != "";
+                color: ThemeTokens.accent-secondary;
+                font-size: 11px;
+                wrap: word-wrap;
+                overflow: clip;
             }
         }
 
@@ -985,6 +1008,11 @@ component GameRowCard inherits Surface {
             label: "Launch";
             clicked => { root.launch(root.game-id); }
         }
+
+        SmallButton {
+            label: "Suggest";
+            clicked => { root.suggest(root.game-id); }
+        }
     }
 }
 
@@ -992,8 +1020,20 @@ component GamingPage inherits Rectangle {
     in property <[GameRow]> games;
     in property <string> library-status: "Library not scanned yet.";
     in property <string> now-playing: "";
+    in-out property <string> selected-game: "";
+    in-out property <string> manual-cpu: "";
+    in-out property <string> manual-ram: "";
+    in-out property <string> manual-gpu: "";
+    in-out property <string> manual-vram: "";
+    in property <string> spec-status: "Click a game name to select it, then optionally save a manual spec for exe games.";
     callback launch-game(string);
     callback refresh-library();
+    callback select-game(string);
+    callback suggest-game(string);
+    callback save-manual-spec(string, string, string, string);
+    callback select-game(string);
+    callback suggest-game(string);
+    callback save-manual-spec(string, string, string, string);
 
     ScrollView {
         x: 0px;
@@ -1081,8 +1121,107 @@ component GamingPage inherits Rectangle {
                             name: game.name;
                             detail: game.detail;
                             source: game.source;
+                            suggestion: game.suggestion;
                             launch(id) => { root.launch-game(id); }
+                            select(id) => { root.select-game(id); }
+                            suggest(id) => { root.suggest-game(id); }
                         }
+                    }
+                }
+            }
+
+            Surface {
+                preferred-height: 150px;
+
+                VerticalLayout {
+                    x: ThemeTokens.sp-lg;
+                    y: ThemeTokens.sp-md;
+                    width: parent.width - 40px;
+                    spacing: ThemeTokens.sp-xs;
+
+                    HorizontalLayout {
+                        spacing: ThemeTokens.sp-sm;
+
+                        SectionLabel { text: "MANUAL SPEC (FOR EXE GAMES)"; }
+
+                        Rectangle { horizontal-stretch: 1; }
+
+                        Text {
+                            text: root.selected-game == "" ? "No game selected" : "Selected: " + root.selected-game;
+                            color: ThemeTokens.text-secondary;
+                            font-size: 12px;
+                            font-weight: 600;
+                            overflow: elide;
+                        }
+                    }
+
+                    HorizontalLayout {
+                        spacing: ThemeTokens.sp-sm;
+
+                        VerticalLayout {
+                            horizontal-stretch: 2;
+                            spacing: 2px;
+                            SectionLabel { text: "CPU (e.g. Intel Core i5-10400F)"; }
+                            TextInput {
+                                height: 28px;
+                                single-line: true;
+                                text <=> root.manual-cpu;
+                            }
+                        }
+
+                        VerticalLayout {
+                            horizontal-stretch: 1;
+                            spacing: 2px;
+                            SectionLabel { text: "RAM GB"; }
+                            TextInput {
+                                height: 28px;
+                                single-line: true;
+                                text <=> root.manual-ram;
+                            }
+                        }
+
+                        VerticalLayout {
+                            horizontal-stretch: 2;
+                            spacing: 2px;
+                            SectionLabel { text: "GPU (e.g. GeForce GTX 1660)"; }
+                            TextInput {
+                                height: 28px;
+                                single-line: true;
+                                text <=> root.manual-gpu;
+                            }
+                        }
+
+                        VerticalLayout {
+                            horizontal-stretch: 1;
+                            spacing: 2px;
+                            SectionLabel { text: "VRAM GB"; }
+                            TextInput {
+                                height: 28px;
+                                single-line: true;
+                                text <=> root.manual-vram;
+                            }
+                        }
+
+                        SmallButton {
+                            width: 150px;
+                            label: "Save manual spec";
+                            clicked => { root.save-manual-spec(root.manual-cpu, root.manual-ram, root.manual-gpu, root.manual-vram); }
+                        }
+                    }
+
+                    Text {
+                        text: root.spec-status;
+                        color: ThemeTokens.text-muted;
+                        font-size: 11px;
+                        wrap: word-wrap;
+                        overflow: clip;
+                    }
+
+                    Text {
+                        text: "Settings are compared with your detected hardware and shown only as a suggestion, never as a guarantee.";
+                        color: ThemeTokens.text-faint;
+                        font-size: 11px;
+                        wrap: word-wrap;
                     }
                 }
             }
@@ -1739,6 +1878,12 @@ export component MainWindow inherits Window {
     in-out property <[GameRow]> games;
     in-out property <string> library-status: "Library not scanned yet.";
     in-out property <string> now-playing: "";
+    in-out property <string> selected-game: "";
+    in-out property <string> manual-cpu: "";
+    in-out property <string> manual-ram: "";
+    in-out property <string> manual-gpu: "";
+    in-out property <string> manual-vram: "";
+    in-out property <string> spec-status: "Click a game name to select it, then optionally save a manual spec for exe games.";
 
     callback navigate(int);
     callback apply-theme(int);
@@ -2058,8 +2203,17 @@ export component MainWindow inherits Window {
                         games: root.games;
                         library-status: root.library-status;
                         now-playing: root.now-playing;
+                        selected-game <=> root.selected-game;
+                        manual-cpu <=> root.manual-cpu;
+                        manual-ram <=> root.manual-ram;
+                        manual-gpu <=> root.manual-gpu;
+                        manual-vram <=> root.manual-vram;
+                        spec-status: root.spec-status;
                         launch-game(id) => { root.launch-game(id); }
                         refresh-library() => { root.refresh-library(); }
+                        select-game(id) => { root.select-game(id); }
+                        suggest-game(id) => { root.suggest-game(id); }
+                        save-manual-spec(cpu, ram, gpu, vram) => { root.save-manual-spec(cpu, ram, gpu, vram); }
                     }
 
                     PerformancePage {
