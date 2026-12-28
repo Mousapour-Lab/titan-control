@@ -2,9 +2,11 @@
 
 mod config;
 mod games;
+mod processes;
 mod provider;
 mod providers;
 mod scheduler;
+mod sessions;
 mod state;
 mod telemetry;
 mod theme;
@@ -13,6 +15,7 @@ use anyhow::{Context, Result};
 use config::AppConfig;
 use games::GameEntry;
 use scheduler::{SamplingMode, SamplingWorker};
+use sessions::{SessionTracker, SessionTransition};
 use slint::{ComponentHandle, Timer, TimerMode};
 use state::{AppEvent, AppState, Page};
 use std::sync::Arc;
@@ -73,9 +76,26 @@ fn main() -> Result<()> {
     state.borrow_mut().seed_theme(initial_theme);
     // Shared with the launch/rescan callbacks below (single GUI thread).
     let games_state = std::rc::Rc::new(std::cell::RefCell::new(initial_games));
+    // Play sessions (ticket 04): load persisted history and close any
+    // session left open by a crashed/killed previous run (R3).
+    let sessions_file = sessions::sessions_path();
+    let mut initial_tracker = sessions_file
+        .as_deref()
+        .and_then(sessions::load_sessions)
+        .unwrap_or_default();
+    if initial_tracker.recover_open_session() {
+        info!("recovered an unfinished play session from the previous run");
+        if let Some(path) = sessions_file.as_deref() {
+            if let Err(error) = sessions::save_sessions(path, &initial_tracker) {
+                warn!(%error, "could not persist recovered play sessions");
+            }
+        }
+    }
+    let sessions_state = std::rc::Rc::new(std::cell::RefCell::new(initial_tracker));
     refresh_gaming_ui(
         &ui,
         &games_state.borrow(),
+        &sessions_state.borrow(),
         if library_from_cache {
             "Loaded from cache · Rescan library refreshes it."
         } else {
@@ -188,6 +208,7 @@ fn main() -> Result<()> {
     // Explicit rescan (ticket 03, R6): refreshes every source and the cache.
     let ui_weak = ui.as_weak();
     let rescan_games = std::rc::Rc::clone(&games_state);
+    let rescan_sessions = std::rc::Rc::clone(&sessions_state);
     let rescan_roots = games::default_scan_roots(&config.game_folders);
     let rescan_cache_path = library_cache_path.clone();
     ui.on_rescan_library(move || {
@@ -203,7 +224,12 @@ fn main() -> Result<()> {
         info!(count, "game library rescanned");
         if let Some(ui) = ui_weak.upgrade() {
             let games = rescan_games.borrow();
-            refresh_gaming_ui(&ui, &games, "Rescanned this PC just now · cache updated.");
+            refresh_gaming_ui(
+                &ui,
+                &games,
+                &rescan_sessions.borrow(),
+                "Rescanned this PC just now · cache updated.",
+            );
         }
     });
 
@@ -212,12 +238,28 @@ fn main() -> Result<()> {
 
     let (latest_snapshot, worker) = SamplingWorker::start(SamplingMode::Normal)
         .context("failed to start bounded telemetry worker")?;
+    // Shared with the 1 s UI timer below (single GUI thread): the timer
+    // switches sampling to Gaming mode while a tracked game runs (R5).
+    let worker = std::rc::Rc::new(worker);
+    let timer_games = std::rc::Rc::clone(&games_state);
+    let timer_sessions = std::rc::Rc::clone(&sessions_state);
+    let timer_worker = std::rc::Rc::clone(&worker);
+    let timer_sessions_path = sessions_file.clone();
+    let mut last_process_poll: Option<Instant> = None;
     let ui_weak = ui.as_weak();
     let timer = Timer::default();
     let mut last_snapshot: Option<Arc<TelemetrySnapshot>> = None;
     let mut last_update = Instant::now();
     let mut stale_notice_shown = false;
     timer.start(TimerMode::Repeated, Duration::from_secs(1), move || {
+        poll_game_sessions(
+            &ui_weak,
+            &timer_games,
+            &timer_sessions,
+            &timer_worker,
+            timer_sessions_path.as_deref(),
+            &mut last_process_poll,
+        );
         let snapshot = match latest_snapshot.lock() {
             Ok(slot) => slot.as_ref().cloned(),
             Err(_) => {
@@ -265,6 +307,21 @@ fn main() -> Result<()> {
     );
     let result = ui.run().context("Slint event loop failed");
     timer.stop();
+    // Graceful close: end any still-running session at shutdown time so
+    // its duration is exact (a crash still recovers via last-seen, R3).
+    {
+        let mut tracker = sessions_state.borrow_mut();
+        if tracker.active().is_some() {
+            tracker.observe(None, games::now_unix_seconds());
+            if let Some(path) = sessions_file.as_deref() {
+                if let Err(error) = sessions::save_sessions(path, &tracker) {
+                    warn!(%error, "could not persist play sessions at shutdown");
+                }
+            }
+        }
+    }
+    // Dropping the timer releases its worker/games/sessions clones first.
+    drop(timer);
     drop(worker);
     info!("application event loop ended");
     result
@@ -358,10 +415,35 @@ fn install_panic_hook(log_path: std::path::PathBuf) {
     }));
 }
 
-/// Pushes the current library rows into the Gaming page models.
-fn refresh_gaming_ui(ui: &MainWindow, games: &[GameEntry], status: &str) {
+/// Pushes the current library rows into the Gaming page models, including
+/// per-game total playtime and the running marker (ticket 04, R4).
+fn refresh_gaming_ui(
+    ui: &MainWindow,
+    games: &[GameEntry],
+    tracker: &SessionTracker,
+    status: &str,
+) {
     let names: Vec<String> = games.iter().map(|game| game.name.clone()).collect();
-    let details: Vec<String> = games.iter().map(GameEntry::display_detail).collect();
+    let details: Vec<String> = games
+        .iter()
+        .map(|game| {
+            let mut detail = game.display_detail();
+            let summary = tracker.summary_for(&sessions::game_identity_key(game));
+            if summary.running {
+                detail.push_str(" · RUNNING");
+            }
+            if summary.total_secs > 0 {
+                detail.push_str(&format!(
+                    " · Total {}",
+                    sessions::format_duration(summary.total_secs)
+                ));
+            }
+            if summary.session_count > 0 {
+                detail.push_str(&format!(" · {} session(s)", summary.session_count));
+            }
+            detail
+        })
+        .collect();
     let name_model: Vec<slint::SharedString> =
         names.into_iter().map(slint::SharedString::from).collect();
     let detail_model: Vec<slint::SharedString> =
@@ -375,6 +457,88 @@ fn refresh_gaming_ui(ui: &MainWindow, games: &[GameEntry], status: &str) {
     };
     ui.set_games_count(count.into());
     ui.set_games_status(status.into());
+}
+
+/// One process-poll cycle (throttled to 5 s): detect the running game,
+/// advance the session state machine, switch the sampler mode, persist,
+/// and refresh the Gaming rows + Overview active-game card.
+fn poll_game_sessions(
+    ui_weak: &slint::Weak<MainWindow>,
+    games_state: &std::rc::Rc<std::cell::RefCell<Vec<GameEntry>>>,
+    sessions_state: &std::rc::Rc<std::cell::RefCell<SessionTracker>>,
+    worker: &SamplingWorker,
+    sessions_path: Option<&std::path::Path>,
+    last_poll: &mut Option<Instant>,
+) {
+    let due = last_poll.is_none_or(|polled_at| polled_at.elapsed() >= Duration::from_secs(5));
+    if !due {
+        return;
+    }
+    *last_poll = Some(Instant::now());
+    let processes = processes::enumerate_processes();
+    let detected = {
+        let games = games_state.borrow();
+        sessions::detect_running_game(&games, &processes)
+    };
+    let transition = {
+        let mut tracker = sessions_state.borrow_mut();
+        tracker.observe(detected.as_ref(), games::now_unix_seconds())
+    };
+    match &transition {
+        SessionTransition::Started(key) => {
+            info!(game_key = %key, "play session started; gaming sampling mode");
+            if let Err(error) = worker.set_mode(SamplingMode::Gaming) {
+                warn!(%error, "could not switch sampler to gaming mode");
+            }
+        }
+        SessionTransition::Ended(key) => {
+            info!(game_key = %key, "play session ended; normal sampling mode");
+            if let Err(error) = worker.set_mode(SamplingMode::Normal) {
+                warn!(%error, "could not switch sampler back to normal mode");
+            }
+        }
+        SessionTransition::Switched { from, to } => {
+            info!(from = %from, to = %to, "play session switched; staying in gaming mode");
+        }
+        SessionTransition::None => {}
+    }
+    let has_transition = transition != SessionTransition::None;
+    let is_active = sessions_state.borrow().active().is_some();
+    if has_transition || is_active {
+        if let Some(path) = sessions_path {
+            let tracker = sessions_state.borrow();
+            if let Err(error) = sessions::save_sessions(path, &tracker) {
+                warn!(%error, "could not persist play sessions");
+            }
+        }
+    }
+    if let Some(ui) = ui_weak.upgrade() {
+        if has_transition || is_active {
+            let status = ui.get_games_status().to_string();
+            let games = games_state.borrow();
+            let tracker = sessions_state.borrow();
+            refresh_gaming_ui(&ui, &games, &tracker, &status);
+        }
+        let tracker = sessions_state.borrow();
+        update_active_game_ui(&ui, &tracker);
+    }
+}
+
+/// Overview "ACTIVE GAME" card from the live session (ticket 04).
+fn update_active_game_ui(ui: &MainWindow, tracker: &SessionTracker) {
+    match tracker.active() {
+        Some(session) => {
+            ui.set_active_game_name(session.game_name.clone().into());
+            let elapsed = sessions::format_duration(session.duration_secs());
+            ui.set_active_game_detail(
+                format!("Running · {elapsed} this session · tracked locally").into(),
+            );
+        }
+        None => {
+            ui.set_active_game_name("—".into());
+            ui.set_active_game_detail("No tracked game is running right now.".into());
+        }
+    }
 }
 
 fn page_subtitle(page: Page) -> &'static str {

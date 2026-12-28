@@ -1,6 +1,6 @@
 # TITAN Control
 
-TITAN Control is a lightweight native Windows hardware-monitoring and gaming-control application under staged development. The repository contains the Milestone 1 shell and an integrated Milestone 2 **read-only preview**. Game detection, history, recording, and system controls are not implemented.
+TITAN Control is a lightweight native Windows hardware-monitoring and gaming-control application under staged development. The repository contains the Milestone 1 shell and an integrated Milestone 2 **read-only preview**. Running-game detection, history, recording, and system controls are not implemented.
 
 ## Current status
 
@@ -17,6 +17,7 @@ Implemented in source:
 - a central design-token system (`ThemeTokens` in `ui/main.slint`, see `docs/DESIGN_SYSTEM.md`) with three instantly switchable, persisted themes (Vice City default, Cyberpunk, Tactical) and redesigned Overview/Hardware pages plus honestly-labelled planned pages for the remaining nine sections;
 - a provider temperature of 0 °C is treated as an invalid sentinel (never displayed as a live temperature), and release builds log to `%APPDATA%\TITAN Control\logs\titan.log` with startup rotation and no console window;
 - test-only provider injection for scheduler lifecycle tests.
+- a real Gaming page: installed games scanned from Steam libraries (`libraryfolders.vdf`/`appmanifest_*.acf`), the Windows uninstall registry, the Start menu, and user folders (`game_folders` in `settings.toml`), deduped by appid/exe path, cached in `game-library.json`, and launched from the page (Steam via `steam://rungameid/<appid>`, standalone exes directly).
 
 Milestone 2 is **not accepted or hardware-verified**. A Windows Release build, Windows runtime launch, comparison with independent tools, and resource measurements are still required. Unsupported CPU, DIMM, motherboard, and storage sensors must not be inferred from component names.
 

@@ -571,6 +571,8 @@ component OverviewPage inherits Rectangle {
     in property <string> telemetry-summary;
     in property <string> inventory-summary;
     in property <string> device-stats;
+    in property <string> active-game-name;
+    in property <string> active-game-detail;
 
     VerticalLayout {
         x: ThemeTokens.sp-xl;
@@ -693,14 +695,15 @@ component OverviewPage inherits Rectangle {
                     SectionLabel { text: "ACTIVE GAME"; }
 
                     Text {
-                        text: "—";
+                        text: root.active-game-name;
                         color: ThemeTokens.text;
                         font-size: 24px;
                         font-weight: 700;
+                        overflow: elide;
                     }
 
                     Text {
-                        text: "Game detection is not implemented; nothing is guessed here.";
+                        text: root.active-game-detail;
                         color: ThemeTokens.text-muted;
                         font-size: 11px;
                         wrap: word-wrap;
@@ -1663,6 +1666,8 @@ export component MainWindow inherits Window {
     in-out property <[string]> game-names;
     in-out property <[string]> game-details;
     in-out property <string> games-count: "0 games";
+    in-out property <string> active-game-name: "—";
+    in-out property <string> active-game-detail: "No tracked game is running right now.";
     in-out property <string> games-status: "Waiting for the first library scan.";
 
     callback navigate(int);
@@ -1960,6 +1965,8 @@ export component MainWindow inherits Window {
                         telemetry-summary: root.telemetry-summary;
                         inventory-summary: root.inventory-summary;
                         device-stats: root.device-stats;
+                        active-game-name: root.active-game-name;
+                        active-game-detail: root.active-game-detail;
                     }
 
                     HardwarePage {
