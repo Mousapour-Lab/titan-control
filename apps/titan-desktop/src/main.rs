@@ -2,16 +2,20 @@
 
 mod config;
 mod games;
+mod processes;
 mod provider;
 mod providers;
 mod scheduler;
+mod sessions;
 mod state;
 mod telemetry;
 mod theme;
 
 use anyhow::{Context, Result};
 use config::AppConfig;
-use games::{GameLibrary, ScanOptions, default_steam_dirs};
+use games::{GameEntry, GameLibrary, ScanOptions, default_steam_dirs};
+use processes::{ProcessInfo, ProcessPoller};
+use sessions::{SessionTracker, format_duration, format_unix_datetime};
 use scheduler::{SamplingMode, SamplingWorker};
 use slint::{ComponentHandle, Timer, TimerMode};
 use state::{AppEvent, AppState, Page};
@@ -131,25 +135,52 @@ fn main() -> Result<()> {
             ui.set_start_minimized_enabled(enabled);
         }
     });
-    // Game library (ticket 03): scanned once at startup into an
-    // in-memory cache; Rescan forces a fresh pass. Launching goes
-    // through games::launch_game (steam:// for Steam games, exe with
-    // its folder as working directory otherwise).
+    // Game library (ticket 03) + playtime (ticket 04): the library is
+    // scanned once at startup into an in-memory cache; Rescan forces a
+    // fresh pass. Launching goes through games::launch_game (steam://
+    // for Steam games, exe with its folder as working directory
+    // otherwise). Sessions load from sessions.json; an open session
+    // left by a crash is closed at its last heartbeat (R3).
     let scan_options = scan_options_from_config(&config);
-    let library = std::rc::Rc::new(std::cell::RefCell::new(GameLibrary::new()));
+    let sessions_path = data_file_path("sessions.json");
+    let mut tracker = match sessions_path.as_deref() {
+        Some(path) => SessionTracker::load_from(path).unwrap_or_else(|error| {
+            warn!(%error, "session history unreadable; starting with empty history");
+            SessionTracker::new()
+        }),
+        None => SessionTracker::new(),
+    };
+    let recovered = tracker.recover_interrupted();
+    if recovered > 0 {
+        info!(
+            recovered,
+            "closed interrupted play session(s) at their last heartbeat"
+        );
+        if let Some(path) = sessions_path.as_deref() {
+            if let Err(error) = tracker.save_to(path) {
+                warn!(%error, "could not persist recovered sessions");
+            }
+        }
+    }
+    let gaming = std::rc::Rc::new(std::cell::RefCell::new(GamingRuntime {
+        library: GameLibrary::new(),
+        tracker,
+        sessions_path,
+        last_processes: Vec::new(),
+    }));
     {
-        let mut library = library.borrow_mut();
-        let found = library.get_or_scan(&scan_options);
+        let mut gaming = gaming.borrow_mut();
+        let found = gaming.library.get_or_scan(&scan_options);
         info!(games = found.len(), "game library scanned at startup");
     }
     let ui_weak = ui.as_weak();
-    let launch_library = std::rc::Rc::clone(&library);
+    let launch_gaming = std::rc::Rc::clone(&gaming);
     ui.on_launch_game(move |index| {
         if index < 0 {
             warn!(index, "ignored out-of-range launch request");
             return;
         }
-        let game = launch_library.borrow().get(index as usize).cloned();
+        let game = launch_gaming.borrow().library.get(index as usize).cloned();
         let Some(game) = game else {
             warn!(
                 index,
@@ -173,18 +204,18 @@ fn main() -> Result<()> {
     });
 
     let ui_weak = ui.as_weak();
-    let rescan_library = std::rc::Rc::clone(&library);
+    let rescan_gaming = std::rc::Rc::clone(&gaming);
     let rescan_options = scan_options.clone();
     ui.on_rescan_games(move || {
-        let count = rescan_library.borrow_mut().rescan(&rescan_options).len();
+        let count = rescan_gaming.borrow_mut().library.rescan(&rescan_options).len();
         info!(games = count, "game library rescanned");
         if let Some(ui) = ui_weak.upgrade() {
-            refresh_library_ui(&ui, &rescan_library.borrow(), None);
+            refresh_library_ui(&ui, &rescan_gaming.borrow(), unix_now(), None);
         }
     });
 
     if let Some(ui_window) = ui.as_weak().upgrade() {
-        refresh_library_ui(&ui_window, &library.borrow(), None);
+        refresh_library_ui(&ui_window, &gaming.borrow(), unix_now(), None);
     }
 
     // `config` itself is consumed by the clones above.
@@ -192,12 +223,61 @@ fn main() -> Result<()> {
 
     let (latest_snapshot, worker) = SamplingWorker::start(SamplingMode::Normal)
         .context("failed to start bounded telemetry worker")?;
+    // The timer closure (and only it) drives adaptive mode switches;
+    // the worker lives in a cell so the closure can borrow it while
+    // the main function still owns shutdown after the event loop.
+    let worker_cell = std::rc::Rc::new(std::cell::RefCell::new(Some(worker)));
+    let timer_worker = std::rc::Rc::clone(&worker_cell);
+    let timer_gaming = std::rc::Rc::clone(&gaming);
     let ui_weak = ui.as_weak();
     let timer = Timer::default();
     let mut last_snapshot: Option<Arc<TelemetrySnapshot>> = None;
     let mut last_update = Instant::now();
     let mut stale_notice_shown = false;
+    let mut process_poller = ProcessPoller::new();
+    let mut poll_tick: u64 = 0;
+    let mut current_mode = SamplingMode::Normal;
     timer.start(TimerMode::Repeated, Duration::from_secs(1), move || {
+        // Game detection + session tracking (ticket 04): poll the
+        // process list every third second (~one poll granularity),
+        // feed the matcher into the session state machine, persist
+        // on change, switch the sampler to Gaming while a game runs
+        // (R5), and refresh the Gaming page (totals/last session R4).
+        poll_tick += 1;
+        if poll_tick % 3 == 0 {
+            let processes = process_poller.poll();
+            let now = unix_now();
+            let mut runtime = timer_gaming.borrow_mut();
+            runtime.last_processes = processes.clone();
+            let detected = detect_running_game(&processes, runtime.library.games());
+            let changed = runtime.tracker.observe(detected.as_ref(), now);
+            if changed {
+                if let Some(path) = runtime.sessions_path.as_deref() {
+                    if let Err(error) = runtime.tracker.save_to(path) {
+                        warn!(%error, "could not persist play sessions");
+                    }
+                }
+            }
+            let desired_mode = if runtime.tracker.active_session().is_some() {
+                SamplingMode::Gaming
+            } else {
+                SamplingMode::Normal
+            };
+            if desired_mode != current_mode {
+                current_mode = desired_mode;
+                if let Some(worker) = timer_worker.borrow().as_ref() {
+                    if let Err(error) = worker.set_mode(desired_mode) {
+                        warn!(%error, "could not switch sampling mode");
+                    } else {
+                        info!(?desired_mode, "sampling mode switched by game detection");
+                    }
+                }
+            }
+            drop(runtime);
+            if let Some(ui) = ui_weak.upgrade() {
+                refresh_library_ui(&ui, &timer_gaming.borrow(), now, None);
+            }
+        }
         let snapshot = match latest_snapshot.lock() {
             Ok(slot) => slot.as_ref().cloned(),
             Err(_) => {
@@ -245,7 +325,10 @@ fn main() -> Result<()> {
     );
     let result = ui.run().context("Slint event loop failed");
     timer.stop();
-    drop(worker);
+    drop(timer);
+    if let Some(worker) = worker_cell.borrow_mut().take() {
+        drop(worker);
+    }
     info!("application event loop ended");
     result
 }
@@ -263,14 +346,81 @@ fn scan_options_from_config(config: &AppConfig) -> ScanOptions {
     }
 }
 
-/// Pushes the cached library into the Gaming page model. `status`
-/// overrides the computed summary line (recent launch result, etc.).
-/// Playtime/suggestion columns are refined by tickets 04/05; they are
-/// labelled honestly here until those stores exist — this function is
-/// the single place that builds [`GameRow`]s, so later tickets extend
-/// the text instead of duplicating row construction.
-fn refresh_library_ui(ui: &MainWindow, library: &GameLibrary, status: Option<&str>) {
-    let rows: Vec<GameRow> = library
+/// Shared gaming state (tickets 03–05, 15, 18): the GUI thread owns
+/// this through an `Rc<RefCell<..>>`, exactly like the theme state.
+/// The 1-second UI timer is the only poller; callbacks mutate through
+/// the same cell, so library, sessions and the latest process list
+/// can never disagree with each other.
+struct GamingRuntime {
+    library: GameLibrary,
+    tracker: SessionTracker,
+    sessions_path: Option<std::path::PathBuf>,
+    /// Most recent process poll (ticket 04 detection feeds tickets
+    /// 15/18 evaluation); empty until the first poll tick.
+    last_processes: Vec<ProcessInfo>,
+}
+
+/// File inside the per-user app-data directory (next to settings.toml
+/// and logs/). `None` when no config directory can be determined —
+/// callers then run memory-only instead of crashing.
+fn data_file_path(file_name: &str) -> Option<std::path::PathBuf> {
+    AppConfig::default_directory()
+        .ok()
+        .map(|dir| dir.join(file_name))
+}
+
+fn unix_now() -> i64 {
+    SystemTime::now()
+        .duration_since(SystemTime::UNIX_EPOCH)
+        .map(|d| d.as_secs() as i64)
+        .unwrap_or(0)
+}
+
+/// Pure detection glue (ticket 04 R1): running processes + library ->
+/// the `(key, name)` observation fed to the session tracker.
+fn detect_running_game(
+    processes: &[ProcessInfo],
+    library: &[GameEntry],
+) -> Option<(String, String)> {
+    let index = sessions::match_running_game(processes, library)?;
+    let game = &library[index];
+    Some((game.key(), game.name.clone()))
+}
+
+/// Playtime line for one library row (ticket 04 R4): recorded total
+/// plus the latest session. The open session (if this is the running
+/// game) measures to its last heartbeat; the NOW PLAYING card shows
+/// the live elapsed time.
+fn playtime_text(runtime: &GamingRuntime, game: &GameEntry) -> String {
+    let key = game.key();
+    match runtime.tracker.last_session_for(&key) {
+        None => "Playtime: not tracked yet".to_owned(),
+        Some(last) => {
+            let total = runtime.tracker.total_seconds_for(&key);
+            let last_end = last.ended_at.unwrap_or(last.last_seen_at);
+            format!(
+                "Total: {} · Last session {} ({})",
+                format_duration(total),
+                format_unix_datetime(last.started_at),
+                format_duration((last_end - last.started_at).max(0))
+            )
+        }
+    }
+}
+
+/// Pushes the library + session state into the Gaming page models.
+/// `status` overrides the computed library summary line (recent
+/// launch result, etc.); the periodic detection refresh passes
+/// `None`, which restores the computed summary — see
+/// [`library_summary`]. Suggestion text is filled by ticket 05.
+fn refresh_library_ui(
+    ui: &MainWindow,
+    runtime: &GamingRuntime,
+    now: i64,
+    status: Option<&str>,
+) {
+    let rows: Vec<GameRow> = runtime
+        .library
         .games()
         .iter()
         .enumerate()
@@ -278,27 +428,39 @@ fn refresh_library_ui(ui: &MainWindow, library: &GameLibrary, status: Option<&st
             idx: index as i32,
             name: game.name.clone().into(),
             detail: game.detail().into(),
-            playtime: "Playtime: not tracked yet".into(),
+            playtime: playtime_text(runtime, game).into(),
             suggestion: "Suggestion: not checked".into(),
             can_launch: game.is_launchable(),
         })
         .collect();
     ui.set_games_model(slint::ModelRc::new(slint::VecModel::from(rows)));
-    let summary = match status {
-        Some(status) => status.to_owned(),
-        None => {
-            if library.games().is_empty() {
-                "No games found yet. Use \u{201c}Rescan library\u{201d}, or add a folder under                  custom_game_folders in settings.toml."
-                    .to_owned()
-            } else {
-                format!(
-                    "{} game(s) found locally. Steam games launch through steam://.",
-                    library.games().len()
-                )
-            }
-        }
+    ui.set_library_status(
+        status
+            .map(str::to_owned)
+            .unwrap_or_else(|| library_summary(runtime))
+            .into(),
+    );
+    let now_playing = match runtime.tracker.active_session() {
+        Some(session) => format!(
+            "{} — {} in this session",
+            session.game_name,
+            format_duration((now - session.started_at).max(0))
+        ),
+        None => "No game is running.".to_owned(),
     };
-    ui.set_library_status(summary.into());
+    ui.set_now_playing(now_playing.into());
+}
+
+fn library_summary(runtime: &GamingRuntime) -> String {
+    if runtime.library.games().is_empty() {
+        "No games found yet. Use \u{201c}Rescan library\u{201d}, or add a folder under          custom_game_folders in settings.toml."
+            .to_owned()
+    } else {
+        format!(
+            "{} game(s) found locally. Steam games launch through steam://.",
+            runtime.library.games().len()
+        )
+    }
 }
 
 /// Log file kept next to `settings.toml`:
@@ -396,7 +558,7 @@ fn page_subtitle(page: Page) -> &'static str {
         }
         Page::Hardware => "Discovered devices and provider-reported sensor readings.",
         Page::Gaming => {
-            "Installed games from Steam, installed apps, the Start menu and your folders — launchable from this list."
+            "Installed games, live session tracking and playtime totals — launchable from this list."
         }
         Page::Performance => {
             "Frame-time analysis is planned; unsupported metrics stay unsupported."
@@ -478,7 +640,7 @@ fn module_notice(page: Page) -> &'static str {
             "Read-only provider data is provisional until compared with independent tools on the target PC."
         }
         Page::Gaming => {
-            "The library is scanned locally on this PC. Launching never injects into or modifies a game process."
+            "The library and sessions are stored locally on this PC. Launching never injects into or modifies a game process."
         }
         _ => {
             "This section is reserved for a later milestone; read-only hardware sampling remains active."

@@ -164,7 +164,7 @@ fn enumerate_process_samples() -> Vec<ProcessSample> {
         if thread_snapshot as isize != INVALID_HANDLE_VALUE
             && !thread_snapshot.is_null()
         {
-            let mut entry = THREADENTRY32::default();
+            let mut entry = std::mem::zeroed::<THREADENTRY32>();
             entry.dwSize = std::mem::size_of::<THREADENTRY32>() as u32;
             if Thread32First(thread_snapshot, &mut entry) != 0 {
                 loop {
@@ -185,7 +185,7 @@ fn enumerate_process_samples() -> Vec<ProcessSample> {
         if snapshot as isize == INVALID_HANDLE_VALUE || snapshot.is_null() {
             return samples;
         }
-        let mut entry = PROCESSENTRY32W::default();
+        let mut entry = std::mem::zeroed::<PROCESSENTRY32W>();
         entry.dwSize = std::mem::size_of::<PROCESSENTRY32W>() as u32;
         if Process32First(snapshot, &mut entry) != 0 {
             loop {

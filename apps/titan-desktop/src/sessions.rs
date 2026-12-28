@@ -250,43 +250,37 @@ impl SessionTracker {
 ///    (robust for Steam games whose launcher exe name varies);
 /// 2. the process path equals the game's known exe;
 /// 3. the process exe file name equals the game's exe file name.
-pub fn match_running_game(
-    processes: &[ProcessInfo],
-    library: &[GameEntry],
-) -> Option<usize> {
-    for (index, game) in library.iter().enumerate() {
-        let install_key = game
-            .install_dir
-            .as_ref()
-            .map(|dir| normalize_path_key(dir));
-        let exe_key = game
-            .exe_path
-            .as_ref()
-            .map(|exe| normalize_path_key(exe));
-        let exe_file_name = game.exe_path.as_ref().and_then(|exe| {
-            exe.file_name()
-                .map(|name| name.to_string_lossy().to_lowercase())
-        });
-        for process in processes {
-            if let (Some(process_path), Some(install)) = (&process.exe_path, &install_key) {
-                let process_key = normalize_path_key(process_path);
-                if process_key == *install || process_key.starts_with(&format!("{install}/")) {
-                    return Some(index);
-                }
-            }
-            if let (Some(process_path), Some(exe)) = (&process.exe_path, &exe_key) {
-                if normalize_path_key(process_path) == *exe {
-                    return Some(index);
-                }
-            }
-            if let Some(file_name) = &exe_file_name {
-                if process.name.to_lowercase() == *file_name {
-                    return Some(index);
-                }
-            }
+/// True when one process belongs to one library game (install-folder
+/// containment, exact exe path, or exe file-name equality — see
+/// [`match_running_game`]).
+pub fn process_matches_game(process: &ProcessInfo, game: &GameEntry) -> bool {
+    if let (Some(process_path), Some(install_dir)) = (&process.exe_path, &game.install_dir) {
+        let install = normalize_path_key(install_dir);
+        let process_key = normalize_path_key(process_path);
+        if process_key == install || process_key.starts_with(&format!("{install}/")) {
+            return true;
         }
     }
-    None
+    if let (Some(process_path), Some(exe)) = (&process.exe_path, &game.exe_path) {
+        if normalize_path_key(process_path) == normalize_path_key(exe) {
+            return true;
+        }
+    }
+    if let Some(exe_file_name) = game.exe_path.as_ref().and_then(|exe| {
+        exe.file_name()
+            .map(|name| name.to_string_lossy().to_lowercase())
+    }) {
+        if process.name.to_lowercase() == exe_file_name {
+            return true;
+        }
+    }
+    false
+}
+
+pub fn match_running_game(processes: &[ProcessInfo], library: &[GameEntry]) -> Option<usize> {
+    library
+        .iter()
+        .position(|game| processes.iter().any(|p| process_matches_game(p, game)))
 }
 
 /// Human duration: `45m`, `2h 05m`, `3d 04h`. Zero is `0m`.
