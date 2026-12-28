@@ -490,7 +490,10 @@ fn main() -> Result<()> {
     ui.on_set_gaming_auto_close(move |enabled| {
         auto_gaming.borrow_mut().auto_close = enabled;
         persist_gaming_config(&auto_config, &auto_config_path, &auto_gaming);
-        info!(auto_close = enabled, "gaming mode auto-close preference changed");
+        info!(
+            auto_close = enabled,
+            "gaming mode auto-close preference changed"
+        );
         if let Some(ui) = ui_weak.upgrade() {
             refresh_gamingmode_ui(&ui, &auto_gaming.borrow());
         }
@@ -964,7 +967,10 @@ fn poll_game_sessions(
                 );
             }
             if !closed.is_empty() {
-                info!(count = closed.len(), "gaming mode auto-closed nuisance apps");
+                info!(
+                    count = closed.len(),
+                    "gaming mode auto-closed nuisance apps"
+                );
                 gaming_state.borrow_mut().record_closed(closed);
             }
         }

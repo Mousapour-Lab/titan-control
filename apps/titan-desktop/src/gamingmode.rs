@@ -55,7 +55,9 @@ pub fn default_prefs(saved: &[NuisancePref]) -> Vec<NuisancePref> {
             let saved_pref = saved_by_exe.get(&exe_name.to_ascii_lowercase());
             NuisancePref {
                 exe_name: (*exe_name).to_owned(),
-                label: saved_pref.map(|pref| pref.label.clone()).unwrap_or_else(|| (*label).to_owned()),
+                label: saved_pref
+                    .map(|pref| pref.label.clone())
+                    .unwrap_or_else(|| (*label).to_owned()),
                 enabled: saved_pref.is_none_or(|pref| pref.enabled),
             }
         })
@@ -172,9 +174,7 @@ pub fn is_protected_process(
     if SYSTEM_PROCESSES.contains(&name.as_str()) {
         return true;
     }
-    if !self_exe_name.trim().is_empty()
-        && name == self_exe_name.trim().to_ascii_lowercase()
-    {
+    if !self_exe_name.trim().is_empty() && name == self_exe_name.trim().to_ascii_lowercase() {
         return true;
     }
     if user_protected.contains(&name) {
@@ -434,7 +434,8 @@ impl GamingModeState {
     /// terminations) and appends them to the run record.
     pub fn record_closed(&mut self, mut records: Vec<ClosedRecord>) {
         let closed_pids: HashSet<u32> = records.iter().map(|record| record.pid).collect();
-        self.pending.retain(|decision| !closed_pids.contains(&decision.pid));
+        self.pending
+            .retain(|decision| !closed_pids.contains(&decision.pid));
         self.closed.append(&mut records);
     }
 
@@ -491,14 +492,14 @@ mod tests {
 
     #[test]
     fn saved_toggle_and_custom_entries_survive_the_merge() {
-        let saved = vec![
-            pref("chrome.exe", false),
-            pref("MySyncTool.exe", true),
-        ];
+        let saved = vec![pref("chrome.exe", false), pref("MySyncTool.exe", true)];
         let prefs = default_prefs(&saved);
         let chrome = prefs.iter().find(|p| p.exe_name == "chrome.exe").unwrap();
         assert!(!chrome.enabled);
-        let custom = prefs.iter().find(|p| p.exe_name == "MySyncTool.exe").unwrap();
+        let custom = prefs
+            .iter()
+            .find(|p| p.exe_name == "MySyncTool.exe")
+            .unwrap();
         assert!(custom.enabled);
         // The custom entry comes after the defaults.
         assert_eq!(prefs.last().unwrap().exe_name, "MySyncTool.exe");
@@ -530,10 +531,18 @@ mod tests {
     #[test]
     fn user_protected_and_self_names_are_case_insensitive() {
         assert!(is_protected_process("DISCORD.EXE", "", &HashSet::new()));
-        assert!(is_protected_process("TITAN-DESKTOP.EXE", "titan-desktop.exe", &HashSet::new()));
+        assert!(is_protected_process(
+            "TITAN-DESKTOP.EXE",
+            "titan-desktop.exe",
+            &HashSet::new()
+        ));
         let protected: HashSet<String> = ["teams.exe".to_owned()].into_iter().collect();
         assert!(is_protected_process("Teams.exe", "", &protected));
-        assert!(!is_protected_process("chrome.exe", "titan-desktop.exe", &HashSet::new()));
+        assert!(!is_protected_process(
+            "chrome.exe",
+            "titan-desktop.exe",
+            &HashSet::new()
+        ));
     }
 
     #[test]
@@ -553,10 +562,8 @@ mod tests {
         ];
         let decisions = decide_closable(&loads, &prefs, &HashSet::new(), "titan-desktop.exe");
         assert_eq!(decisions.len(), 2);
-        let by_exe: BTreeMap<&str, &CloseDecision> = decisions
-            .iter()
-            .map(|d| (d.exe_name.as_str(), d))
-            .collect();
+        let by_exe: BTreeMap<&str, &CloseDecision> =
+            decisions.iter().map(|d| (d.exe_name.as_str(), d)).collect();
         assert!(by_exe["brave.exe"].reason.contains("threads"));
         assert!(by_exe["chrome.exe"].reason.contains("CPU 42%"));
     }
@@ -603,8 +610,16 @@ mod tests {
     #[test]
     fn close_processes_records_successes_and_keeps_failures() {
         let decisions = vec![
-            CloseDecision { pid: 1, exe_name: "chrome.exe".to_owned(), reason: "CPU 42%".to_owned() },
-            CloseDecision { pid: 2, exe_name: "brave.exe".to_owned(), reason: "250 threads".to_owned() },
+            CloseDecision {
+                pid: 1,
+                exe_name: "chrome.exe".to_owned(),
+                reason: "CPU 42%".to_owned(),
+            },
+            CloseDecision {
+                pid: 2,
+                exe_name: "brave.exe".to_owned(),
+                reason: "250 threads".to_owned(),
+            },
         ];
         let terminator = StubTerminator {
             failing_pids: [2].into_iter().collect(),
@@ -649,12 +664,19 @@ mod tests {
     #[test]
     fn toggling_one_app_does_not_change_others() {
         let mut prefs = default_prefs(&[]);
-        let chrome = prefs.iter_mut().find(|p| p.exe_name == "chrome.exe").unwrap();
+        let chrome = prefs
+            .iter_mut()
+            .find(|p| p.exe_name == "chrome.exe")
+            .unwrap();
         chrome.enabled = false;
         let loads = vec![load(1, "chrome.exe", 90.0, 900)];
         assert!(decide_closable(&loads, &prefs, &HashSet::new(), "titan-desktop.exe").is_empty());
         // Re-enabling makes the same load closable again.
-        prefs.iter_mut().find(|p| p.exe_name == "chrome.exe").unwrap().enabled = true;
+        prefs
+            .iter_mut()
+            .find(|p| p.exe_name == "chrome.exe")
+            .unwrap()
+            .enabled = true;
         assert_eq!(
             decide_closable(&loads, &prefs, &HashSet::new(), "titan-desktop.exe").len(),
             1
