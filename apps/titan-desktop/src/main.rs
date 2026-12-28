@@ -274,6 +274,32 @@ fn main() -> Result<()> {
         ui.set_selected_game(index as i32);
         ui.set_selected_name(game.name.clone().into());
         ui.set_selected_detail(game.display_detail().into());
+        // Standalone games get the manual specification form (ticket 05 R4).
+        ui.set_selected_standalone(game.appid.is_none());
+        let key = game.dedup_key();
+        let existing_spec = select_config
+            .borrow()
+            .manual_game_specs
+            .iter()
+            .find(|spec| spec.game_key == key)
+            .cloned();
+        match &existing_spec {
+            Some(spec) => {
+                ui.set_manual_cpu(spec.cpu.clone().into());
+                ui.set_manual_ram(
+                    spec.ram_gb
+                        .map(|ram| format!("{ram:.0}"))
+                        .unwrap_or_default()
+                        .into(),
+                );
+                ui.set_manual_gpu(spec.gpu.clone().into());
+            }
+            None => {
+                ui.set_manual_cpu("".into());
+                ui.set_manual_ram("".into());
+                ui.set_manual_gpu("".into());
+            }
+        }
 
         let profile = {
             let snapshot = select_snapshot
@@ -292,14 +318,7 @@ fn main() -> Result<()> {
             select_fetch(index);
         } else {
             // Standalone games use the user's manual spec (ticket 05 R4).
-            let key = game.dedup_key();
-            let spec = select_config
-                .borrow()
-                .manual_game_specs
-                .iter()
-                .find(|spec| spec.game_key == key)
-                .cloned();
-            match spec {
+            match existing_spec {
                 Some(spec) => {
                     let pair = review::manual_requirements(&spec);
                     apply_suggestion(&ui, Some(&pair), &profile, "");
@@ -338,6 +357,56 @@ fn main() -> Result<()> {
             };
             ui.set_library_summary(message.into());
         }
+    });
+
+    // ---- manual hardware specification for standalone games (05 R4) --
+    let ui_weak = ui.as_weak();
+    let spec_config = Rc::clone(&shared_config);
+    let spec_settings_path = settings_path.clone();
+    let spec_games = Rc::clone(&library_games);
+    let spec_index = Rc::clone(&selected_game);
+    let spec_snapshot = Arc::clone(&latest_snapshot);
+    ui.on_save_manual_spec(move || {
+        let Some(ui) = ui_weak.upgrade() else {
+            return;
+        };
+        let Some(index) = *spec_index.borrow() else {
+            return;
+        };
+        let Some(game) = spec_games.borrow().get(index).cloned() else {
+            return;
+        };
+        if game.appid.is_some() {
+            ui.set_suggestion_reasons(
+                "Steam games use the requirements published by the Steam Store; a manual specification is only needed for standalone executables."
+                    .into(),
+            );
+            return;
+        }
+        let cpu = ui.get_manual_cpu().trim().to_owned();
+        let ram_text = ui.get_manual_ram().trim().replace(',', ".");
+        let gpu = ui.get_manual_gpu().trim().to_owned();
+        let ram_gb = ram_text.parse::<f64>().ok().filter(|ram| *ram > 0.0);
+        let key = game.dedup_key();
+        let spec = config::ManualGameSpec {
+            game_key: key.clone(),
+            cpu,
+            ram_gb,
+            gpu,
+        };
+        {
+            let mut config = spec_config.borrow_mut();
+            config.manual_game_specs.retain(|entry| entry.game_key != key);
+            config.manual_game_specs.push(spec.clone());
+            persist_config(&config, &spec_settings_path);
+        }
+        info!(game = %game.name, "manual hardware specification saved");
+        let profile = {
+            let snapshot = spec_snapshot.lock().ok().and_then(|guard| guard.clone());
+            hardware_profile(snapshot.as_deref())
+        };
+        let pair = review::manual_requirements(&spec);
+        apply_suggestion(&ui, Some(&pair), &profile, "");
     });
 
     // ---- rescan (03) -------------------------------------------------
@@ -713,6 +782,7 @@ fn main() -> Result<()> {
             if let Some(game) = selected.and_then(|index| games_snapshot.get(index)) {
                 ui.set_selected_name(game.name.clone().into());
                 ui.set_selected_detail(game.display_detail().into());
+                ui.set_selected_standalone(game.appid.is_none());
             }
         }
 

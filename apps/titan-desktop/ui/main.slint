@@ -944,6 +944,10 @@ component GamingPage inherits Rectangle {
     in property <string> suggestion-reasons: "No requirements have been loaded for this game yet.";
     in property <int> suggestion-kind: 0;
     in property <string> playtime-summary: "No play sessions recorded yet.";
+    in property <bool> selected-standalone: false;
+    in-out property <string> manual-cpu: "";
+    in-out property <string> manual-ram: "";
+    in-out property <string> manual-gpu: "";
     in-out property <string> folder-input: "";
     in property <[NuisanceRow]> nuisance-rows;
     in property <string> gaming-mode-summary: "Gaming mode is idle. It activates while a library game runs.";
@@ -952,6 +956,7 @@ component GamingPage inherits Rectangle {
     in property <bool> gaming-protect-comms: false;
     callback launch-selected();
     callback select-game(int);
+    callback save-manual-spec();
     callback rescan-library();
     callback add-game-folder(string);
     callback toggle-nuisance(int);
@@ -1078,11 +1083,11 @@ component GamingPage inherits Rectangle {
 
                     SectionLabel { text: "SELECTED GAME"; }
                     Text { text: root.selected-name; color: ThemeTokens.text; font-size: 16px; font-weight: 700; overflow: elide; }
-                    Text { text: root.selected-detail; color: ThemeTokens.text-faint; font-size: 10px; wrap: word-wrap; overflow: clip; height: 28px; }
+                    Text { text: root.selected-detail; color: ThemeTokens.text-faint; font-size: 10px; wrap: word-wrap; overflow: clip; height: 22px; }
 
                     HorizontalLayout {
                         spacing: ThemeTokens.sp-xs;
-                        height: 38px;
+                        height: 34px;
                         ActionButton {
                             label: "Launch game";
                             active: root.selected-game >= 0;
@@ -1103,12 +1108,27 @@ component GamingPage inherits Rectangle {
                         font-size: 10px;
                         wrap: word-wrap;
                         overflow: clip;
-                        height: 44px;
+                        height: 34px;
+                    }
+
+                    // Manual requirements for standalone games (ticket 05 R4).
+                    HorizontalLayout {
+                        spacing: ThemeTokens.sp-xxs;
+                        height: 26px;
+                        visible: root.selected-standalone;
+                        LineEdit { width: 108px; height: 26px; text <=> root.manual-cpu; placeholder-text: "CPU"; }
+                        LineEdit { width: 56px; height: 26px; text <=> root.manual-ram; placeholder-text: "RAM GB"; }
+                        LineEdit { width: 108px; height: 26px; text <=> root.manual-gpu; placeholder-text: "GPU"; }
+                        ActionButton {
+                            label: "Save";
+                            active: true;
+                            width: 60px;
+                            clicked => { root.save-manual-spec(); }
+                        }
                     }
 
                     Rectangle { preferred-height: 1px; background: ThemeTokens.border; }
 
-                    SectionLabel { text: "PLAY TIME"; }
                     Text {
                         text: root.playtime-summary;
                         color: ThemeTokens.text-secondary;
@@ -1896,6 +1916,10 @@ export component MainWindow inherits Window {
     in-out property <string> suggestion-reasons: "No requirements have been loaded for this game yet.";
     in-out property <int> suggestion-kind: 0;
     in-out property <string> playtime-summary: "No play sessions recorded yet.";
+    in-out property <bool> selected-standalone: false;
+    in-out property <string> manual-cpu: "";
+    in-out property <string> manual-ram: "";
+    in-out property <string> manual-gpu: "";
     in-out property <string> folder-input: "";
 
     // Gaming mode nuisance apps (ticket 18).
@@ -1915,6 +1939,7 @@ export component MainWindow inherits Window {
     callback set-start-minimized(bool);
     callback launch-selected();
     callback select-game(int);
+    callback save-manual-spec();
     callback rescan-library();
     callback add-game-folder(string);
     callback toggle-nuisance(int);
@@ -2244,6 +2269,10 @@ export component MainWindow inherits Window {
                         suggestion-reasons: root.suggestion-reasons;
                         suggestion-kind: root.suggestion-kind;
                         playtime-summary: root.playtime-summary;
+                        selected-standalone: root.selected-standalone;
+                        manual-cpu <=> root.manual-cpu;
+                        manual-ram <=> root.manual-ram;
+                        manual-gpu <=> root.manual-gpu;
                         folder-input <=> root.folder-input;
                         nuisance-rows: root.nuisance-rows;
                         gaming-mode-summary: root.gaming-mode-summary;
@@ -2252,6 +2281,7 @@ export component MainWindow inherits Window {
                         gaming-protect-comms: root.gaming-protect-comms;
                         launch-selected => { root.launch-selected(); }
                         select-game(index) => { root.select-game(index); }
+                        save-manual-spec => { root.save-manual-spec(); }
                         rescan-library => { root.rescan-library(); }
                         add-game-folder(path) => { root.add-game-folder(path); }
                         toggle-nuisance(index) => { root.toggle-nuisance(index); }
