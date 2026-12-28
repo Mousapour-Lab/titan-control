@@ -10,6 +10,11 @@
 //     Unsupported is never rendered as a numeric zero.
 //   * Rust owns data and persistence; this file only renders and emits
 //     callbacks (navigate, apply-theme, set-startup, set-start-minimized).
+//
+// ScrollView is the only std-widget used (game library list); everything
+// else stays custom so the three themes apply uniformly.
+
+import { ScrollView } from "std-widgets.slint";
 
 export global ThemeTokens {
     // 0 = Vice City (default) · 1 = Cyberpunk · 2 = Tactical
@@ -68,6 +73,24 @@ export global ThemeTokens {
     in property <length> radius-sm: 8px;
     in property <length> radius-card: 12px;
     in property <length> radius-lg: 16px;
+}
+
+// One game-library row. Built in Rust from the (cached) scan result plus
+// play-time totals (ticket 04) and hardware suggestions (ticket 05).
+// Empty meta/suggestion strings render as "no data yet", never as zeros.
+export struct GameRow {
+    key: string,
+    title: string,
+    source-label: string,
+    meta: string,
+    suggestion: string,
+    suggestion-kind: int,
+    suggestion-reasons: string,
+    manual: bool,
+    manual-min-ram: string,
+    manual-min-vram: string,
+    manual-rec-ram: string,
+    manual-rec-vram: string,
 }
 
 // ---------------------------------------------------------------------------
@@ -902,7 +925,274 @@ component HardwarePage inherits Rectangle {
     }
 }
 
+component MiniButton inherits Rectangle {
+    in property <string> label;
+    in property <bool> active: false;
+    callback clicked;
+
+    height: 28px;
+    border-radius: ThemeTokens.radius-sm;
+    background: root.active ? ThemeTokens.accent : ThemeTokens.card-hover;
+    border-width: 1px;
+    border-color: root.active ? ThemeTokens.accent : ThemeTokens.border;
+
+    Text {
+        width: parent.width;
+        height: parent.height;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+        text: root.label;
+        color: root.active ? ThemeTokens.on-accent : ThemeTokens.text-faint;
+        font-size: 12px;
+        font-weight: 600;
+    }
+
+    TouchArea {
+        enabled: root.active;
+        clicked => { root.clicked(); }
+    }
+}
+
+component GameLibraryRow inherits Surface {
+    in property <string> game-key;
+    in property <string> title;
+    in property <string> source-label;
+    in property <string> meta;
+    in property <string> suggestion;
+    in property <int> suggestion-kind: 0;
+    in property <bool> expanded: false;
+    callback launch(string);
+    callback toggle-details;
+
+    preferred-height: 64px;
+    border-radius: ThemeTokens.radius-sm;
+
+    HorizontalLayout {
+        x: ThemeTokens.sp-md;
+        width: parent.width - 32px;
+        height: parent.height;
+        spacing: ThemeTokens.sp-md;
+        alignment: center;
+
+        VerticalLayout {
+            vertical-stretch: 1;
+            spacing: 2px;
+
+            Text {
+                text: root.title;
+                color: ThemeTokens.text;
+                font-size: 13px;
+                font-weight: 600;
+                overflow: elide;
+            }
+
+            Text {
+                visible: root.meta != "";
+                text: root.meta;
+                color: ThemeTokens.text-muted;
+                font-size: 11px;
+                overflow: elide;
+            }
+
+            Text {
+                visible: root.suggestion != "";
+                text: root.suggestion;
+                color: root.suggestion-kind == 1 ? ThemeTokens.success : root.suggestion-kind == 3 ? ThemeTokens.danger : ThemeTokens.warning;
+                font-size: 11px;
+                overflow: elide;
+            }
+        }
+
+        Text {
+            width: 92px;
+            text: root.source-label;
+            color: ThemeTokens.accent-secondary;
+            font-size: 11px;
+            font-weight: 600;
+            horizontal-alignment: right;
+            overflow: elide;
+        }
+
+        MiniButton {
+            width: 76px;
+            label: root.expanded ? "Hide" : "Details";
+            active: true;
+            clicked => { root.toggle-details(); }
+        }
+
+        MiniButton {
+            width: 88px;
+            label: "Launch";
+            active: true;
+            clicked => { root.launch(root.game-key); }
+        }
+    }
+}
+
+component GameDetailsPanel inherits Surface {
+    in property <string> reasons;
+    in property <int> kind: 0;
+    in property <bool> manual: false;
+    in property <string> prefill-min-ram: "";
+    in property <string> prefill-min-vram: "";
+    in property <string> prefill-rec-ram: "";
+    in property <string> prefill-rec-vram: "";
+    in property <string> specs-status: "";
+    callback save-specs(string, string, string, string);
+
+    border-radius: ThemeTokens.radius-sm;
+
+    VerticalLayout {
+        width: parent.width;
+        padding-left: ThemeTokens.sp-md;
+        padding-right: ThemeTokens.sp-md;
+        padding-top: ThemeTokens.sp-sm;
+        padding-bottom: ThemeTokens.sp-sm;
+        spacing: ThemeTokens.sp-sm;
+
+        if root.reasons == "" && !root.manual: Text {
+            text: "No requirement data for this game yet. Suggestions appear once Steam data is fetched or specs are entered below.";
+            color: ThemeTokens.text-muted;
+            font-size: 11px;
+            wrap: word-wrap;
+        }
+
+        if root.reasons != "": VerticalLayout {
+            spacing: 2px;
+
+            Text {
+                text: "Suggested settings (پیشنهاد)";
+                color: ThemeTokens.text-secondary;
+                font-size: 11px;
+                font-weight: 600;
+            }
+
+            Text {
+                text: root.reasons;
+                color: ThemeTokens.text-muted;
+                font-size: 11px;
+                wrap: word-wrap;
+            }
+        }
+
+        if root.reasons != "" || root.manual: HorizontalLayout {
+            spacing: ThemeTokens.sp-sm;
+
+            StatusBadge {
+                width: 150px;
+                text: root.kind == 1 ? "LIKELY SMOOTH" : root.kind == 3 ? "LIKELY ROUGH" : "UNKNOWN";
+                kind: root.kind;
+            }
+        }
+
+        if root.manual: VerticalLayout {
+            spacing: ThemeTokens.sp-sm;
+
+            Text {
+                text: "Your specs for this game (GB):";
+                color: ThemeTokens.text-secondary;
+                font-size: 11px;
+                font-weight: 600;
+            }
+
+            HorizontalLayout {
+                spacing: ThemeTokens.sp-sm;
+
+                Text {
+                    text: "Min RAM";
+                    color: ThemeTokens.text-muted;
+                    font-size: 11px;
+                    width: 52px;
+                    height: 28px;
+                    vertical-alignment: center;
+                }
+
+                input-min-ram := TextInput {
+                    width: 52px;
+                    height: 28px;
+                    text: root.prefill-min-ram;
+                }
+
+                Text {
+                    text: "Min VRAM";
+                    color: ThemeTokens.text-muted;
+                    font-size: 11px;
+                    width: 56px;
+                    height: 28px;
+                    vertical-alignment: center;
+                }
+
+                input-min-vram := TextInput {
+                    width: 52px;
+                    height: 28px;
+                    text: root.prefill-min-vram;
+                }
+
+                Text {
+                    text: "Rec RAM";
+                    color: ThemeTokens.text-muted;
+                    font-size: 11px;
+                    width: 56px;
+                    height: 28px;
+                    vertical-alignment: center;
+                }
+
+                input-rec-ram := TextInput {
+                    width: 52px;
+                    height: 28px;
+                    text: root.prefill-rec-ram;
+                }
+
+                Text {
+                    text: "Rec VRAM";
+                    color: ThemeTokens.text-muted;
+                    font-size: 11px;
+                    width: 56px;
+                    height: 28px;
+                    vertical-alignment: center;
+                }
+
+                input-rec-vram := TextInput {
+                    width: 52px;
+                    height: 28px;
+                    text: root.prefill-rec-vram;
+                }
+
+                MiniButton {
+                    label: "Save specs";
+                    active: true;
+                    clicked => {
+                        root.save-specs(
+                            input-min-ram.text,
+                            input-min-vram.text,
+                            input-rec-ram.text,
+                            input-rec-vram.text);
+                    }
+                }
+            }
+
+            if root.specs-status != "": Text {
+                text: root.specs-status;
+                color: ThemeTokens.text-muted;
+                font-size: 11px;
+            }
+        }
+    }
+}
+
 component GamingPage inherits Rectangle {
+    in-out property <[GameRow]> games;
+    in property <string> scan-status;
+    in property <string> now-playing;
+    in property <string> expanded-key: "";
+    in property <string> manual-specs-status: "";
+    in-out property <string> folder-input: "";
+    callback launch-game(string);
+    callback rescan-games;
+    callback add-game-folder(string);
+    callback toggle-game-details(string, bool);
+    callback save-manual-requirements(string, string, string, string, string);
+
     VerticalLayout {
         x: ThemeTokens.sp-xl;
         y: ThemeTokens.sp-md;
@@ -912,38 +1202,158 @@ component GamingPage inherits Rectangle {
 
         FeatureHero {
             title: "Gaming";
-            description: "Detect running games, build a library and track sessions — planned for a later milestone. TITAN does not stop, suspend or modify unrelated processes.";
-            badge-text: "PLANNED";
-            badge-kind: 0;
+            description: "Installed games from Steam, the Windows uninstall registry, the Start menu and folders you pick — launch right from here. Steam games start through the Steam client; .exe games run directly.";
+            badge-text: "LIBRARY ACTIVE";
+            badge-kind: 1;
         }
 
-        EmptyState {
-            glyph: "GM";
-            title: "No game has been detected";
-            message: "Game detection is not implemented in this build, so the library is intentionally empty. No process list is inspected today.";
-            badge-text: "DETECTION NOT IMPLEMENTED";
+        if root.now-playing != "": Surface {
+            preferred-height: 44px;
+            border-radius: ThemeTokens.radius-sm;
+
+            HorizontalLayout {
+                x: ThemeTokens.sp-md;
+                width: parent.width - 32px;
+                height: parent.height;
+                spacing: ThemeTokens.sp-md;
+                alignment: center;
+
+                Text {
+                    text: root.now-playing;
+                    color: ThemeTokens.text;
+                    font-size: 13px;
+                    font-weight: 600;
+                    overflow: elide;
+                    horizontal-stretch: 1;
+                }
+
+                StatusBadge {
+                    width: 204px;
+                    text: "GAMING MODE · 1s SAMPLING";
+                    kind: 1;
+                }
+            }
         }
 
-        CapabilityRow {
-            name: "Game detection";
-            detail: "Verified window/process detection method still to be integrated and validated";
-            badge-text: "Planned";
-            badge-kind: 0;
-        }
-        CapabilityRow {
-            name: "Game library & profiles";
-            detail: "Per-game profiles require detection and a local store first";
-            badge-text: "Not implemented";
-            badge-kind: 2;
-        }
-        CapabilityRow {
-            name: "Playtime & sessions";
-            detail: "Requires detection plus persistent history (SQLite roadmap)";
-            badge-text: "Not implemented";
-            badge-kind: 2;
+        HorizontalLayout {
+            spacing: ThemeTokens.sp-sm;
+
+            SectionLabel { text: "GAME LIBRARY"; }
+            Text {
+                text: "\{root.games.length} found";
+                color: ThemeTokens.text-muted;
+                font-size: 11px;
+            }
+            Rectangle { horizontal-stretch: 1; }
+            Text {
+                text: root.scan-status;
+                color: ThemeTokens.text-faint;
+                font-size: 11px;
+                overflow: elide;
+            }
+            MiniButton {
+                width: 92px;
+                label: "Rescan";
+                active: true;
+                clicked => { root.rescan-games(); }
+            }
         }
 
-        Rectangle { vertical-stretch: 1; }
+        ScrollView {
+            vertical-stretch: 1;
+
+            VerticalLayout {
+                spacing: ThemeTokens.sp-xs;
+
+                if root.games.length == 0: EmptyState {
+                    glyph: "GM";
+                    title: "No games found yet";
+                    message: "No Steam library, installed game or Start-menu shortcut was discovered. Add a folder below that contains game .exe files, or press Rescan after installing a game.";
+                    badge-text: "LIBRARY EMPTY";
+                }
+
+                for game in root.games: VerticalLayout {
+                    spacing: ThemeTokens.sp-xs;
+
+                    GameLibraryRow {
+                        game-key: game.key;
+                        title: game.title;
+                        source-label: game.source-label;
+                        meta: game.meta;
+                        suggestion: game.suggestion;
+                        suggestion-kind: game.suggestion-kind;
+                        expanded: root.expanded-key == game.key;
+                        launch(k) => { root.launch-game(k); }
+                        toggle-details => { root.toggle-game-details(game.key, root.expanded-key == game.key); }
+                    }
+
+                    if root.expanded-key == game.key: GameDetailsPanel {
+                        reasons: game.suggestion-reasons;
+                        kind: game.suggestion-kind;
+                        manual: game.manual;
+                        prefill-min-ram: game.manual-min-ram;
+                        prefill-min-vram: game.manual-min-vram;
+                        prefill-rec-ram: game.manual-rec-ram;
+                        prefill-rec-vram: game.manual-rec-vram;
+                        specs-status: root.manual-specs-status;
+                        save-specs(a, b, c, d) => { root.save-manual-requirements(game.key, a, b, c, d); }
+                    }
+                }
+            }
+        }
+
+        HorizontalLayout {
+            spacing: ThemeTokens.sp-sm;
+
+            Rectangle {
+                horizontal-stretch: 1;
+                height: 34px;
+                border-radius: ThemeTokens.radius-sm;
+                background: ThemeTokens.card;
+                border-width: 1px;
+                border-color: ThemeTokens.border;
+
+                Text {
+                    visible: root.folder-input == "";
+                    x: 10px;
+                    width: parent.width - 20px;
+                    height: parent.height;
+                    vertical-alignment: center;
+                    text: "Folder to scan for games (e.g. D:\\Games)";
+                    color: ThemeTokens.text-faint;
+                    font-size: 12px;
+                }
+
+                TextInput {
+                    x: 10px;
+                    width: parent.width - 20px;
+                    height: parent.height;
+                    vertical-alignment: center;
+                    color: ThemeTokens.text;
+                    font-size: 12px;
+                    single-line: true;
+                    text: root.folder-input;
+                    edited => { root.folder-input = self.text; }
+                }
+            }
+
+            MiniButton {
+                width: 104px;
+                label: "Add folder";
+                active: root.folder-input != "";
+                clicked => {
+                    root.add-game-folder(root.folder-input);
+                    root.folder-input = "";
+                }
+            }
+        }
+
+        Text {
+            text: "The scan result is cached locally and reused on the next start — press Rescan to refresh it manually. TITAN launches games only when you click Launch.";
+            color: ThemeTokens.text-faint;
+            font-size: 11px;
+            wrap: word-wrap;
+        }
     }
 }
 
@@ -1586,11 +1996,21 @@ export component MainWindow inherits Window {
     in-out property <string> language-value: "en";
     in-out property <bool> startup-enabled: false;
     in-out property <bool> start-minimized-enabled: false;
+    in-out property <[GameRow]> games;
+    in-out property <string> games-scan-status: "Not scanned yet";
+    in-out property <string> now-playing: "";
+    in-out property <string> expanded-key: "";
+    in-out property <string> manual-specs-status: "";
 
     callback navigate(int);
     callback apply-theme(int);
     callback set-startup(bool);
     callback set-start-minimized(bool);
+    callback launch-game(string);
+    callback rescan-games;
+    callback add-game-folder(string);
+    callback toggle-game-details(string, bool);
+    callback save-manual-requirements(string, string, string, string, string);
 
     Rectangle {
         width: parent.width;
@@ -1900,6 +2320,16 @@ export component MainWindow inherits Window {
                         width: parent.width;
                         height: parent.height;
                         visible: root.active-page == 2;
+                        games: root.games;
+                        scan-status: root.games-scan-status;
+                        now-playing: root.now-playing;
+                        expanded-key: root.expanded-key;
+                        manual-specs-status: root.manual-specs-status;
+                        launch-game(k) => { root.launch-game(k); }
+                        rescan-games => { root.rescan-games(); }
+                        add-game-folder(p) => { root.add-game-folder(p); }
+                        toggle-game-details(key, expanded) => { root.toggle-game-details(key, expanded); }
+                        save-manual-requirements(key, min-ram, min-vram, rec-ram, rec-vram) => { root.save-manual-requirements(key, min-ram, min-vram, rec-ram, rec-vram); }
                     }
 
                     PerformancePage {

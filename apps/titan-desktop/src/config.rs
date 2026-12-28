@@ -16,6 +16,13 @@ pub struct AppConfig {
     /// Missing key (legacy files) and unknown values fall back to the safe
     /// default in [`AppConfig::load_from`] instead of failing to start.
     pub theme: String,
+    /// Extra folders the user picked for the game library scan (ticket 03).
+    /// Folder scans are shallow and always treated as user-intended games.
+    pub game_folders: Vec<String>,
+    /// Manually entered requirements for non-Steam games, keyed by the
+    /// library dedup key (ticket 05 R4).
+    pub manual_requirements:
+        std::collections::BTreeMap<String, crate::requirements::ManualRequirements>,
 }
 
 impl Default for AppConfig {
@@ -25,6 +32,8 @@ impl Default for AppConfig {
             start_minimized: false,
             launch_at_startup: false,
             theme: ThemeId::default().as_str().to_owned(),
+            game_folders: Vec::new(),
+            manual_requirements: std::collections::BTreeMap::new(),
         }
     }
 }
@@ -147,6 +156,8 @@ mod tests {
             start_minimized: true,
             launch_at_startup: false,
             theme: "tactical".to_owned(),
+            game_folders: vec!["D:\\Games".to_owned()],
+            manual_requirements: std::collections::BTreeMap::new(),
         };
         config.save_to(&path).expect("config should save");
         assert_eq!(
@@ -154,6 +165,33 @@ mod tests {
             config
         );
         let _ = fs::remove_dir_all(path.parent().expect("test path parent"));
+    }
+
+    #[test]
+    fn manual_requirements_default_to_empty_and_round_trip() {
+        let mut config = AppConfig::default();
+        assert!(config.manual_requirements.is_empty());
+        config.manual_requirements.insert(
+            "exe:c:\\games\\other\\other.exe".to_owned(),
+            crate::requirements::ManualRequirements {
+                minimum: crate::requirements::SpecTier {
+                    ram_gb: Some(8.0),
+                    ..crate::requirements::SpecTier::default()
+                },
+                recommended: crate::requirements::SpecTier::default(),
+            },
+        );
+        let loaded: AppConfig =
+            toml::from_str(&toml::to_string(&config).expect("serialize config"))
+                .expect("parse config");
+        assert_eq!(loaded.manual_requirements.len(), 1);
+        assert_eq!(
+            loaded
+                .manual_requirements
+                .get("exe:c:\\games\\other\\other.exe")
+                .map(|entry| entry.minimum.ram_gb),
+            Some(Some(8.0))
+        );
     }
 
     #[test]
