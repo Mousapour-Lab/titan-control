@@ -151,7 +151,9 @@ fn size_occurrences_gb(text: &str) -> Vec<f64> {
 /// 8GB" needs only 6 GB from either card).
 fn parse_vram_gb(gpu_segment: &str) -> Option<f64> {
     let occurrences = size_occurrences_gb(gpu_segment);
-    occurrences.into_iter().min_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal))
+    occurrences
+        .into_iter()
+        .min_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal))
 }
 
 const FIELD_LABELS: &[(&str, &str)] = &[
@@ -191,7 +193,10 @@ pub fn parse_requirement_text(stripped: &str) -> ParsedSpec {
     let mut spec = ParsedSpec::default();
     for (index, (pos, kind, label_len)) in marks.iter().enumerate() {
         let start = pos + label_len;
-        let end = marks.get(index + 1).map(|(next, _, _)| *next).unwrap_or(stripped.len());
+        let end = marks
+            .get(index + 1)
+            .map(|(next, _, _)| *next)
+            .unwrap_or(stripped.len());
         let segment = collapse_ws(&stripped[start..end]);
         match *kind {
             "cpu" if spec.cpu.is_none() => spec.cpu = Some(segment),
@@ -273,7 +278,11 @@ pub fn gpu_score(name: &str) -> Option<i32> {
         return Some(12);
     }
     if lower.contains("uhd graphics") {
-        return Some(if lower.contains("770") || lower.contains("730") { 9 } else { 6 });
+        return Some(if lower.contains("770") || lower.contains("730") {
+            9
+        } else {
+            6
+        });
     }
     if lower.contains("hd graphics") || lower.contains("hd4000") || lower.contains("hd 4000") {
         return Some(4);
@@ -392,7 +401,10 @@ fn requirement_gpu_score(gpu_text: &str) -> Option<i32> {
 /// Coarse CPU tier (higher is faster) from a marketing name.
 pub fn cpu_score(name: &str) -> Option<i32> {
     let lower = name.to_lowercase();
-    let base: i32 = if lower.contains("core i9") || lower.contains("ryzen 9") || lower.contains("threadripper") {
+    let base: i32 = if lower.contains("core i9")
+        || lower.contains("ryzen 9")
+        || lower.contains("threadripper")
+    {
         20
     } else if lower.contains("core i7") || lower.contains("ryzen 7") {
         14
@@ -476,9 +488,7 @@ impl HardwareProfile {
         let vram_gb = snapshot
             .readings
             .iter()
-            .find(|r| {
-                r.device_id.starts_with("gpu:") && r.display_name == "GPU memory total"
-            })
+            .find(|r| r.device_id.starts_with("gpu:") && r.display_name == "GPU memory total")
             .and_then(|r| r.value.filter(|v| v.is_finite() && *v > 0.0))
             .map(|bytes| bytes / 1_073_741_824.0);
         Self {
@@ -517,7 +527,12 @@ struct Comparison {
     meets: u8, // 2 recommended, 1 minimum only, 0 below minimum
 }
 
-fn compare_numeric(aspect: &'static str, hw: Option<f64>, min: Option<f64>, rec: Option<f64>) -> Option<Comparison> {
+fn compare_numeric(
+    aspect: &'static str,
+    hw: Option<f64>,
+    min: Option<f64>,
+    rec: Option<f64>,
+) -> Option<Comparison> {
     let (hw, min) = (hw?, min?);
     let rec = rec.unwrap_or(min);
     let meets = if hw >= rec {
@@ -530,7 +545,13 @@ fn compare_numeric(aspect: &'static str, hw: Option<f64>, min: Option<f64>, rec:
     Some(Comparison { aspect, meets })
 }
 
-fn compare_score(aspect: &'static str, hw: Option<i32>, min: Option<i32>, rec: Option<i32>, tolerance: i32) -> Option<Comparison> {
+fn compare_score(
+    aspect: &'static str,
+    hw: Option<i32>,
+    min: Option<i32>,
+    rec: Option<i32>,
+    tolerance: i32,
+) -> Option<Comparison> {
     let (hw, min) = (hw?, min?);
     let rec = rec.unwrap_or(min);
     let meets = if hw + tolerance >= rec {
@@ -549,7 +570,10 @@ fn compare_score(aspect: &'static str, hw: Option<i32>, min: Option<i32>, rec: O
 /// the verdict is Unknown.
 pub fn recommend(hw: &HardwareProfile, requirements: &RequirementSet) -> (Verdict, String) {
     let Some(min) = requirements.minimum_spec() else {
-        return (Verdict::Unknown, "no published requirements to compare against".to_owned());
+        return (
+            Verdict::Unknown,
+            "no published requirements to compare against".to_owned(),
+        );
     };
     let rec = requirements.recommended_spec();
 
@@ -558,34 +582,26 @@ pub fn recommend(hw: &HardwareProfile, requirements: &RequirementSet) -> (Verdic
         "GPU",
         hw.gpu_name.as_deref().and_then(gpu_score),
         min.gpu.as_deref().and_then(requirement_gpu_score),
-        rec.and_then(|r| r.gpu.as_deref()).and_then(requirement_gpu_score),
+        rec.and_then(|r| r.gpu.as_deref())
+            .and_then(requirement_gpu_score),
         0,
     ) {
         comparisons.push(c);
     }
-    if let Some(c) = compare_numeric(
-        "VRAM",
-        hw.vram_gb,
-        min.vram_gb,
-        rec.and_then(|r| r.vram_gb),
-    ) {
+    if let Some(c) = compare_numeric("VRAM", hw.vram_gb, min.vram_gb, rec.and_then(|r| r.vram_gb)) {
         comparisons.push(c);
     }
     if let Some(c) = compare_score(
         "CPU",
         hw.cpu_name.as_deref().and_then(cpu_score),
         min.cpu.as_deref().and_then(requirement_cpu_score),
-        rec.and_then(|r| r.cpu.as_deref()).and_then(requirement_cpu_score),
+        rec.and_then(|r| r.cpu.as_deref())
+            .and_then(requirement_cpu_score),
         5,
     ) {
         comparisons.push(c);
     }
-    if let Some(c) = compare_numeric(
-        "RAM",
-        hw.ram_gb,
-        min.ram_gb,
-        rec.and_then(|r| r.ram_gb),
-    ) {
+    if let Some(c) = compare_numeric("RAM", hw.ram_gb, min.ram_gb, rec.and_then(|r| r.ram_gb)) {
         comparisons.push(c);
     }
 
@@ -801,8 +817,8 @@ mod windows {
         Foundation::{GetLastError, HANDLE},
         Networking::WinHttp::{
             HINTERNET, WinHttpCloseHandle, WinHttpConnect, WinHttpOpen, WinHttpOpenRequest,
-            WinHttpQueryDataAvailable, WinHttpQueryHeaders, WinHttpReadData, WinHttpReceiveResponse,
-            WinHttpSendRequest, WinHttpSetTimeouts,
+            WinHttpQueryDataAvailable, WinHttpQueryHeaders, WinHttpReadData,
+            WinHttpReceiveResponse, WinHttpSendRequest, WinHttpSetTimeouts,
         },
     };
 
@@ -830,7 +846,9 @@ mod windows {
     }
 
     fn last_error(action: &str) -> String {
-        format!("{action} failed (Win32 error {})", unsafe { GetLastError() })
+        format!("{action} failed (Win32 error {})", unsafe {
+            GetLastError()
+        })
     }
 
     pub(super) fn fetch_app_details_text(appid: u32) -> Result<String, String> {
@@ -857,9 +875,7 @@ mod windows {
         }
         let host = wide("store.steampowered.com");
         // SAFETY: host buffer outlives the call; port 443 for HTTPS.
-        let connect = InternetHandle(unsafe {
-            WinHttpConnect(session.0, host.as_ptr(), 443, 0)
-        });
+        let connect = InternetHandle(unsafe { WinHttpConnect(session.0, host.as_ptr(), 443, 0) });
         if connect.0.is_null() {
             return Err(last_error("WinHttpConnect"));
         }
@@ -1001,11 +1017,8 @@ mod tests {
         assert!(parse_app_requirements(r#"{"999":{"success":true,"data":{}}}"#, 730).is_err());
         assert!(parse_app_requirements("not json", 730).is_err());
         // No pc_requirements is an honest empty set, not an error.
-        let empty = parse_app_requirements(
-            r#"{"730":{"success":true,"data":{"name":"X"}}}"#,
-            730,
-        )
-        .expect("empty requirements ok");
+        let empty = parse_app_requirements(r#"{"730":{"success":true,"data":{"name":"X"}}}"#, 730)
+            .expect("empty requirements ok");
         assert!(!empty.has_any());
     }
 
@@ -1115,7 +1128,12 @@ mod tests {
         };
         let set = manual.to_requirement_set();
         let (verdict, _) = recommend(
-            &hardware("Intel Core i5-10400F", 16.0, "NVIDIA GeForce GTX 1660 SUPER", 8.0),
+            &hardware(
+                "Intel Core i5-10400F",
+                16.0,
+                "NVIDIA GeForce GTX 1660 SUPER",
+                8.0,
+            ),
             &set,
         );
         assert_eq!(verdict, Verdict::ProbablySmooth);
@@ -1128,7 +1146,11 @@ mod tests {
         let set = fixture_set();
         cache.insert(730, set_fixture_clone(&set), 10_000);
         assert!(cache.fresh(730, 10_000 + 60).is_some());
-        assert!(cache.fresh(730, 10_000 + REQ_CACHE_MAX_AGE_SECS + 60).is_none());
+        assert!(
+            cache
+                .fresh(730, 10_000 + REQ_CACHE_MAX_AGE_SECS + 60)
+                .is_none()
+        );
         assert!(cache.stale(730).is_some());
         assert!(cache.fresh(999, 10_000).is_none());
 
@@ -1139,8 +1161,7 @@ mod tests {
         ));
         let path = dir.join(REQ_CACHE_FILE_NAME);
         crate::store::save_toml_atomic(&path, &cache).expect("cache saves");
-        let loaded: SteamRequirementsCache =
-            crate::store::load_toml(&path).expect("cache loads");
+        let loaded: SteamRequirementsCache = crate::store::load_toml(&path).expect("cache loads");
         assert_eq!(loaded.fresh(730, 10_060).unwrap().fetched_at_epoch, 10_000);
         let _ = std::fs::remove_dir_all(&dir);
     }
@@ -1173,7 +1194,10 @@ mod tests {
         );
         crate::store::save_toml_atomic(&path, &specs).expect("specs save");
         let loaded: ManualSpecs = crate::store::load_toml(&path).expect("specs load");
-        assert_eq!(loaded.get("exe:e:/games/indie/indie.exe").unwrap().ram_gb, Some(8.0));
+        assert_eq!(
+            loaded.get("exe:e:/games/indie/indie.exe").unwrap().ram_gb,
+            Some(8.0)
+        );
         let mut loaded = loaded;
         loaded.set("exe:e:/games/indie/indie.exe", ManualGameSpec::default());
         assert!(loaded.get("exe:e:/games/indie/indie.exe").is_none());

@@ -150,31 +150,29 @@ fn main() -> Result<()> {
         }
     }
 
-    let suggestions_state = std::rc::Rc::new(std::cell::RefCell::new(
-        std::collections::BTreeMap::<String, String>::new(),
-    ));
+    let suggestions_state =
+        std::rc::Rc::new(std::cell::RefCell::new(std::collections::BTreeMap::<
+            String,
+            String,
+        >::new()));
     let hw_profile_state = std::rc::Rc::new(std::cell::RefCell::new(
         None::<game_settings::HardwareProfile>,
     ));
     let req_cache_state = std::rc::Rc::new(std::cell::RefCell::new(
         game_settings::SteamRequirementsCache::load(),
     ));
-    let manual_specs_state = std::rc::Rc::new(std::cell::RefCell::new(
-        game_settings::ManualSpecs::load(),
-    ));
-    let selected_game_state =
-        std::rc::Rc::new(std::cell::RefCell::new(None::<String>));
+    let manual_specs_state =
+        std::rc::Rc::new(std::cell::RefCell::new(game_settings::ManualSpecs::load()));
+    let selected_game_state = std::rc::Rc::new(std::cell::RefCell::new(None::<String>));
     let suggest_in_flight = std::rc::Rc::new(std::cell::Cell::new(false));
-    let pending_suggest =
-        std::rc::Rc::new(std::cell::RefCell::new(None::<(u32, String)>));
+    let pending_suggest = std::rc::Rc::new(std::cell::RefCell::new(None::<(u32, String)>));
 
     let library_state = std::rc::Rc::new(std::cell::RefCell::new(
         Vec::<game_library::GameEntry>::new(),
     ));
     let scan_in_flight = std::rc::Rc::new(std::cell::Cell::new(false));
     let (scan_tx, scan_rx) = std::sync::mpsc::channel::<Vec<game_library::GameEntry>>();
-    let (suggest_tx, suggest_rx) =
-        std::sync::mpsc::channel::<(u32, Result<String, String>)>();
+    let (suggest_tx, suggest_rx) = std::sync::mpsc::channel::<(u32, Result<String, String>)>();
     let library_folders = config.game_library_folders.clone();
     {
         let now = store::now_epoch_secs();
@@ -356,18 +354,14 @@ fn main() -> Result<()> {
                     .unwrap_or_default()
                     .into(),
             );
-            ui.set_manual_ram(
-                format_gb_input(spec.as_ref().and_then(|s| s.ram_gb)).into(),
-            );
+            ui.set_manual_ram(format_gb_input(spec.as_ref().and_then(|s| s.ram_gb)).into());
             ui.set_manual_gpu(
                 spec.as_ref()
                     .and_then(|s| s.gpu.clone())
                     .unwrap_or_default()
                     .into(),
             );
-            ui.set_manual_vram(
-                format_gb_input(spec.as_ref().and_then(|s| s.vram_gb)).into(),
-            );
+            ui.set_manual_vram(format_gb_input(spec.as_ref().and_then(|s| s.vram_gb)).into());
             ui.set_spec_status(
                 if spec.is_some() {
                     "Manual spec loaded from saved values."
@@ -397,7 +391,10 @@ fn main() -> Result<()> {
             };
             let Some(game_id) = save_selected.borrow().clone() else {
                 if let Some(ui) = ui_weak.upgrade() {
-                    set_status(&ui, "Click a game name first, then save its manual spec.".to_owned());
+                    set_status(
+                        &ui,
+                        "Click a game name first, then save its manual spec.".to_owned(),
+                    );
                 }
                 return;
             };
@@ -438,10 +435,12 @@ fn main() -> Result<()> {
                 let mut manual = save_manual.borrow_mut();
                 manual.set(&game_id, spec);
                 match manual.save() {
-                    Ok(()) => "Manual spec saved. The suggestion was recomputed from it.".to_owned(),
-                    Err(error) => format!(
-                        "Spec kept for this session but could not be persisted: {error}"
-                    ),
+                    Ok(()) => {
+                        "Manual spec saved. The suggestion was recomputed from it.".to_owned()
+                    }
+                    Err(error) => {
+                        format!("Spec kept for this session but could not be persisted: {error}")
+                    }
                 }
             };
             {
@@ -838,15 +837,16 @@ fn compute_suggestion_text(
     if let Some(spec) = manual.get(&game.id) {
         return match hw.as_ref() {
             Some(hw) => {
-                let (verdict, detail) =
-                    game_settings::recommend(hw, &spec.to_requirement_set());
+                let (verdict, detail) = game_settings::recommend(hw, &spec.to_requirement_set());
                 format!(
                     "Suggestion: {} — {} (your manual spec)",
                     verdict.label(),
                     detail
                 )
             }
-            None => "Suggestion: unknown — hardware not detected yet (open Overview once).".to_owned(),
+            None => {
+                "Suggestion: unknown — hardware not detected yet (open Overview once).".to_owned()
+            }
         };
     }
     if let Some(appid) = game.appid {
