@@ -481,8 +481,8 @@ impl QueryProbe for UdpDnsProbe {
         // A stray or malformed datagram must not be mistaken for the answer;
         // one retry keeps the wait bounded by two read timeouts.
         for _ in 0..2 {
-            let (length, _) = socket.recv_from(&mut buffer).ok()?;
-            if is_valid_response(&buffer[..length], id) {
+            let (length, from) = socket.recv_from(&mut buffer).ok()?;
+            if from.ip() == server.ip() && is_valid_response(&buffer[..length], id) {
                 return Some(started.elapsed().as_secs_f64() * 1000.0);
             }
         }
