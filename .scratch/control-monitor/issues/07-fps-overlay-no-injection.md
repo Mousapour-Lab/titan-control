@@ -35,3 +35,9 @@ Blocked by: 04, 06
 - Cycle: write failing test → push → read CI log → implement → push → repeat until green.
 - Do not modify docs/PRODUCT_SPEC.md or other tickets' files. Do not change the branch name; push only to arena/8816d5e4-titan-control.
 - Final report: list requirements done (R-numbers), tests added, CI run URL and conclusion, and anything that remains open. Mark Status: resolved only when CI is green.
+
+## Progress
+
+- بخش خالص انجام شد و CI سبز است (`52323248680`): محاسبه FPS و 1% low از frame time، و سیاست انتخاب حالت اوверلی (غیرفعال، ETW پنجره‌ای، تزریق) در `apps/titan-desktop/src/overlay.rs`.
+- باقی‌مانده: ثبت ETW، پنجره شفاف topmost، نمایش مصرف CPU/GPU/RAM/VRAM، و اتصال به صفحه بازی. این‌ها Windows-only هستند و روی ماشین هدف تست می‌شوند.
+- تا این بخش‌ها تمام نشوند، وضعیت تیکت `ready-for-agent` می‌ماند.
