@@ -1,6 +1,7 @@
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 
 mod config;
+mod games;
 mod provider;
 mod providers;
 mod scheduler;
@@ -10,6 +11,7 @@ mod theme;
 
 use anyhow::{Context, Result};
 use config::AppConfig;
+use games::{GameLibrary, ScanOptions, default_steam_dirs};
 use scheduler::{SamplingMode, SamplingWorker};
 use slint::{ComponentHandle, Timer, TimerMode};
 use state::{AppEvent, AppState, Page};
@@ -129,6 +131,59 @@ fn main() -> Result<()> {
             ui.set_start_minimized_enabled(enabled);
         }
     });
+    // Game library (ticket 03): scanned once at startup into an
+    // in-memory cache; Rescan forces a fresh pass. Launching goes
+    // through games::launch_game (steam:// for Steam games, exe with
+    // its folder as working directory otherwise).
+    let scan_options = scan_options_from_config(&config);
+    let library = std::rc::Rc::new(std::cell::RefCell::new(GameLibrary::new()));
+    {
+        let mut library = library.borrow_mut();
+        let found = library.get_or_scan(&scan_options);
+        info!(games = found.len(), "game library scanned at startup");
+    }
+    let ui_weak = ui.as_weak();
+    let launch_library = std::rc::Rc::clone(&library);
+    ui.on_launch_game(move |index| {
+        if index < 0 {
+            warn!(index, "ignored out-of-range launch request");
+            return;
+        }
+        let game = launch_library.borrow().get(index as usize).cloned();
+        let Some(game) = game else {
+            warn!(index, "launch requested for a game that is no longer listed");
+            return;
+        };
+        let status = match games::launch_game(&game) {
+            Ok(()) => {
+                info!(game = %game.name, "game launch requested");
+                format!("Launched {}", game.name)
+            }
+            Err(error) => {
+                warn!(%error, game = %game.name, "game launch failed");
+                format!("Could not launch {}: {error}", game.name)
+            }
+        };
+        if let Some(ui) = ui_weak.upgrade() {
+            ui.set_library_status(status.into());
+        }
+    });
+
+    let ui_weak = ui.as_weak();
+    let rescan_library = std::rc::Rc::clone(&library);
+    let rescan_options = scan_options.clone();
+    ui.on_rescan_games(move || {
+        let count = rescan_library.borrow_mut().rescan(&rescan_options).len();
+        info!(games = count, "game library rescanned");
+        if let Some(ui) = ui_weak.upgrade() {
+            refresh_library_ui(&ui, &rescan_library.borrow(), None);
+        }
+    });
+
+    if let Some(ui_window) = ui.as_weak().upgrade() {
+        refresh_library_ui(&ui_window, &library.borrow(), None);
+    }
+
     // `config` itself is consumed by the clones above.
     let _ = &mut config;
 
@@ -190,6 +245,58 @@ fn main() -> Result<()> {
     drop(worker);
     info!("application event loop ended");
     result
+}
+
+
+/// Scan options from persisted config: platform Steam locations plus the
+/// folders the user listed in `settings.toml` (`custom_game_folders`).
+fn scan_options_from_config(config: &AppConfig) -> ScanOptions {
+    ScanOptions {
+        steam_dirs: default_steam_dirs(),
+        user_folders: config
+            .custom_game_folders
+            .iter()
+            .map(std::path::PathBuf::from)
+            .collect(),
+    }
+}
+
+/// Pushes the cached library into the Gaming page model. `status`
+/// overrides the computed summary line (recent launch result, etc.).
+/// Playtime/suggestion columns are refined by tickets 04/05; they are
+/// labelled honestly here until those stores exist — this function is
+/// the single place that builds [`GameRow`]s, so later tickets extend
+/// the text instead of duplicating row construction.
+fn refresh_library_ui(ui: &MainWindow, library: &GameLibrary, status: Option<&str>) {
+    let rows: Vec<GameRow> = library
+        .games()
+        .iter()
+        .enumerate()
+        .map(|(index, game)| GameRow {
+            idx: index as i32,
+            name: game.name.clone().into(),
+            detail: game.detail().into(),
+            playtime: "Playtime: not tracked yet".into(),
+            suggestion: "Suggestion: not checked".into(),
+            can_launch: game.is_launchable(),
+        })
+        .collect();
+    ui.set_games_model(slint::ModelRc::new(slint::VecModel::from(rows)));
+    let summary = match status {
+        Some(status) => status.to_owned(),
+        None => {
+            if library.games().is_empty() {
+                "No games found yet. Use \u{201c}Rescan library\u{201d}, or add a folder under                  custom_game_folders in settings.toml."
+                    .to_owned()
+            } else {
+                format!(
+                    "{} game(s) found locally. Steam games launch through steam://.",
+                    library.games().len()
+                )
+            }
+        }
+    };
+    ui.set_library_status(summary.into());
 }
 
 /// Log file kept next to `settings.toml`:
@@ -286,7 +393,7 @@ fn page_subtitle(page: Page) -> &'static str {
             "Live system snapshot from the read-only provider — nothing here is simulated."
         }
         Page::Hardware => "Discovered devices and provider-reported sensor readings.",
-        Page::Gaming => "Game detection and library are planned; no process is touched today.",
+        Page::Gaming => "Installed games from Steam, installed apps, the Start menu and your folders — launchable from this list.",
         Page::Performance => {
             "Frame-time analysis is planned; unsupported metrics stay unsupported."
         }
@@ -365,6 +472,9 @@ fn module_notice(page: Page) -> &'static str {
     match page {
         Page::Overview | Page::Hardware => {
             "Read-only provider data is provisional until compared with independent tools on the target PC."
+        }
+        Page::Gaming => {
+            "The library is scanned locally on this PC. Launching never injects into or modifies a game process."
         }
         _ => {
             "This section is reserved for a later milestone; read-only hardware sampling remains active."
