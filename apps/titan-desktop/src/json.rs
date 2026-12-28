@@ -18,10 +18,7 @@ pub enum JsonValue {
 impl JsonValue {
     pub fn get(&self, key: &str) -> Option<&JsonValue> {
         match self {
-            Self::Object(entries) => entries
-                .iter()
-                .find(|(k, _)| k == key)
-                .map(|(_, v)| v),
+            Self::Object(entries) => entries.iter().find(|(k, _)| k == key).map(|(_, v)| v),
             _ => None,
         }
     }
@@ -85,7 +82,10 @@ impl Parser {
         self.skip_ws();
         match self.next() {
             Some(c) if c == wanted => Ok(()),
-            other => Err(format!("expected '{wanted}' at offset {}, found {other:?}", self.pos)),
+            other => Err(format!(
+                "expected '{wanted}' at offset {}, found {other:?}",
+                self.pos
+            )),
         }
     }
 
@@ -155,7 +155,10 @@ impl Parser {
             Some('f') => self.parse_literal("false", JsonValue::Bool(false)),
             Some('n') => self.parse_literal("null", JsonValue::Null),
             Some(c) if c == '-' || c.is_ascii_digit() => self.parse_number(),
-            other => Err(format!("unexpected character {other:?} at offset {}", self.pos)),
+            other => Err(format!(
+                "unexpected character {other:?} at offset {}",
+                self.pos
+            )),
         }
     }
 
@@ -173,7 +176,8 @@ impl Parser {
         if self.peek() == Some('-') {
             self.next();
         }
-        while matches!(self.peek(), Some(c) if c.is_ascii_digit() || c == '.' || c == 'e' || c == 'E' || c == '+' || c == '-') {
+        while matches!(self.peek(), Some(c) if c.is_ascii_digit() || c == '.' || c == 'e' || c == 'E' || c == '+' || c == '-')
+        {
             self.next();
         }
         let text: String = self.chars[start..self.pos].iter().collect();
@@ -216,13 +220,12 @@ impl Parser {
                                         let combined = 0x1_0000
                                             + (((first as u32 - 0xD800) << 10)
                                                 | (second as u32 - 0xDC00));
-                                        out.push(
-                                            char::from_u32(combined)
-                                                .unwrap_or('\u{FFFD}'),
-                                        );
+                                        out.push(char::from_u32(combined).unwrap_or('\u{FFFD}'));
                                     } else {
                                         out.push('\u{FFFD}');
-                                        out.push(char::from_u32(second as u32).unwrap_or('\u{FFFD}'));
+                                        out.push(
+                                            char::from_u32(second as u32).unwrap_or('\u{FFFD}'),
+                                        );
                                     }
                                 } else {
                                     out.push('\u{FFFD}');
@@ -270,7 +273,10 @@ mod tests {
             r#"{"name":"Counter-Strike 2","appid":730,"free":true,"tags":["fps",null],"price":0.5}"#,
         )
         .expect("valid json");
-        assert_eq!(value.get("name").and_then(JsonValue::as_str), Some("Counter-Strike 2"));
+        assert_eq!(
+            value.get("name").and_then(JsonValue::as_str),
+            Some("Counter-Strike 2")
+        );
         assert_eq!(value.get("appid"), Some(&JsonValue::Number(730.0)));
         assert_eq!(value.get("free").and_then(JsonValue::as_bool), Some(true));
         match value.get("tags") {
