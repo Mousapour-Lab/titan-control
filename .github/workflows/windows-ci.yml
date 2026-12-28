@@ -217,3 +217,14 @@ jobs:
           path: target/x86_64-pc-windows-msvc/release/titan-desktop.exe
           if-no-files-found: error
           retention-days: 7
+
+      # Stabilization harvest: publish the Cargo.lock resolved by this
+      # run so the exact pinned versions can be committed to the repo
+      # and --locked restored in CI.
+      - name: Upload resolved Cargo.lock
+        uses: actions/upload-artifact@v4
+        with:
+          name: cargo-lock-resolved
+          path: Cargo.lock
+          if-no-files-found: error
+          retention-days: 7
