@@ -176,6 +176,24 @@ pub struct HistoryStore {
     connection: Mutex<Connection>,
 }
 
+/// Roll-up of stored history for the History page: per-kind totals plus
+/// the newest row of each kind. Built from `page_*` queries limited to a
+/// single row, so the shared history worker answers with a COUNT and one
+/// row per kind instead of scanning stored history.
+#[derive(Debug, Clone)]
+pub struct HistoryOverview {
+    pub hardware_samples: u64,
+    pub dns_sessions: u64,
+    pub game_sessions: u64,
+    pub performance_sessions: u64,
+    pub recordings: u64,
+    pub latest_hardware_sample_at_ms: Option<i64>,
+    pub latest_game_session: Option<GameSessionRecord>,
+    pub latest_dns_session: Option<DnsBenchmarkSessionRecord>,
+    pub latest_performance_session: Option<PerformanceSessionRecord>,
+    pub latest_recording: Option<RecordingMetadataRecord>,
+}
+
 impl HistoryStore {
     /// Opens or creates the database at `path` and applies missing migrations.
     ///
@@ -252,6 +270,46 @@ impl HistoryStore {
         self.connection
             .lock()
             .map_err(|_| HistoryError::internal("database connection mutex was poisoned"))
+    }
+
+    /// Totals plus the newest row of each history kind (see
+    /// [`HistoryOverview`]). Errors propagate as `HistoryError`; callers
+    /// on background threads should log/show them, never panic.
+    pub fn overview(&self) -> HistoryResult<HistoryOverview> {
+        let all_time = TimeRange::new(i64::MIN, i64::MAX)?;
+        let first_only = PageRequest {
+            limit: 1,
+            offset: 0,
+        };
+
+        let hardware = self.hardware().page_samples(all_time, first_only)?;
+        let dns = self.dns().page_sessions(all_time, first_only)?;
+        let games = self.games().page_sessions(all_time, first_only)?;
+        let performance = self.performance().page_sessions(all_time, first_only)?;
+        let recordings = self.recordings().page(all_time, first_only)?;
+
+        let hardware_samples = hardware.total_count;
+        let dns_sessions = dns.total_count;
+        let game_sessions = games.total_count;
+        let performance_sessions = performance.total_count;
+        let recording_count = recordings.total_count;
+
+        Ok(HistoryOverview {
+            hardware_samples,
+            dns_sessions,
+            game_sessions,
+            performance_sessions,
+            recordings: recording_count,
+            latest_hardware_sample_at_ms: hardware
+                .items
+                .into_iter()
+                .next()
+                .map(|record| record.captured_at_ms),
+            latest_game_session: games.items.into_iter().next(),
+            latest_dns_session: dns.items.into_iter().next(),
+            latest_performance_session: performance.items.into_iter().next(),
+            latest_recording: recordings.items.into_iter().next(),
+        })
     }
 
     pub fn schema_version(&self) -> HistoryResult<i64> {
@@ -2431,6 +2489,160 @@ mod tests {
 
     fn all_time() -> TimeRange {
         TimeRange::new(i64::MIN, i64::MAX).expect("valid time range")
+    }
+
+    #[test]
+    fn overview_of_fresh_database_is_empty() {
+        let db = TestDb::new();
+        let store = HistoryStore::open(db.path()).expect("database opens");
+
+        let overview = store.overview().expect("overview of empty database");
+
+        assert_eq!(overview.hardware_samples, 0);
+        assert_eq!(overview.dns_sessions, 0);
+        assert_eq!(overview.game_sessions, 0);
+        assert_eq!(overview.performance_sessions, 0);
+        assert_eq!(overview.recordings, 0);
+        assert!(overview.latest_hardware_sample_at_ms.is_none());
+        assert!(overview.latest_game_session.is_none());
+        assert!(overview.latest_dns_session.is_none());
+        assert!(overview.latest_performance_session.is_none());
+        assert!(overview.latest_recording.is_none());
+    }
+
+    #[test]
+    fn overview_counts_rows_and_picks_latest_of_each_kind() {
+        let db = TestDb::new();
+        let store = HistoryStore::open(db.path()).expect("database opens");
+
+        store
+            .hardware()
+            .insert_batch(&[
+                sample(100, "cpu.utilization", 10.0),
+                sample(200, "cpu.utilization", 20.0),
+            ])
+            .expect("hardware samples insert");
+
+        store
+            .dns()
+            .insert_session(&DnsBenchmarkSessionInput {
+                profile_id: "global".to_owned(),
+                started_at_ms: 300,
+                completed_at_ms: 320,
+                status: DnsSessionStatus::Completed,
+                scheduled_probes: 1,
+                attempted_probes: 1,
+                note: None,
+                results: vec![DnsResolverResultInput {
+                    endpoint_id: "resolver:v4".to_owned(),
+                    provider: "Example".to_owned(),
+                    variant: "Standard".to_owned(),
+                    address: "192.0.2.1".to_owned(),
+                    scheduled_probes: 1,
+                    valid_responses: 1,
+                    median_response_ms: Some(12.5),
+                    p95_response_ms: Some(20.0),
+                    response_rate_pct: Some(100.0),
+                    timeout_rate_pct: Some(0.0),
+                    stability_pct: Some(100.0),
+                    eligible_for_shortlist: true,
+                    note: None,
+                }],
+            })
+            .expect("dns session inserts");
+
+        store
+            .games()
+            .insert_session(&GameSessionInput {
+                game_key: "older-game".to_owned(),
+                display_name: "Older Game".to_owned(),
+                executable_name: Some("older.exe".to_owned()),
+                detection_method: "read-only process enumeration".to_owned(),
+                started_at_ms: 30,
+                ended_at_ms: Some(40),
+            })
+            .expect("older game session inserts");
+        let later_game_id = store
+            .games()
+            .insert_session(&GameSessionInput {
+                game_key: "later-game".to_owned(),
+                display_name: "Later Game".to_owned(),
+                executable_name: Some("later.exe".to_owned()),
+                detection_method: "read-only process enumeration".to_owned(),
+                started_at_ms: 500,
+                ended_at_ms: None,
+            })
+            .expect("later game session inserts");
+
+        store
+            .performance()
+            .insert_session(&PerformanceSessionInput {
+                game_session_id: Some(later_game_id),
+                started_at_ms: 510,
+                ended_at_ms: Some(520),
+                provider: "test frame provider".to_owned(),
+                status: PerformanceSessionStatus::Unsupported,
+                frame_count: Some(0),
+                average_fps: None,
+                one_percent_low_fps: None,
+                frame_time_p95_ms: None,
+                note: None,
+            })
+            .expect("performance session inserts");
+
+        store
+            .recordings()
+            .insert(&RecordingMetadataInput {
+                started_at_ms: 600,
+                ended_at_ms: Some(610),
+                status: RecordingStatus::Completed,
+                output_path: Some("capture.mp4".to_owned()),
+                file_size_bytes: Some(2048),
+                duration_ms: Some(10_000),
+                width: Some(1920),
+                height: Some(1080),
+                nominal_fps: Some(60.0),
+                video_codec: Some("h264_nvenc".to_owned()),
+                error: None,
+            })
+            .expect("recording inserts");
+
+        let overview = store.overview().expect("overview reads back");
+
+        assert_eq!(overview.hardware_samples, 2);
+        assert_eq!(overview.dns_sessions, 1);
+        assert_eq!(overview.game_sessions, 2);
+        assert_eq!(overview.performance_sessions, 1);
+        assert_eq!(overview.recordings, 1);
+        assert_eq!(overview.latest_hardware_sample_at_ms, Some(200));
+
+        let latest_game = overview
+            .latest_game_session
+            .expect("latest game session present");
+        assert_eq!(latest_game.display_name, "Later Game");
+        assert_eq!(latest_game.started_at_ms, 500);
+        assert!(latest_game.ended_at_ms.is_none());
+
+        let latest_dns = overview
+            .latest_dns_session
+            .expect("latest dns session present");
+        assert_eq!(latest_dns.started_at_ms, 300);
+        assert_eq!(latest_dns.status, DnsSessionStatus::Completed);
+
+        let latest_performance = overview
+            .latest_performance_session
+            .expect("latest performance session present");
+        assert_eq!(
+            latest_performance.status,
+            PerformanceSessionStatus::Unsupported
+        );
+        assert!(latest_performance.average_fps.is_none());
+
+        let latest_recording = overview
+            .latest_recording
+            .expect("latest recording present");
+        assert_eq!(latest_recording.status, RecordingStatus::Completed);
+        assert_eq!(latest_recording.duration_ms, Some(10_000));
     }
 
     #[test]

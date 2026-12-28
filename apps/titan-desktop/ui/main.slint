@@ -766,7 +766,7 @@ component OverviewPage inherits Rectangle {
                             x: 16px;
                             horizontal-alignment: center;
                             vertical-alignment: center;
-                            text: "No chart is drawn without data. Persistent history (SQLite roadmap) will feed this chart with real samples only.";
+                            text: "Stored samples, sessions and recordings live in the local SQLite history — open the History page to inspect them.";
                             color: ThemeTokens.text-muted;
                             font-size: 12px;
                             wrap: word-wrap;
@@ -1575,6 +1575,12 @@ component SystemPage inherits Rectangle {
 }
 
 component HistoryPage inherits Rectangle {
+    in property <string> history-badge-text;
+    in property <int> history-badge-kind;
+    in property <string> history-status-text;
+    in property <string> history-counts-text;
+    in property <string> history-recent-text;
+
     ScrollView {
         x: 0px;
         y: 0px;
@@ -1587,48 +1593,56 @@ component HistoryPage inherits Rectangle {
             width: parent.width - 48px;
             spacing: ThemeTokens.sp-sm;
 
-        FeatureHero {
-            title: "History";
-            description: "Persistent history is on the roadmap (local SQLite). Nothing is stored today beyond settings and the rolling log file, keeping disk writes near zero after startup.";
-            badge-text: "PLANNED · SQLITE";
-            badge-kind: 0;
-        }
-
-        EmptyState {
-            glyph: "HS";
-            title: "No history has been recorded";
-            message: "There is no history database in this build, so there is nothing to chart, export or clean up yet. Retention controls arrive with the store.";
-            badge-text: "STORE NOT IMPLEMENTED";
-        }
-
-        CapabilityRow {
-            name: "Hardware & performance history";
-            detail: "SQLite-backed retention is planned; sampled values are not persisted today";
-            badge-text: "Planned";
-            badge-kind: 0;
-        }
-        CapabilityRow {
-            name: "Game sessions";
-            detail: "Requires game detection plus the history store";
-            badge-text: "Not implemented";
-            badge-kind: 2;
-        }
-
-        HorizontalLayout {
-            spacing: ThemeTokens.sp-sm;
-            alignment: center;
-
-            ActionButton { label: "Export CSV"; active: false; }
-            ActionButton { label: "Database maintenance"; active: false; }
-            Text {
-                text: "Disabled until a real store exists.";
-                color: ThemeTokens.text-faint;
-                font-size: 12px;
+            FeatureHero {
+                title: "History";
+                description: "Real stored history from the local SQLite database — telemetry batches, game sessions, DNS benchmark runs, performance sessions and recordings, written by the background history worker.";
+                badge-text: root.history-badge-text;
+                badge-kind: root.history-badge-kind;
             }
-        }
 
-        Rectangle { vertical-stretch: 1; }
-    }
+            Surface {
+                preferred-height: 168px;
+                VerticalLayout {
+                    x: ThemeTokens.sp-md;
+                    y: ThemeTokens.sp-sm;
+                    width: parent.width - 32px;
+                    spacing: ThemeTokens.sp-xxs;
+                    SectionLabel { text: "STORED RECORDS"; }
+                    Text {
+                        text: root.history-counts-text;
+                        color: ThemeTokens.text-secondary;
+                        font-size: 13px;
+                        wrap: word-wrap;
+                    }
+                }
+            }
+
+            Surface {
+                preferred-height: 220px;
+                VerticalLayout {
+                    x: ThemeTokens.sp-md;
+                    y: ThemeTokens.sp-sm;
+                    width: parent.width - 32px;
+                    spacing: ThemeTokens.sp-xxs;
+                    SectionLabel { text: "LATEST ACTIVITY"; }
+                    Text {
+                        text: root.history-recent-text;
+                        color: ThemeTokens.text-secondary;
+                        font-size: 12px;
+                        wrap: word-wrap;
+                    }
+                }
+            }
+
+            Text {
+                text: root.history-status-text;
+                color: ThemeTokens.text-muted;
+                font-size: 11px;
+                wrap: word-wrap;
+            }
+
+            Rectangle { vertical-stretch: 1; }
+        }
     }
 }
 
@@ -1866,6 +1880,11 @@ export component MainWindow inherits Window {
     in-out property <bool> overlay-metric-cpu-temp: false;
     in-out property <bool> overlay-metric-gpu-temp: true;
     in-out property <bool> overlay-metric-fps: false;
+    in-out property <string> history-badge-text: "CONNECTING";
+    in-out property <int> history-badge-kind: 0;
+    in-out property <string> history-status-text: "Connecting to history store…";
+    in-out property <string> history-counts-text: "—";
+    in-out property <string> history-recent-text: "—";
 
     callback navigate(int);
     callback apply-theme(int);
@@ -2312,6 +2331,11 @@ export component MainWindow inherits Window {
                         width: parent.width;
                         height: parent.height;
                         visible: root.active-page == 9;
+                        history-badge-text: root.history-badge-text;
+                        history-badge-kind: root.history-badge-kind;
+                        history-status-text: root.history-status-text;
+                        history-counts-text: root.history-counts-text;
+                        history-recent-text: root.history-recent-text;
                     }
 
                     SettingsPage {

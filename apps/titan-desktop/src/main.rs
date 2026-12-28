@@ -277,6 +277,36 @@ fn main() -> Result<()> {
             }
         };
 
+    // History overview (Stabilization): a low-frequency reader thread runs
+    // cheap COUNT/latest queries through the shared history worker and
+    // posts snapshots to a mailbox; the 1 s UI timer only renders them.
+    // No database work ever runs on the GUI thread, and no second
+    // database/connection is created.
+    let history_overview_mailbox: Arc<Mutex<Option<Arc<HistoryOverviewState>>>> =
+        Arc::new(Mutex::new(None));
+    {
+        let mailbox = Arc::clone(&history_overview_mailbox);
+        let worker_for_overview = history_worker.clone();
+        let spawned = std::thread::Builder::new()
+            .name("titan-history-overview".to_owned())
+            .spawn(move || loop {
+                let state = query_history_overview(worker_for_overview.as_ref());
+                if let Ok(mut slot) = mailbox.lock() {
+                    *slot = Some(Arc::new(state));
+                }
+                std::thread::sleep(Duration::from_secs(5));
+            });
+        if let Err(error) = spawned {
+            warn!(%error, "history overview thread could not be started; History page shows unavailable");
+            if let Ok(mut slot) = history_overview_mailbox.lock() {
+                *slot = Some(Arc::new(HistoryOverviewState {
+                    overview: None,
+                    error: Some("history overview thread could not start".to_owned()),
+                }));
+            }
+        }
+    }
+
     // Gaming detection (Stage 4): read-only process-table polling on its
     // own thread (2 s cadence). Session events flow into the Stage 3
     // history database through HistoryGameSessionSink; the Performance
@@ -585,6 +615,7 @@ fn main() -> Result<()> {
     let gaming_timer_mailbox = Arc::clone(&gaming_mailbox);
     let performance_timer_state = Arc::clone(&performance_report_state);
     let recording_timer_mailbox = Arc::clone(&recording_mailbox);
+    let history_timer_mailbox = Arc::clone(&history_overview_mailbox);
     let gaming_timer_worker = Arc::clone(&worker);
     let gaming_timer_restore = Rc::clone(&gaming_auto_restore);
     let mut history_ready_logged = false;
@@ -597,6 +628,7 @@ fn main() -> Result<()> {
     let mut last_gaming_poll: Option<u64> = None;
     let mut gaming_applied_mode: Option<SamplingMode> = None;
     let mut last_recording_progress: Option<Arc<recording::RecordingProgress>> = None;
+    let mut last_history_state: Option<Arc<HistoryOverviewState>> = None;
     timer.start(TimerMode::Repeated, Duration::from_secs(1), move || {
         let snapshot = match latest_snapshot.lock() {
             Ok(slot) => slot.as_ref().cloned(),
@@ -771,6 +803,27 @@ fn main() -> Result<()> {
                 && let Some(ui) = ui_weak.upgrade()
             {
                 ui.set_performance_status_text(text.into());
+            }
+        }
+
+        // History overview (Stabilization): repaint when a fresher
+        // snapshot arrived from the reader thread.
+        {
+            let fresh = match history_timer_mailbox.lock() {
+                Ok(slot) => slot.as_ref().cloned(),
+                Err(_) => None,
+            };
+            if let Some(state) = fresh {
+                let is_new = match last_history_state.as_ref() {
+                    Some(previous) => !Arc::ptr_eq(previous, &state),
+                    None => true,
+                };
+                if is_new {
+                    last_history_state = Some(state.clone());
+                    if let Some(ui) = ui_weak.upgrade() {
+                        apply_history_overview(&ui, state.as_ref());
+                    }
+                }
             }
         }
 
@@ -1893,6 +1946,196 @@ fn sampling_mode_label(mode: SamplingMode) -> &'static str {
     }
 }
 
+/// UI snapshot produced by the history overview reader thread: either a
+/// successful roll-up or the exact error to show. Never fabricated.
+struct HistoryOverviewState {
+    overview: Option<history::HistoryOverview>,
+    error: Option<String>,
+}
+
+fn query_history_overview(
+    worker: Option<&Arc<Mutex<history::HistoryWorker>>>,
+) -> HistoryOverviewState {
+    let Some(worker) = worker else {
+        return HistoryOverviewState {
+            overview: None,
+            error: Some("history worker unavailable".to_owned()),
+        };
+    };
+    let request = {
+        let guard = worker
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        guard.try_execute(|store| store.overview())
+    };
+    match request {
+        Ok(request) => match request.wait(Duration::from_secs(10)) {
+            Ok(Ok(overview)) => HistoryOverviewState {
+                overview: Some(overview),
+                error: None,
+            },
+            Ok(Err(error)) => HistoryOverviewState {
+                overview: None,
+                error: Some(error.to_string()),
+            },
+            Err(error) => HistoryOverviewState {
+                overview: None,
+                error: Some(error.to_string()),
+            },
+        },
+        Err(error) => HistoryOverviewState {
+            overview: None,
+            error: Some(error.to_string()),
+        },
+    }
+}
+
+fn apply_history_overview(ui: &MainWindow, state: &HistoryOverviewState) {
+    match &state.overview {
+        Some(overview) => {
+            let has_data = overview.hardware_samples > 0
+                || overview.dns_sessions > 0
+                || overview.game_sessions > 0
+                || overview.performance_sessions > 0
+                || overview.recordings > 0;
+            if has_data {
+                ui.set_history_badge_text("LIVE DATA".into());
+                ui.set_history_badge_kind(1);
+            } else {
+                ui.set_history_badge_text("EMPTY".into());
+                ui.set_history_badge_kind(0);
+            }
+            ui.set_history_status_text("Connected · local SQLite history store".into());
+            ui.set_history_counts_text(format_history_counts(overview).into());
+            ui.set_history_recent_text(format_history_recent(overview).into());
+        }
+        None => {
+            ui.set_history_badge_text("UNAVAILABLE".into());
+            ui.set_history_badge_kind(2);
+            let detail = state.error.as_deref().unwrap_or("unknown error");
+            ui.set_history_status_text(format!("History unavailable: {detail}").into());
+            ui.set_history_counts_text("—".into());
+            ui.set_history_recent_text("—".into());
+        }
+    }
+}
+
+fn format_history_counts(overview: &history::HistoryOverview) -> String {
+    format!(
+        "Telemetry samples: {}\nGame sessions: {}\nDNS benchmark sessions: {}\nPerformance sessions: {}\nRecordings: {}",
+        overview.hardware_samples,
+        overview.game_sessions,
+        overview.dns_sessions,
+        overview.performance_sessions,
+        overview.recordings,
+    )
+}
+
+fn format_history_recent(overview: &history::HistoryOverview) -> String {
+    let mut lines: Vec<String> = Vec::new();
+    if let Some(at_ms) = overview.latest_hardware_sample_at_ms {
+        lines.push(format!(
+            "Latest telemetry — {}",
+            format_unix_ms_utc(at_ms)
+        ));
+    }
+    if let Some(game) = &overview.latest_game_session {
+        let end = match game.ended_at_ms {
+            Some(ended) => format!("ended {}", format_unix_ms_utc(ended)),
+            None => "running".to_owned(),
+        };
+        lines.push(format!(
+            "Latest game — {} · started {} · {end}",
+            game.display_name,
+            format_unix_ms_utc(game.started_at_ms)
+        ));
+    }
+    if let Some(dns) = &overview.latest_dns_session {
+        lines.push(format!(
+            "Latest DNS run — {} · {}",
+            dns_session_status_label(dns.status),
+            format_unix_ms_utc(dns.started_at_ms)
+        ));
+    }
+    if let Some(performance) = &overview.latest_performance_session {
+        let fps = match performance.average_fps {
+            Some(value) => format!(" · avg {value:.1} FPS"),
+            None => String::new(),
+        };
+        lines.push(format!(
+            "Latest performance session — {} · {}{fps}",
+            performance.provider,
+            performance_session_status_label(performance.status)
+        ));
+    }
+    if let Some(recording) = &overview.latest_recording {
+        let duration = recording
+            .duration_ms
+            .map(Duration::from_millis)
+            .map(format_recording_duration)
+            .unwrap_or_else(|| "—".to_owned());
+        lines.push(format!(
+            "Latest recording — {} · duration {duration}",
+            recording_status_label(recording.status)
+        ));
+    }
+    if lines.is_empty() {
+        "No history recorded yet. Telemetry samples, game sessions, DNS runs and recordings will appear here after they happen.".to_owned()
+    } else {
+        lines.join("\n")
+    }
+}
+
+fn dns_session_status_label(status: history::DnsSessionStatus) -> &'static str {
+    match status {
+        history::DnsSessionStatus::Completed => "completed",
+        history::DnsSessionStatus::Cancelled => "cancelled",
+        history::DnsSessionStatus::Failed => "failed",
+    }
+}
+
+fn performance_session_status_label(status: history::PerformanceSessionStatus) -> &'static str {
+    match status {
+        history::PerformanceSessionStatus::Completed => "completed",
+        history::PerformanceSessionStatus::Interrupted => "interrupted",
+        history::PerformanceSessionStatus::Unsupported => "unsupported",
+        history::PerformanceSessionStatus::Error => "error",
+    }
+}
+
+fn recording_status_label(status: history::RecordingStatus) -> &'static str {
+    match status {
+        history::RecordingStatus::Completed => "completed",
+        history::RecordingStatus::Failed => "failed",
+        history::RecordingStatus::Interrupted => "interrupted",
+    }
+}
+
+/// Formats a Unix millisecond timestamp as `YYYY-MM-DD HH:MM:SS UTC`
+/// (proleptic Gregorian calendar, Howard Hinnant's civil-from-days).
+fn format_unix_ms_utc(timestamp_ms: i64) -> String {
+    let secs = timestamp_ms.div_euclid(1000);
+    let days = secs.div_euclid(86_400);
+    let tod = secs.rem_euclid(86_400);
+    let hour = tod / 3600;
+    let minute = (tod % 3600) / 60;
+    let second = tod % 60;
+
+    let z = days + 719_468;
+    let era = if z >= 0 { z } else { z - 146_096 } / 146_097;
+    let doe = z - era * 146_097;
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let mut year = yoe + era * 400;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let day = doy - (153 * mp + 2) / 5 + 1;
+    let month = if mp < 10 { mp + 3 } else { mp - 9 };
+    if month <= 2 {
+        year += 1;
+    }
+    format!("{year:04}-{month:02}-{day:02} {hour:02}:{minute:02}:{second:02} UTC")
+}
+
 fn overlay_opacity_percent(opacity: u8) -> i32 {
     i32::from((u16::from(opacity) * 100 + 127) / 255)
 }
@@ -2986,4 +3229,38 @@ mod tests {
         assert!(!rotate_log_if_needed(&path, 16));
         let _ = std::fs::remove_dir_all(&dir);
     }
+    #[test]
+    fn unix_ms_formats_known_utc_instants() {
+        assert_eq!(format_unix_ms_utc(0), "1970-01-01 00:00:00 UTC");
+        assert_eq!(
+            format_unix_ms_utc(1_700_000_000_000),
+            "2023-11-14 22:13:20 UTC"
+        );
+        assert_eq!(
+            format_unix_ms_utc(951_782_400_000),
+            "2000-02-29 00:00:00 UTC"
+        );
+    }
+
+    #[test]
+    fn history_recent_text_is_honest_when_store_is_empty() {
+        let overview = history::HistoryOverview {
+            hardware_samples: 0,
+            dns_sessions: 0,
+            game_sessions: 0,
+            performance_sessions: 0,
+            recordings: 0,
+            latest_hardware_sample_at_ms: None,
+            latest_game_session: None,
+            latest_dns_session: None,
+            latest_performance_session: None,
+            latest_recording: None,
+        };
+        let text = format_history_recent(&overview);
+        assert!(text.contains("No history recorded yet"));
+        let counts = format_history_counts(&overview);
+        assert!(counts.contains("Telemetry samples: 0"));
+        assert!(counts.contains("Recordings: 0"));
+    }
+
 }
