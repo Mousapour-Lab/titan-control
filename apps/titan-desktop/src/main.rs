@@ -3,9 +3,9 @@
 mod autostart;
 mod config;
 // DNS ranking core is used by the benchmark module.
+mod dns_bench;
 #[allow(dead_code)]
 mod dns_ranking;
-mod dns_bench;
 #[allow(dead_code)]
 mod fan;
 mod provider;
