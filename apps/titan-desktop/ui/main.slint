@@ -992,13 +992,11 @@ component GamingPage inherits Rectangle {
     callback launch-game(string);
     callback refresh-library();
 
-    Flickable {
+    ScrollView {
         x: 0px;
         y: 0px;
         width: parent.width;
         height: parent.height;
-        viewport-width: parent.width;
-        viewport-height: page_layout.height;
 
         page_layout := VerticalLayout {
             x: ThemeTokens.sp-xl;
@@ -1050,13 +1048,11 @@ component GamingPage inherits Rectangle {
             Surface {
                 preferred-height: 330px;
 
-                Flickable {
+                ScrollView {
                     x: ThemeTokens.sp-md;
                     y: ThemeTokens.sp-md;
                     width: parent.width - 32px;
                     height: parent.height - 32px;
-                    viewport-width: parent.width;
-                    viewport-height: rows_layout.height;
 
                     rows_layout := VerticalLayout {
                         width: parent.width;
