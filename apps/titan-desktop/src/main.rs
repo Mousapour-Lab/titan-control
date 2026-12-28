@@ -1,8 +1,6 @@
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 
 mod config;
-// Start-with-Windows registration; wired into startup by ticket 02 green step.
-#[allow(dead_code)]
 mod autostart;
 // Wired into the runtime by a later ticket; kept compiled and tested now.
 #[allow(dead_code)]
@@ -42,10 +40,9 @@ fn main() -> Result<()> {
     let mut config = AppConfig::load().context("failed to load application configuration")?;
     let initial_theme = config.theme_id();
     info!(language = %config.language, start_minimized = config.start_minimized, theme = initial_theme.as_str(), "configuration loaded");
-    if config.launch_at_startup {
-        warn!(
-            "launch-at-startup preference is stored but applying OS startup registration is not implemented in this milestone"
-        );
+    match autostart::sync(config.launch_at_startup) {
+        Ok(action) => info!(?action, "start-with-Windows task synchronised"),
+        Err(error) => warn!(error = %error, "start-with-Windows task could not be synchronised"),
     }
     let config_path = AppConfig::default_path().context("could not determine config path")?;
 

@@ -7,6 +7,7 @@
 //! The decision logic is pure and tested here. The Windows apply step calls
 //! `schtasks.exe` and is only compiled for Windows.
 
+use anyhow::{Result, bail};
 use std::path::Path;
 
 /// Name of the scheduled task created for autostart.
@@ -25,7 +26,7 @@ pub enum Action {
 
 /// Quoted command line stored in the task, so paths with spaces work.
 pub fn task_command(exe_path: &Path) -> String {
-    todo!("ticket 02: task_command({exe_path:?})")
+    format!("\"{}\"", exe_path.display())
 }
 
 /// Decide the action. `enabled` is the persisted setting, `task_exists` is
@@ -34,7 +35,72 @@ pub fn task_command(exe_path: &Path) -> String {
 /// An enabled setting always re-registers, so a moved executable is corrected
 /// on the next start.
 pub fn decide(enabled: bool, task_exists: bool, command: &str) -> Action {
-    todo!("ticket 02: decide({enabled}, {task_exists}, {command:?})")
+    if enabled {
+        Action::Register {
+            command: command.to_owned(),
+        }
+    } else if task_exists {
+        Action::Remove
+    } else {
+        Action::Nothing
+    }
+}
+
+/// Apply the persisted setting to the scheduled task. Returns the action taken.
+///
+/// Windows only: uses `schtasks.exe`, without a console window. Other targets
+/// do nothing, so tests and cross-checks stay quiet.
+#[cfg(windows)]
+pub fn sync(enabled: bool) -> Result<Action> {
+    use std::os::windows::process::CommandExt;
+    use std::process::Command;
+
+    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+    let schtasks = |args: &[&str]| -> Result<std::process::Output> {
+        Ok(Command::new("schtasks")
+            .args(args)
+            .creation_flags(CREATE_NO_WINDOW)
+            .output()?)
+    };
+
+    let exe = std::env::current_exe()?;
+    let command = task_command(&exe);
+    let exists = schtasks(&["/query", "/tn", TASK_NAME])?.status.success();
+    let action = decide(enabled, exists, &command);
+
+    match &action {
+        Action::Register { command } => {
+            let out = schtasks(&[
+                "/create",
+                "/f",
+                "/sc",
+                "onlogon",
+                "/rl",
+                "highest",
+                "/tn",
+                TASK_NAME,
+                "/tr",
+                command,
+            ])?;
+            if !out.status.success() {
+                bail!("schtasks /create failed with status {}", out.status);
+            }
+        }
+        Action::Remove => {
+            let out = schtasks(&["/delete", "/f", "/tn", TASK_NAME])?;
+            if !out.status.success() {
+                bail!("schtasks /delete failed with status {}", out.status);
+            }
+        }
+        Action::Nothing => {}
+    }
+    Ok(action)
+}
+
+/// Non-Windows targets have no scheduled tasks to manage.
+#[cfg(not(windows))]
+pub fn sync(_enabled: bool) -> Result<Action> {
+    Ok(Action::Nothing)
 }
 
 #[cfg(test)]
