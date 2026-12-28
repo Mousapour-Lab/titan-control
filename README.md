@@ -1,6 +1,6 @@
 # TITAN Control
 
-TITAN Control is a lightweight native Windows hardware-monitoring and gaming-control application under staged development. The repository contains the Milestone 1 shell and an integrated Milestone 2 **read-only preview**. Game detection, history, recording, and system controls are not implemented.
+TITAN Control is a lightweight native Windows hardware-monitoring and gaming-control application under staged development. The repository contains the Milestone 1 shell, an integrated Milestone 2 **read-only preview**, and the game-library branch (tickets 03/04/05/15/18): local game scan + launch, play-session tracking, Steam-requirement suggestions, an in-game traffic monitor, and gaming-mode nuisance handling. Recording and system controls are not implemented.
 
 ## Current status
 
@@ -16,7 +16,12 @@ Implemented in source:
 - a Hardware Center page connected to real device inventory and sensor readings, including unavailable, error, unsupported, and stale states;
 - a central design-token system (`ThemeTokens` in `ui/main.slint`, see `docs/DESIGN_SYSTEM.md`) with three instantly switchable, persisted themes (Vice City default, Cyberpunk, Tactical) and redesigned Overview/Hardware pages plus honestly-labelled planned pages for the remaining nine sections;
 - a provider temperature of 0 °C is treated as an invalid sentinel (never displayed as a live temperature), and release builds log to `%APPDATA%\TITAN Control\logs\titan.log` with startup rotation and no console window;
-- test-only provider injection for scheduler lifecycle tests.
+- test-only provider injection for scheduler lifecycle tests;
+- a local game library scanned from Steam (`libraryfolders.vdf`/`appmanifest_*.acf`), the Windows Uninstall registry keys, Start-menu shortcuts, and user-selected folders (`custom_game_folders` in `settings.toml`), de-duplicated by appid/exe path, cached in memory, and launchable from the Gaming page (Steam games via `steam://rungameid/<appid>`);
+- play-session tracking: running games are matched to the library by process, sessions persist to `sessions.json` in the app-data directory, crash-interrupted sessions close at their last heartbeat on the next start, totals/last sessions show on the Gaming page, and the sampler switches to Gaming mode while a game runs;
+- suggested settings per game from official Steam `pc_requirements` (fetched once in the background with short timeouts, cached in `steam-requirements.json`) or a user-entered manual spec (`manual-specs.json`), always labelled as a suggestion with likely-smooth / likely-not-smooth / unknown levels — RAM/VRAM are compared, CPU/GPU model names are never ranked;
+- an in-game traffic monitor listing apps by active connections (established TCP + bound UDP, the observable proxy for traffic) with a persisted ignore list — the running game itself is always excluded, and monitoring only runs while a game plays;
+- gaming mode's nuisance list (browsers, OneDrive, Teams, sync tools) with per-rule toggles, CPU/thread thresholds, protected system/security/self/selected processes that are never closed, manual-by-default closing (automatic only when opted in), and a post-session closed list — closed apps are never reopened automatically.
 
 Milestone 2 is **not accepted or hardware-verified**. A Windows Release build, Windows runtime launch, comparison with independent tools, and resource measurements are still required. Unsupported CPU, DIMM, motherboard, and storage sensors must not be inferred from component names.
 
@@ -55,8 +60,8 @@ Tracing events are JSON on `stderr` and teed to `logs/titan.log` next to `settin
 ## Scope boundaries
 
 - Default posture is read-only; no administrator requirement or system modification is introduced by the telemetry adapters.
-- No production mock readings, persistent telemetry history, game detection, FPS/frame-time path, recording path, or background service.
-- Sampling starts in Normal mode (3 seconds). Idle (10 seconds) and Gaming (1 second) intervals exist, but automatic transitions await game/visibility detection.
+- No production mock readings, persistent telemetry history, FPS/frame-time path, recording path, or background service.
+- Sampling starts in Normal mode (3 seconds) and automatically switches to Gaming mode (1 second) while a tracked game runs, back to Normal afterwards. The Idle interval (10 seconds) exists but no automatic Idle transition is wired yet.
 - No capability is claimed as verified until tested on the exact Windows 11 target and compared with an independent tool.
 - Fan control, GPU tuning, overclocking, voltage modification, game injection, and recording remain prohibited in this stage.
 

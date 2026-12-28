@@ -46,6 +46,23 @@ impl Page {
         }
     }
 
+    /// True for pages that still only describe a planned feature.
+    /// Overview/Hardware render live provider data; Gaming renders the
+    /// scanned library (ticket 03), so it is no longer a placeholder.
+    pub const fn is_placeholder(self) -> bool {
+        match self {
+            Self::Overview | Self::Hardware | Self::Gaming => false,
+            Self::Performance
+            | Self::CoolingGpu
+            | Self::Network
+            | Self::Overlay
+            | Self::Recording
+            | Self::System
+            | Self::History
+            | Self::Settings => true,
+        }
+    }
+
     pub const fn from_id(id: i32) -> Option<Self> {
         match id {
             0 => Some(Self::Overview),
@@ -129,6 +146,15 @@ mod tests {
         assert_eq!(state.current_page(), Page::Overview);
         state.seed_theme(ThemeId::Cyberpunk);
         assert_eq!(state.theme(), ThemeId::Cyberpunk);
+    }
+
+    #[test]
+    fn gaming_page_is_not_a_placeholder_anymore() {
+        // Ticket 03 R5: Gaming shows the scanned library, not a plan.
+        assert!(!Page::Gaming.is_placeholder());
+        assert!(Page::Performance.is_placeholder());
+        assert!(!Page::Overview.is_placeholder());
+        assert!(!Page::Hardware.is_placeholder());
     }
 
     #[test]

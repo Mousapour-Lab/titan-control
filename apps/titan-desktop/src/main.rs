@@ -1,18 +1,31 @@
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 
 mod config;
+mod games;
+mod gaming_mode;
+mod network_apps;
+mod processes;
 mod provider;
 mod providers;
+mod requirements;
 mod scheduler;
+mod sessions;
 mod state;
 mod telemetry;
 mod theme;
 
 use anyhow::{Context, Result};
 use config::AppConfig;
+use games::{GameEntry, GameLibrary, ScanOptions, default_steam_dirs};
+use gaming_mode::{ClosedRecord, NuisanceCandidate};
+use network_apps::AppTraffic;
+use processes::{ProcessInfo, ProcessPoller};
+use requirements::{HardwareProfile, ManualSpec, ManualSpecs, PcRequirements, RequirementsCache};
 use scheduler::{SamplingMode, SamplingWorker};
+use sessions::{SessionTracker, format_duration, format_unix_datetime};
 use slint::{ComponentHandle, Timer, TimerMode};
 use state::{AppEvent, AppState, Page};
+use std::collections::HashSet;
 use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime};
 use telemetry::{DeviceClass, DeviceStatus, ReadingStatus, SensorReading, TelemetrySnapshot, Unit};
@@ -129,17 +142,362 @@ fn main() -> Result<()> {
             ui.set_start_minimized_enabled(enabled);
         }
     });
+    // Game library (ticket 03) + playtime (ticket 04): the library is
+    // scanned once at startup into an in-memory cache; Rescan forces a
+    // fresh pass. Launching goes through games::launch_game (steam://
+    // for Steam games, exe with its folder as working directory
+    // otherwise). Sessions load from sessions.json; an open session
+    // left by a crash is closed at its last heartbeat (R3).
+    let scan_options = scan_options_from_config(&config);
+    let sessions_path = data_file_path("sessions.json");
+    let mut tracker = match sessions_path.as_deref() {
+        Some(path) => SessionTracker::load_from(path).unwrap_or_else(|error| {
+            warn!(%error, "session history unreadable; starting with empty history");
+            SessionTracker::new()
+        }),
+        None => SessionTracker::new(),
+    };
+    let recovered = tracker.recover_interrupted();
+    if recovered > 0 {
+        info!(
+            recovered,
+            "closed interrupted play session(s) at their last heartbeat"
+        );
+        if let Some(path) = sessions_path.as_deref() {
+            if let Err(error) = tracker.save_to(path) {
+                warn!(%error, "could not persist recovered sessions");
+            }
+        }
+    }
+    let req_cache_path = data_file_path("steam-requirements.json");
+    let mut req_cache = match req_cache_path.as_deref() {
+        Some(path) => RequirementsCache::load_from(path).unwrap_or_else(|error| {
+            warn!(%error, "Steam requirements cache unreadable; starting empty");
+            RequirementsCache::default()
+        }),
+        None => RequirementsCache::default(),
+    };
+    let manual_path = data_file_path("manual-specs.json");
+    let manual_specs = match manual_path.as_deref() {
+        Some(path) => ManualSpecs::load_from(path).unwrap_or_else(|error| {
+            warn!(%error, "manual game specs unreadable; starting empty");
+            ManualSpecs::default()
+        }),
+        None => ManualSpecs::default(),
+    };
+    let gaming = std::rc::Rc::new(std::cell::RefCell::new(GamingRuntime {
+        library: GameLibrary::new(),
+        tracker,
+        sessions_path,
+        last_processes: Vec::new(),
+        req_cache,
+        req_rx: None,
+        req_cache_path,
+        manual_specs,
+        manual_path,
+        hw_profile: HardwareProfile::default(),
+        ignored_network: config.ignored_network_apps.iter().cloned().collect(),
+        last_traffic: Vec::new(),
+        nuisance_toggles: config.nuisance_toggles.clone(),
+        gaming_auto_close: config.gaming_auto_close,
+        last_candidates: Vec::new(),
+        closed_records: Vec::new(),
+        config: config.clone(),
+        config_path: config_path.clone(),
+    }));
+    {
+        let mut gaming = gaming.borrow_mut();
+        let found = gaming.library.get_or_scan(&scan_options);
+        info!(games = found.len(), "game library scanned at startup");
+        spawn_missing_requirements(&mut gaming);
+    }
+    let ui_weak = ui.as_weak();
+    let launch_gaming = std::rc::Rc::clone(&gaming);
+    ui.on_launch_game(move |index| {
+        if index < 0 {
+            warn!(index, "ignored out-of-range launch request");
+            return;
+        }
+        let game = launch_gaming.borrow().library.get(index as usize).cloned();
+        let Some(game) = game else {
+            warn!(
+                index,
+                "launch requested for a game that is no longer listed"
+            );
+            return;
+        };
+        let status = match games::launch_game(&game) {
+            Ok(()) => {
+                info!(game = %game.name, "game launch requested");
+                format!("Launched {}", game.name)
+            }
+            Err(error) => {
+                warn!(%error, game = %game.name, "game launch failed");
+                format!("Could not launch {}: {error}", game.name)
+            }
+        };
+        if let Some(ui) = ui_weak.upgrade() {
+            ui.set_library_status(status.into());
+        }
+    });
+
+    let ui_weak = ui.as_weak();
+    let rescan_gaming = std::rc::Rc::clone(&gaming);
+    let rescan_options = scan_options.clone();
+    ui.on_rescan_games(move || {
+        let count = {
+            let mut runtime = rescan_gaming.borrow_mut();
+            let count = runtime.library.rescan(&rescan_options).len();
+            drain_requirements(&mut runtime);
+            spawn_missing_requirements(&mut runtime);
+            count
+        };
+        info!(games = count, "game library rescanned");
+        if let Some(ui) = ui_weak.upgrade() {
+            refresh_library_ui(&ui, &rescan_gaming.borrow(), unix_now(), None);
+        }
+    });
+
+    // Traffic ignore switch (ticket 15, R2): persisted in settings.toml.
+    let ui_weak = ui.as_weak();
+    let ignore_gaming = std::rc::Rc::clone(&gaming);
+    ui.on_toggle_ignore(move |key, ignored| {
+        {
+            let mut runtime = ignore_gaming.borrow_mut();
+            if ignored {
+                runtime.ignored_network.insert(key.to_string());
+            } else {
+                runtime.ignored_network.remove(key.as_str());
+            }
+            let mut persisted: Vec<String> = runtime.ignored_network.iter().cloned().collect();
+            persisted.sort();
+            runtime.config.ignored_network_apps = persisted;
+            persist_gaming_config(&runtime);
+        }
+        if let Some(ui) = ui_weak.upgrade() {
+            refresh_library_ui(&ui, &ignore_gaming.borrow(), unix_now(), None);
+        }
+    });
+
+    // Per-rule nuisance toggle (ticket 18, R1): persisted as key=value.
+    let ui_weak = ui.as_weak();
+    let toggle_gaming = std::rc::Rc::clone(&gaming);
+    ui.on_toggle_nuisance(move |index, enabled| {
+        let Some(rule) = gaming_mode::NUISANCE_RULES.get(index.max(0) as usize) else {
+            warn!(index, "ignored out-of-range nuisance toggle");
+            return;
+        };
+        {
+            let rule_key = rule.key;
+            let mut runtime = toggle_gaming.borrow_mut();
+            runtime.nuisance_toggles =
+                gaming_mode::apply_toggle(&runtime.nuisance_toggles, rule_key, enabled);
+            runtime.config.nuisance_toggles = runtime.nuisance_toggles.clone();
+            persist_gaming_config(&runtime);
+        }
+        if let Some(ui) = ui_weak.upgrade() {
+            refresh_library_ui(&ui, &toggle_gaming.borrow(), unix_now(), None);
+        }
+    });
+
+    // Manual close of one rule's candidates (ticket 18, R3).
+    let ui_weak = ui.as_weak();
+    let close_gaming = std::rc::Rc::clone(&gaming);
+    ui.on_close_nuisance(move |index| {
+        let Some(rule) = gaming_mode::NUISANCE_RULES.get(index.max(0) as usize) else {
+            warn!(index, "ignored out-of-range nuisance close");
+            return;
+        };
+        let rule_key = rule.key;
+        {
+            let mut runtime = close_gaming.borrow_mut();
+            let candidates: Vec<NuisanceCandidate> = runtime
+                .last_candidates
+                .iter()
+                .filter(|candidate| candidate.rule_key == rule_key)
+                .cloned()
+                .collect();
+            for candidate in &candidates {
+                close_one(&mut runtime, candidate);
+            }
+            let closed_pids: HashSet<u32> =
+                candidates.iter().map(|candidate| candidate.pid).collect();
+            runtime
+                .last_candidates
+                .retain(|candidate| !closed_pids.contains(&candidate.pid));
+        }
+        if let Some(ui) = ui_weak.upgrade() {
+            refresh_library_ui(&ui, &close_gaming.borrow(), unix_now(), None);
+        }
+    });
+
+    // Automatic-close preference (ticket 18, R3): stored, applied on
+    // the next detection poll.
+    let ui_weak = ui.as_weak();
+    let auto_gaming = std::rc::Rc::clone(&gaming);
+    ui.on_set_gaming_auto(move |enabled| {
+        {
+            let mut runtime = auto_gaming.borrow_mut();
+            runtime.gaming_auto_close = enabled;
+            runtime.config.gaming_auto_close = enabled;
+            persist_gaming_config(&runtime);
+        }
+        if let Some(ui) = ui_weak.upgrade() {
+            ui.set_gaming_auto_close(enabled);
+        }
+    });
+
+    // Manual spec for a standalone game (ticket 05, R4). Inputs arrive
+    // as strings (the page's row index plus GB amounts); everything is
+    // validated here, nothing panics on bad input.
+    let ui_weak = ui.as_weak();
+    let manual_gaming = std::rc::Rc::clone(&gaming);
+    ui.on_save_manual_spec(move |index_text, ram_text, vram_text| {
+        let parsed_index = index_text.trim().parse::<usize>().ok();
+        let mut runtime = manual_gaming.borrow_mut();
+        let status = match parsed_index.and_then(|index| runtime.library.get(index).cloned()) {
+            None => "Manual spec: game # not found in the list.".to_owned(),
+            Some(game) => {
+                let spec = ManualSpec {
+                    min_ram_mb: requirements::parse_gb_to_mb(&ram_text),
+                    min_vram_mb: requirements::parse_gb_to_mb(&vram_text),
+                };
+                if spec.min_ram_mb.is_none() && spec.min_vram_mb.is_none() {
+                    "Manual spec needs at least RAM or VRAM in GB.".to_owned()
+                } else {
+                    runtime.manual_specs.insert(game.key(), spec);
+                    if let Some(path) = runtime.manual_path.as_deref() {
+                        if let Err(error) = runtime.manual_specs.save_to(path) {
+                            warn!(%error, "could not persist manual game spec");
+                        }
+                    }
+                    format!(
+                        "Manual spec saved for {} (used as a suggestion).",
+                        game.name
+                    )
+                }
+            }
+        };
+        drop(runtime);
+        if let Some(ui) = ui_weak.upgrade() {
+            refresh_library_ui(&ui, &manual_gaming.borrow(), unix_now(), Some(&status));
+        }
+    });
+
+    if let Some(ui_window) = ui.as_weak().upgrade() {
+        refresh_library_ui(&ui_window, &gaming.borrow(), unix_now(), None);
+    }
+
     // `config` itself is consumed by the clones above.
     let _ = &mut config;
 
     let (latest_snapshot, worker) = SamplingWorker::start(SamplingMode::Normal)
         .context("failed to start bounded telemetry worker")?;
+    // The timer closure (and only it) drives adaptive mode switches;
+    // the worker lives in a cell so the closure can borrow it while
+    // the main function still owns shutdown after the event loop.
+    let worker_cell = std::rc::Rc::new(std::cell::RefCell::new(Some(worker)));
+    let timer_worker = std::rc::Rc::clone(&worker_cell);
+    let timer_gaming = std::rc::Rc::clone(&gaming);
     let ui_weak = ui.as_weak();
     let timer = Timer::default();
     let mut last_snapshot: Option<Arc<TelemetrySnapshot>> = None;
     let mut last_update = Instant::now();
     let mut stale_notice_shown = false;
+    let mut process_poller = ProcessPoller::new();
+    let mut poll_tick: u64 = 0;
+    let mut current_mode = SamplingMode::Normal;
     timer.start(TimerMode::Repeated, Duration::from_secs(1), move || {
+        // Game detection + session tracking (ticket 04): poll the
+        // process list every third second (~one poll granularity),
+        // feed the matcher into the session state machine, persist
+        // on change, switch the sampler to Gaming while a game runs
+        // (R5), and refresh the Gaming page (totals/last session R4).
+        poll_tick += 1;
+        if poll_tick % 3 == 0 {
+            let processes = process_poller.poll();
+            let now = unix_now();
+            let mut runtime = timer_gaming.borrow_mut();
+            runtime.last_processes = processes.clone();
+            let detected = detect_running_game(&processes, runtime.library.games());
+            let previous_active = runtime.tracker.active_key().map(str::to_owned);
+            let changed = runtime.tracker.observe(detected.as_ref(), now);
+            // A brand-new gaming session starts with a clean
+            // closed-apps list (ticket 18, R5: the list describes
+            // this session; it is never acted on automatically).
+            let active_now = runtime.tracker.active_key().map(str::to_owned);
+            if active_now.is_some() && active_now != previous_active {
+                runtime.closed_records.clear();
+            }
+            // Steam requirements fetched in the background land here
+            // (ticket 05); the channel ends when the fetcher is done.
+            drain_requirements(&mut runtime);
+            // Traffic (15) + nuisance watching (18) run only while a
+            // game is playing (15 R4 / 18 depends on 04 detection).
+            let active_game = runtime.tracker.active_key().and_then(|key| {
+                runtime
+                    .library
+                    .games()
+                    .iter()
+                    .find(|game| game.key() == key)
+                    .cloned()
+            });
+            if let Some(game) = &active_game {
+                let counts = network_apps::connection_counts_by_pid();
+                let apps = network_apps::aggregate_traffic(&processes, &counts);
+                runtime.last_traffic = network_apps::ui_traffic_rows(
+                    &apps,
+                    &runtime.ignored_network,
+                    game,
+                    &processes,
+                );
+                let enabled_rules = gaming_mode::enabled_rule_keys(&runtime.nuisance_toggles);
+                let candidates = gaming_mode::find_candidates(
+                    &processes,
+                    &enabled_rules,
+                    std::process::id(),
+                    &runtime.ignored_network,
+                );
+                runtime.last_candidates = candidates.clone();
+                if gaming_mode::decide_action(runtime.gaming_auto_close, &candidates)
+                    == gaming_mode::GamingAction::AutoClose
+                {
+                    for candidate in &candidates {
+                        close_one(&mut runtime, candidate);
+                    }
+                    runtime.last_candidates.clear();
+                }
+            } else {
+                runtime.last_traffic.clear();
+                runtime.last_candidates.clear();
+            }
+            if changed {
+                if let Some(path) = runtime.sessions_path.as_deref() {
+                    if let Err(error) = runtime.tracker.save_to(path) {
+                        warn!(%error, "could not persist play sessions");
+                    }
+                }
+            }
+            let desired_mode = if runtime.tracker.active_session().is_some() {
+                SamplingMode::Gaming
+            } else {
+                SamplingMode::Normal
+            };
+            if desired_mode != current_mode {
+                current_mode = desired_mode;
+                if let Some(worker) = timer_worker.borrow().as_ref() {
+                    if let Err(error) = worker.set_mode(desired_mode) {
+                        warn!(%error, "could not switch sampling mode");
+                    } else {
+                        info!(?desired_mode, "sampling mode switched by game detection");
+                    }
+                }
+            }
+            drop(runtime);
+            if let Some(ui) = ui_weak.upgrade() {
+                refresh_library_ui(&ui, &timer_gaming.borrow(), now, None);
+            }
+        }
         let snapshot = match latest_snapshot.lock() {
             Ok(slot) => slot.as_ref().cloned(),
             Err(_) => {
@@ -161,6 +519,8 @@ fn main() -> Result<()> {
                 if let Some(ui) = ui_weak.upgrade() {
                     apply_snapshot(&ui, snapshot.as_ref(), false);
                 }
+                timer_gaming.borrow_mut().hw_profile =
+                    requirements::HardwareProfile::from_snapshot(snapshot.as_ref());
             }
         }
 
@@ -187,9 +547,340 @@ fn main() -> Result<()> {
     );
     let result = ui.run().context("Slint event loop failed");
     timer.stop();
-    drop(worker);
+    drop(timer);
+    if let Some(worker) = worker_cell.borrow_mut().take() {
+        drop(worker);
+    }
     info!("application event loop ended");
     result
+}
+
+/// Scan options from persisted config: platform Steam locations plus the
+/// folders the user listed in `settings.toml` (`custom_game_folders`).
+fn scan_options_from_config(config: &AppConfig) -> ScanOptions {
+    ScanOptions {
+        steam_dirs: default_steam_dirs(),
+        user_folders: config
+            .custom_game_folders
+            .iter()
+            .map(std::path::PathBuf::from)
+            .collect(),
+    }
+}
+
+/// Shared gaming state (tickets 03–05, 15, 18): the GUI thread owns
+/// this through an `Rc<RefCell<..>>`, exactly like the theme state.
+/// The 1-second UI timer is the only poller; callbacks mutate through
+/// the same cell, so library, sessions and the latest process list
+/// can never disagree with each other.
+struct GamingRuntime {
+    library: GameLibrary,
+    tracker: SessionTracker,
+    sessions_path: Option<std::path::PathBuf>,
+    /// Most recent process poll (ticket 04 detection feeds tickets
+    /// 15/18 evaluation); empty until the first poll tick.
+    last_processes: Vec<ProcessInfo>,
+    /// Steam requirements cache (ticket 05): fetched rows plus the
+    /// background fetcher channel, drained on each UI tick.
+    req_cache: RequirementsCache,
+    req_rx: Option<std::sync::mpsc::Receiver<(u32, PcRequirements)>>,
+    req_cache_path: Option<std::path::PathBuf>,
+    manual_specs: ManualSpecs,
+    manual_path: Option<std::path::PathBuf>,
+    /// Hardware profile from the latest telemetry snapshot (the
+    /// comparison side of every suggestion).
+    hw_profile: HardwareProfile,
+    /// User-ignored traffic apps (ticket 15); doubles as the
+    /// protected-apps set for gaming mode (ticket 18, R4).
+    ignored_network: HashSet<String>,
+    /// Latest traffic rows `(app, ignored)`; empty unless a game runs.
+    last_traffic: Vec<(AppTraffic, bool)>,
+    /// Persisted per-rule nuisance toggles (ticket 18), mirrored into
+    /// `config.nuisance_toggles` on every change.
+    nuisance_toggles: Vec<String>,
+    gaming_auto_close: bool,
+    last_candidates: Vec<NuisanceCandidate>,
+    closed_records: Vec<ClosedRecord>,
+    config: AppConfig,
+    config_path: std::path::PathBuf,
+}
+
+/// File inside the per-user app-data directory (next to settings.toml
+/// and logs/). `None` when no config directory can be determined —
+/// callers then run memory-only instead of crashing.
+fn data_file_path(file_name: &str) -> Option<std::path::PathBuf> {
+    AppConfig::default_directory()
+        .ok()
+        .map(|dir| dir.join(file_name))
+}
+
+fn unix_now() -> i64 {
+    SystemTime::now()
+        .duration_since(SystemTime::UNIX_EPOCH)
+        .map(|d| d.as_secs() as i64)
+        .unwrap_or(0)
+}
+
+/// Pure detection glue (ticket 04 R1): running processes + library ->
+/// the `(key, name)` observation fed to the session tracker.
+fn detect_running_game(
+    processes: &[ProcessInfo],
+    library: &[GameEntry],
+) -> Option<(String, String)> {
+    let index = sessions::match_running_game(processes, library)?;
+    let game = &library[index];
+    Some((game.key(), game.name.clone()))
+}
+
+/// Playtime line for one library row (ticket 04 R4): recorded total
+/// plus the latest session. The open session (if this is the running
+/// game) measures to its last heartbeat; the NOW PLAYING card shows
+/// the live elapsed time.
+fn playtime_text(runtime: &GamingRuntime, game: &GameEntry) -> String {
+    let key = game.key();
+    match runtime.tracker.last_session_for(&key) {
+        None => "Playtime: not tracked yet".to_owned(),
+        Some(last) => {
+            let total = runtime.tracker.total_seconds_for(&key);
+            let last_end = last.ended_at.unwrap_or(last.last_seen_at);
+            format!(
+                "Total: {} · Last session {} ({})",
+                format_duration(total),
+                format_unix_datetime(last.started_at),
+                format_duration((last_end - last.started_at).max(0))
+            )
+        }
+    }
+}
+
+/// Pushes the library + session state into the Gaming page models.
+/// `status` overrides the computed library summary line (recent
+/// launch result, etc.); the periodic detection refresh passes
+/// `None`, which restores the computed summary — see
+/// [`library_summary`]. Suggestion text is filled by ticket 05.
+fn refresh_library_ui(ui: &MainWindow, runtime: &GamingRuntime, now: i64, status: Option<&str>) {
+    let rows: Vec<GameRow> = runtime
+        .library
+        .games()
+        .iter()
+        .enumerate()
+        .map(|(index, game)| GameRow {
+            idx: index as i32,
+            name: game.name.clone().into(),
+            detail: game.detail().into(),
+            playtime: playtime_text(runtime, game).into(),
+            suggestion: suggestion_text(runtime, game, index).into(),
+            can_launch: game.is_launchable(),
+        })
+        .collect();
+    ui.set_games_model(slint::ModelRc::new(slint::VecModel::from(rows)));
+    ui.set_library_status(
+        status
+            .map(str::to_owned)
+            .unwrap_or_else(|| library_summary(runtime))
+            .into(),
+    );
+    let now_playing = match runtime.tracker.active_session() {
+        Some(session) => format!(
+            "{} — {} in this session",
+            session.game_name,
+            format_duration((now - session.started_at).max(0))
+        ),
+        None => "No game is running.".to_owned(),
+    };
+    ui.set_now_playing(now_playing.into());
+
+    // Traffic rows (ticket 15): only populated while a game runs.
+    let traffic_rows: Vec<TrafficRow> = runtime
+        .last_traffic
+        .iter()
+        .map(|(app, ignored)| TrafficRow {
+            key: app.key.clone().into(),
+            name: app.name.clone().into(),
+            detail: format!("{} active connections (approx. traffic)", app.connections).into(),
+            ignored: *ignored,
+        })
+        .collect();
+    ui.set_traffic_model(slint::ModelRc::new(slint::VecModel::from(traffic_rows)));
+
+    // Nuisance rows (ticket 18): one per default rule.
+    let enabled_rules = gaming_mode::enabled_rule_keys(&runtime.nuisance_toggles);
+    let nuisance_rows: Vec<NuisanceRow> = gaming_mode::NUISANCE_RULES
+        .iter()
+        .enumerate()
+        .map(|(index, rule)| {
+            let enabled = enabled_rules.contains(rule.key);
+            let matching: Vec<&NuisanceCandidate> = runtime
+                .last_candidates
+                .iter()
+                .filter(|candidate| candidate.rule_key == rule.key)
+                .collect();
+            let (candidate, detail) = if !enabled {
+                (
+                    false,
+                    "Off — this group is ignored in gaming mode".to_owned(),
+                )
+            } else if matching.is_empty() {
+                (
+                    false,
+                    "Watching — nothing over the CPU/thread threshold right now".to_owned(),
+                )
+            } else {
+                let first = matching[0];
+                let extra = if matching.len() > 1 {
+                    format!(" · +{} more process(es)", matching.len() - 1)
+                } else {
+                    String::new()
+                };
+                (
+                    true,
+                    format!(
+                        "Candidate: {} (pid {}) — {}{extra}",
+                        first.process_name, first.pid, first.reason
+                    ),
+                )
+            };
+            NuisanceRow {
+                idx: index as i32,
+                name: format!("{} ({})", rule.display_name, rule.process_names.join(", ")).into(),
+                detail: detail.into(),
+                enabled,
+                candidate,
+            }
+        })
+        .collect();
+    ui.set_nuisance_model(slint::ModelRc::new(slint::VecModel::from(nuisance_rows)));
+    ui.set_gaming_status(gaming_status_text(runtime).into());
+    ui.set_closed_list(gaming_mode::format_closed_list(&runtime.closed_records).into());
+    ui.set_gaming_auto_close(runtime.gaming_auto_close);
+}
+
+/// Suggestion line for one library row (ticket 05, R3+R5): Steam
+/// cache first, manual spec second, honest unknown otherwise. The
+/// hardware side comes from the latest telemetry snapshot.
+fn suggestion_text(runtime: &GamingRuntime, game: &GameEntry, index: usize) -> String {
+    match requirements::requirements_for_game(game, &runtime.req_cache, &runtime.manual_specs) {
+        Some(requirements) => requirements::evaluate(&requirements, &runtime.hw_profile).line(),
+        None => {
+            if game.appid.is_some() {
+                "Suggestion: unknown — Steam requirements not cached yet (fetched once in the background when online)"
+                    .to_owned()
+            } else {
+                format!("Suggestion: unknown — enter a manual spec below for game #{index}")
+            }
+        }
+    }
+}
+
+/// Status line above the nuisance list (ticket 18, R3).
+fn gaming_status_text(runtime: &GamingRuntime) -> String {
+    match runtime.tracker.active_session() {
+        None => "Gaming mode waits for a running game; nuisance watching starts with the session."
+            .to_owned(),
+        Some(session) => {
+            if runtime.gaming_auto_close {
+                format!(
+                    "Auto-close ON — over-threshold nuisance apps in {} are closed as they appear. Protected processes are never touched.",
+                    session.game_name
+                )
+            } else {
+                format!(
+                    "Manual mode — {} candidate(s) over the CPU/thread threshold in {}. Review each reason, then close what you want.",
+                    runtime.last_candidates.len(),
+                    session.game_name
+                )
+            }
+        }
+    }
+}
+
+/// Persists the gaming-related settings (ignored apps, nuisance
+/// toggles, auto-close) through the shared config file.
+fn persist_gaming_config(runtime: &GamingRuntime) {
+    if let Err(error) = runtime.config.save_to(&runtime.config_path) {
+        warn!(%error, "gaming preferences could not be persisted");
+    }
+}
+
+/// Closes one candidate exactly once during this session and records
+/// it for the post-session list (ticket 18, R5). Protection was
+/// already enforced by `find_candidates`.
+fn close_one(runtime: &mut GamingRuntime, candidate: &NuisanceCandidate) {
+    if runtime
+        .closed_records
+        .iter()
+        .any(|record| record.pid == candidate.pid)
+    {
+        return;
+    }
+    match gaming_mode::close_candidate(candidate, unix_now()) {
+        Ok(record) => {
+            info!(
+                app = %record.display_name,
+                pid = record.pid,
+                reason = %record.reason,
+                "gaming mode closed a nuisance app"
+            );
+            runtime.closed_records.push(record);
+        }
+        Err(error) => {
+            warn!(%error, pid = candidate.pid, "could not close nuisance app");
+        }
+    }
+}
+
+/// Moves every arrived Steam-requirements fetch into the in-memory
+/// cache and drops the receiver once the fetcher thread has finished
+/// (ticket 05). The fetcher owns the on-disk cache file meanwhile.
+fn drain_requirements(runtime: &mut GamingRuntime) {
+    let Some(receiver) = runtime.req_rx.take() else {
+        return;
+    };
+    let (arrived, done) = requirements::drain_fetch_results(&mut runtime.req_cache, &receiver);
+    if arrived > 0 {
+        info!(arrived, "Steam requirements fetched in the background");
+    }
+    if !done {
+        runtime.req_rx = Some(receiver);
+    }
+}
+
+/// Starts the one-shot background fetcher for Steam games whose
+/// requirements are not cached yet (ticket 05, R1). No-op while a
+/// fetch is already running or when nothing is missing.
+fn spawn_missing_requirements(runtime: &mut GamingRuntime) {
+    if runtime.req_rx.is_some() {
+        return;
+    }
+    let missing: Vec<u32> = runtime
+        .library
+        .games()
+        .iter()
+        .filter_map(|game| game.appid)
+        .filter(|appid| !runtime.req_cache.contains(*appid))
+        .collect();
+    if !missing.is_empty() {
+        info!(
+            count = missing.len(),
+            "fetching Steam requirements in the background"
+        );
+        runtime.req_rx = Some(requirements::spawn_requirements_fetcher(
+            missing,
+            runtime.req_cache_path.clone(),
+        ));
+    }
+}
+
+fn library_summary(runtime: &GamingRuntime) -> String {
+    if runtime.library.games().is_empty() {
+        "No games found yet. Use \u{201c}Rescan library\u{201d}, or add a folder under          custom_game_folders in settings.toml."
+            .to_owned()
+    } else {
+        format!(
+            "{} game(s) found locally. Steam games launch through steam://.",
+            runtime.library.games().len()
+        )
+    }
 }
 
 /// Log file kept next to `settings.toml`:
@@ -286,7 +977,9 @@ fn page_subtitle(page: Page) -> &'static str {
             "Live system snapshot from the read-only provider — nothing here is simulated."
         }
         Page::Hardware => "Discovered devices and provider-reported sensor readings.",
-        Page::Gaming => "Game detection and library are planned; no process is touched today.",
+        Page::Gaming => {
+            "Installed games, live session tracking and playtime totals — launchable from this list."
+        }
         Page::Performance => {
             "Frame-time analysis is planned; unsupported metrics stay unsupported."
         }
@@ -365,6 +1058,9 @@ fn module_notice(page: Page) -> &'static str {
     match page {
         Page::Overview | Page::Hardware => {
             "Read-only provider data is provisional until compared with independent tools on the target PC."
+        }
+        Page::Gaming => {
+            "The library and sessions are stored locally on this PC. Launching never injects into or modifies a game process."
         }
         _ => {
             "This section is reserved for a later milestone; read-only hardware sampling remains active."

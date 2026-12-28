@@ -16,6 +16,30 @@ pub struct AppConfig {
     /// Missing key (legacy files) and unknown values fall back to the safe
     /// default in [`AppConfig::load_from`] instead of failing to start.
     pub theme: String,
+    /// Extra folders the user picked for the game-library scan (ticket 03).
+    /// Stored as strings so a hand-edited `settings.toml` stays valid on
+    /// every platform; missing key means "no extra folders".
+    #[serde(default)]
+    pub custom_game_folders: Vec<String>,
+    /// Processes the user chose to ignore in the in-game traffic monitor
+    /// (ticket 15). Keys are the normalized process keys from
+    /// `crate::network_apps` (lowercase exe path or exe name). Until the
+    /// user saves anything this stays empty; the running game itself is
+    /// always excluded by default in the traffic view, not via this list.
+    #[serde(default)]
+    pub ignored_network_apps: Vec<String>,
+    /// When true, gaming mode closes nuisance candidates automatically
+    /// (ticket 18, R3). Default false: candidates are only listed with
+    /// their reason and the user closes them explicitly.
+    #[serde(default)]
+    pub gaming_auto_close: bool,
+    /// Nuisance-app keys (ticket 18) the user switched on/off individually.
+    /// A key present here with value `false` in the merged defaults means
+    /// that nuisance rule is disabled even though it ships enabled.
+    /// Stored as `key=false` / `key=true` strings to keep the TOML schema
+    /// a flat list like the other settings.
+    #[serde(default)]
+    pub nuisance_toggles: Vec<String>,
 }
 
 impl Default for AppConfig {
@@ -25,6 +49,10 @@ impl Default for AppConfig {
             start_minimized: false,
             launch_at_startup: false,
             theme: ThemeId::default().as_str().to_owned(),
+            custom_game_folders: Vec::new(),
+            ignored_network_apps: Vec::new(),
+            gaming_auto_close: false,
+            nuisance_toggles: Vec::new(),
         }
     }
 }
@@ -147,6 +175,8 @@ mod tests {
             start_minimized: true,
             launch_at_startup: false,
             theme: "tactical".to_owned(),
+            custom_game_folders: vec!["D:\\Games".to_owned()],
+            ..Default::default()
         };
         config.save_to(&path).expect("config should save");
         assert_eq!(
