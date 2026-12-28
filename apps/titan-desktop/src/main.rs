@@ -1,10 +1,12 @@
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 
 mod config;
+mod game_library;
 mod provider;
 mod providers;
 mod scheduler;
 mod state;
+mod store;
 mod telemetry;
 mod theme;
 
@@ -171,9 +173,9 @@ fn main() -> Result<()> {
 
     let ui_weak = ui.as_weak();
     let launch_library = std::rc::Rc::clone(&library_state);
-    ui.on_launch_game(move |game_id: String| {
+    ui.on_launch_game(move |game_id: slint::SharedString| {
         let games = launch_library.borrow();
-        let Some(game) = games.iter().find(|game| game.id == game_id) else {
+        let Some(game) = games.iter().find(|game| game.id == game_id.as_str()) else {
             warn!(game_id, "launch requested for an unknown library entry");
             return;
         };
@@ -436,7 +438,9 @@ fn page_subtitle(page: Page) -> &'static str {
             "Live system snapshot from the read-only provider — nothing here is simulated."
         }
         Page::Hardware => "Discovered devices and provider-reported sensor readings.",
-        Page::Gaming => "Game detection and library are planned; no process is touched today.",
+        Page::Gaming => {
+            "Installed games from Steam, installed apps, the Start menu and your folders. Launching starts the game normally — nothing else is touched."
+        }
         Page::Performance => {
             "Frame-time analysis is planned; unsupported metrics stay unsupported."
         }

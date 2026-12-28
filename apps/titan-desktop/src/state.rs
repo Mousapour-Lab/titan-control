@@ -46,6 +46,24 @@ impl Page {
         }
     }
 
+    /// True while the page only describes a future feature instead of
+    /// rendering real data. The Gaming page stopped being a placeholder
+    /// with the game library (ticket 03); Network follows with
+    /// ticket 15.
+    pub const fn is_placeholder(self) -> bool {
+        match self {
+            Self::Overview
+            | Self::Hardware
+            | Self::Gaming
+            | Self::CoolingGpu
+            | Self::System
+            | Self::Settings => false,
+            Self::Performance | Self::Network | Self::Overlay | Self::Recording | Self::History => {
+                true
+            }
+        }
+    }
+
     pub const fn from_id(id: i32) -> Option<Self> {
         match id {
             0 => Some(Self::Overview),

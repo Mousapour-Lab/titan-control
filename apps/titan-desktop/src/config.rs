@@ -16,6 +16,10 @@ pub struct AppConfig {
     /// Missing key (legacy files) and unknown values fall back to the safe
     /// default in [`AppConfig::load_from`] instead of failing to start.
     pub theme: String,
+    /// Extra folders the game-library scan inspects (ticket 03). A folder
+    /// containing `steamapps\` is parsed as a Steam library; otherwise its
+    /// top-level `.exe` files are listed as standalone games.
+    pub game_library_folders: Vec<String>,
 }
 
 impl Default for AppConfig {
@@ -25,6 +29,7 @@ impl Default for AppConfig {
             start_minimized: false,
             launch_at_startup: false,
             theme: ThemeId::default().as_str().to_owned(),
+            game_library_folders: Vec::new(),
         }
     }
 }
