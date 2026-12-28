@@ -529,7 +529,7 @@ fn shell_open(file: &str, _working_dir: Option<&str>) -> Result<(), String> {
     info.lpParameters = empty.as_ptr();
     info.lpDirectory = empty.as_ptr();
     info.nShow = 1; // SW_SHOWNORMAL
-    let ok = unsafe { ShellExecuteExW(&info) };
+    let ok = unsafe { ShellExecuteExW(&mut info) };
     if ok != 0 {
         Ok(())
     } else {
@@ -927,7 +927,6 @@ fn registry_string(_hive_name: &str, _subkey: &str, _value: &str) -> Option<Stri
 fn registry_string(hive_name: &str, subkey: &str, value: &str) -> Option<String> {
     use windows_sys::Win32::System::Registry::{
         HKEY, HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE, KEY_READ, RegCloseKey, RegOpenKeyExW,
-        RegQueryValueExW,
     };
     let hive: HKEY = match hive_name {
         "HKCU" => HKEY_CURRENT_USER,
