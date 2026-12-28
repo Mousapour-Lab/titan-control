@@ -761,12 +761,11 @@ fn top_level_exe_names(dir: &Path) -> Vec<String> {
 fn scan_steam_libraries() -> Vec<GameEntry> {
     let mut libraries: Vec<PathBuf> = Vec::new();
     let mut seen: HashSet<String> = HashSet::new();
-    let add_library =
-        |path: PathBuf, seen: &mut HashSet<String>, libraries: &mut Vec<PathBuf>| {
-            if seen.insert(normalize_path_key(&path.to_string_lossy())) {
-                libraries.push(path);
-            }
-        };
+    let add_library = |path: PathBuf, seen: &mut HashSet<String>, libraries: &mut Vec<PathBuf>| {
+        if seen.insert(normalize_path_key(&path.to_string_lossy())) {
+            libraries.push(path);
+        }
+    };
     for root in steam_root_candidates() {
         if !root.join("steamapps").is_dir() {
             continue;
