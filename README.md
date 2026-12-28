@@ -15,6 +15,7 @@ Implemented in source:
 - CPU/GPU/RAM dashboard cards with freshness labels;
 - a Hardware Center page connected to real device inventory and sensor readings, including unavailable, error, unsupported, and stale states;
 - a central design-token system (`ThemeTokens` in `ui/main.slint`, see `docs/DESIGN_SYSTEM.md`) with three instantly switchable, persisted themes (Vice City default, Cyberpunk, Tactical) and redesigned Overview/Hardware pages plus honestly-labelled planned pages for the remaining nine sections;
+- a read-only DNS benchmark (ticket 14) that runs at launch and on demand: six IPv4 queries are sent to the current system DNS (read from the Windows adapter configuration) and to five default public resolvers, then mean latency, jitter (standard deviation) and packet loss are scored against documented thresholds (`mean ≤ 120 ms`, `jitter σ ≤ 30 ms`, `loss ≤ 5 %`, `score = mean + 2 × jitter + 5 × loss`); failing resolvers are rejected, the rest are ranked, the report is stored as `dns-benchmark.toml` next to `settings.toml`, and the full run happens on a low-priority background thread that the user can re-trigger from the Network page. DNS settings are never modified;
 - a provider temperature of 0 °C is treated as an invalid sentinel (never displayed as a live temperature), and release builds log to `%APPDATA%\TITAN Control\logs\titan.log` with startup rotation and no console window;
 - test-only provider injection for scheduler lifecycle tests.
 
@@ -55,7 +56,7 @@ Tracing events are JSON on `stderr` and teed to `logs/titan.log` next to `settin
 ## Scope boundaries
 
 - Default posture is read-only; no administrator requirement or system modification is introduced by the telemetry adapters.
-- No production mock readings, persistent telemetry history, game detection, FPS/frame-time path, recording path, or background service.
+- No production mock readings, persistent telemetry history, game detection, FPS/frame-time path, recording path, or background service. The DNS benchmark is user-triggered and never changes resolver settings (automatic switching remains ticket 17).
 - Sampling starts in Normal mode (3 seconds). Idle (10 seconds) and Gaming (1 second) intervals exist, but automatic transitions await game/visibility detection.
 - No capability is claimed as verified until tested on the exact Windows 11 target and compared with an independent tool.
 - Fan control, GPU tuning, overclocking, voltage modification, game injection, and recording remain prohibited in this stage.

@@ -19,22 +19,70 @@ pub struct NuisanceRule {
 }
 
 pub const DEFAULT_NUISANCE_RULES: &[NuisanceRule] = &[
-    NuisanceRule { exe_name: "chrome.exe", label: "Google Chrome" },
-    NuisanceRule { exe_name: "firefox.exe", label: "Firefox" },
-    NuisanceRule { exe_name: "msedge.exe", label: "Microsoft Edge" },
-    NuisanceRule { exe_name: "brave.exe", label: "Brave" },
-    NuisanceRule { exe_name: "opera.exe", label: "Opera" },
-    NuisanceRule { exe_name: "vivaldi.exe", label: "Vivaldi" },
-    NuisanceRule { exe_name: "onedrive.exe", label: "OneDrive" },
-    NuisanceRule { exe_name: "ms-teams.exe", label: "Microsoft Teams" },
-    NuisanceRule { exe_name: "teams.exe", label: "Microsoft Teams (classic)" },
-    NuisanceRule { exe_name: "dropbox.exe", label: "Dropbox" },
-    NuisanceRule { exe_name: "googledrivefs.exe", label: "Google Drive" },
-    NuisanceRule { exe_name: "megasync.exe", label: "MEGA" },
-    NuisanceRule { exe_name: "pclouddrive.exe", label: "pCloud Drive" },
-    NuisanceRule { exe_name: "boxdrive.exe", label: "Box Drive" },
-    NuisanceRule { exe_name: "owncloud.exe", label: "ownCloud" },
-    NuisanceRule { exe_name: "nextcloud.exe", label: "Nextcloud Desktop" },
+    NuisanceRule {
+        exe_name: "chrome.exe",
+        label: "Google Chrome",
+    },
+    NuisanceRule {
+        exe_name: "firefox.exe",
+        label: "Firefox",
+    },
+    NuisanceRule {
+        exe_name: "msedge.exe",
+        label: "Microsoft Edge",
+    },
+    NuisanceRule {
+        exe_name: "brave.exe",
+        label: "Brave",
+    },
+    NuisanceRule {
+        exe_name: "opera.exe",
+        label: "Opera",
+    },
+    NuisanceRule {
+        exe_name: "vivaldi.exe",
+        label: "Vivaldi",
+    },
+    NuisanceRule {
+        exe_name: "onedrive.exe",
+        label: "OneDrive",
+    },
+    NuisanceRule {
+        exe_name: "ms-teams.exe",
+        label: "Microsoft Teams",
+    },
+    NuisanceRule {
+        exe_name: "teams.exe",
+        label: "Microsoft Teams (classic)",
+    },
+    NuisanceRule {
+        exe_name: "dropbox.exe",
+        label: "Dropbox",
+    },
+    NuisanceRule {
+        exe_name: "googledrivefs.exe",
+        label: "Google Drive",
+    },
+    NuisanceRule {
+        exe_name: "megasync.exe",
+        label: "MEGA",
+    },
+    NuisanceRule {
+        exe_name: "pclouddrive.exe",
+        label: "pCloud Drive",
+    },
+    NuisanceRule {
+        exe_name: "boxdrive.exe",
+        label: "Box Drive",
+    },
+    NuisanceRule {
+        exe_name: "owncloud.exe",
+        label: "ownCloud",
+    },
+    NuisanceRule {
+        exe_name: "nextcloud.exe",
+        label: "Nextcloud Desktop",
+    },
 ];
 
 /// Communication apps protected by default (exe name, label). The
