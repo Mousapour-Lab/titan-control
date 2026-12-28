@@ -960,7 +960,12 @@ mod tests {
         shortcut.kind = GameKind::Shortcut {
             target: "d:\\steamlibrary\\steamapps\\common\\cool game\\COOLGAME.EXE".to_owned(),
             arguments: String::new(),
-            workinl Game\\coolgame.exe",
+            working_dir: "D:\\SteamLibrary\\steamapps\\common\\Cool Game".to_owned(),
+        };
+        let games = vec![
+            GameEntry::from_exe(
+                "Cool Game",
+                "D:\\SteamLibrary\\steamapps\\common\\Cool Game\\coolgame.exe",
                 GameSource::UninstallRegistry,
             ),
             steam_entry(570, "Cool Game", STEAM_EXE),
@@ -1282,13 +1287,6 @@ mod tests {
         assert_eq!(loaded, games);
 
         // A cache from an unknown newer format must be ignored, not crash.
-        std::fs::write(&path, "{\"version\":999,\"games\":[]}").expect("write future cache");
-        assert!(load_library_cache(&path).is_none());
-
-        let _ = std::fs::remove_dir_all(&dir);
-    }
-}
-ignored, not crash.
         std::fs::write(&path, "{\"version\":999,\"games\":[]}").expect("write future cache");
         assert!(load_library_cache(&path).is_none());
 
