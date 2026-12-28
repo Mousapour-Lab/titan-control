@@ -19,6 +19,9 @@ pub struct AppConfig {
     /// Folders the user pointed the game library at (ticket 03). Every
     /// executable found under them is listed; missing key means none.
     pub game_folders: Vec<String>,
+    /// Normalized executable names the user hides from the in-game network
+    /// monitor (ticket 15). Missing key means none ignored.
+    pub network_ignored_apps: Vec<String>,
 }
 
 impl Default for AppConfig {
@@ -29,6 +32,7 @@ impl Default for AppConfig {
             launch_at_startup: false,
             theme: ThemeId::default().as_str().to_owned(),
             game_folders: Vec::new(),
+            network_ignored_apps: Vec::new(),
         }
     }
 }
@@ -152,6 +156,7 @@ mod tests {
             launch_at_startup: false,
             theme: "tactical".to_owned(),
             game_folders: vec![r"D:\Games".to_owned()],
+            network_ignored_apps: vec!["discord.exe".to_owned()],
         };
         config.save_to(&path).expect("config should save");
         assert_eq!(

@@ -3,6 +3,7 @@
 mod config;
 mod game_library;
 mod game_settings;
+mod network_monitor;
 mod platform;
 mod playtime;
 mod processes;
@@ -43,7 +44,7 @@ fn main() -> Result<()> {
         info!(log_path = %log_path.display(), "structured log destinations: this file (tee) and stderr");
     }
 
-    let mut config = AppConfig::load().context("failed to load application configuration")?;
+    let config = AppConfig::load().context("failed to load application configuration")?;
     let initial_theme = config.theme_id();
     info!(language = %config.language, start_minimized = config.start_minimized, theme = initial_theme.as_str(), "configuration loaded");
     if config.launch_at_startup {
@@ -115,6 +116,14 @@ fn main() -> Result<()> {
         requirements_path: requirements_path.clone(),
         hardware: game_settings::DetectedHardware::default(),
         selected_game: None,
+        ignored_apps: config
+            .network_ignored_apps
+            .iter()
+            .map(|name| processes::normalize_exe_name(name))
+            .collect(),
+        network_samples: Vec::new(),
+        prev_io: std::collections::HashMap::new(),
+        game_app_keys: std::collections::HashSet::new(),
     }));
     if !gaming_shared.borrow().games.is_empty() {
         spawn_requirements_refresh(
@@ -123,6 +132,11 @@ fn main() -> Result<()> {
             requirements_path,
         );
     }
+
+    // One shared config handle for every settings save callback, so
+    // concurrent toggles (theme, folders, ignore lists) never overwrite
+    // each other with stale whole-file snapshots.
+    let shared_config = std::rc::Rc::new(std::cell::RefCell::new(config.clone()));
 
     let ui = MainWindow::new().context("failed to create Slint window")?;
     ui.set_module_notice("Read-only discovery is active where a platform provider is available; target-PC validation is pending.".into());
@@ -157,7 +171,7 @@ fn main() -> Result<()> {
     state.borrow_mut().seed_theme(initial_theme);
     let navigate_state = std::rc::Rc::clone(&state);
     let navigate_gaming = std::rc::Rc::clone(&gaming_shared);
-    let navigate_gaming_config = config.clone();
+    let navigate_gaming_config = std::rc::Rc::clone(&shared_config);
     ui.on_navigate(move |page_id| {
         let Some(page) = Page::from_id(page_id) else {
             warn!(page_id, "ignored invalid navigation request");
@@ -175,7 +189,7 @@ fn main() -> Result<()> {
         let mut gaming_status: Option<String> = None;
         if current_page == Page::Gaming && !navigate_gaming.borrow().scanned {
             let mut shared = navigate_gaming.borrow_mut();
-            gaming_status = Some(scan_and_cache(&mut shared, &navigate_gaming_config));
+            gaming_status = Some(scan_and_cache(&mut shared, &navigate_gaming_config.borrow()));
         }
         if let Some(ui) = ui_weak.upgrade() {
             ui.set_active_page(current_page.id());
@@ -194,7 +208,7 @@ fn main() -> Result<()> {
     // Theme switching: apply immediately (no restart), persist to
     // settings.toml so the choice survives the next launch.
     let ui_weak = ui.as_weak();
-    let mut theme_config = config.clone();
+    let theme_config = std::rc::Rc::clone(&shared_config);
     let theme_config_path = config_path.clone();
     let theme_state = std::rc::Rc::clone(&state);
     ui.on_apply_theme(move |theme_id| {
@@ -202,8 +216,12 @@ fn main() -> Result<()> {
         theme_state
             .borrow_mut()
             .dispatch(AppEvent::ApplyTheme(theme));
-        theme_config.set_theme(theme);
-        if let Err(error) = theme_config.save_to(&theme_config_path) {
+        let saved = {
+            let mut current = theme_config.borrow_mut();
+            current.set_theme(theme);
+            current.save_to(&theme_config_path)
+        };
+        if let Err(error) = saved {
             warn!(%error, theme = theme.as_str(), "theme applied in memory but could not be persisted");
         } else {
             info!(theme = theme.as_str(), "theme applied and persisted");
@@ -217,11 +235,15 @@ fn main() -> Result<()> {
     // Stored preferences only: neither toggle registers anything with the
     // OS in this milestone, and the Settings page says so explicitly.
     let ui_weak = ui.as_weak();
-    let mut startup_config = config.clone();
+    let startup_config = std::rc::Rc::clone(&shared_config);
     let startup_config_path = config_path.clone();
     ui.on_set_startup(move |enabled| {
-        startup_config.launch_at_startup = enabled;
-        if let Err(error) = startup_config.save_to(&startup_config_path) {
+        let saved = {
+            let mut current = startup_config.borrow_mut();
+            current.launch_at_startup = enabled;
+            current.save_to(&startup_config_path)
+        };
+        if let Err(error) = saved {
             warn!(%error, "startup preference could not be persisted");
         }
         if let Some(ui) = ui_weak.upgrade() {
@@ -230,11 +252,15 @@ fn main() -> Result<()> {
     });
 
     let ui_weak = ui.as_weak();
-    let mut minimized_config = config.clone();
+    let minimized_config = std::rc::Rc::clone(&shared_config);
     let minimized_config_path = config_path.clone();
     ui.on_set_start_minimized(move |enabled| {
-        minimized_config.start_minimized = enabled;
-        if let Err(error) = minimized_config.save_to(&minimized_config_path) {
+        let saved = {
+            let mut current = minimized_config.borrow_mut();
+            current.start_minimized = enabled;
+            current.save_to(&minimized_config_path)
+        };
+        if let Err(error) = saved {
             warn!(%error, "start-minimized preference could not be persisted");
         }
         if let Some(ui) = ui_weak.upgrade() {
@@ -244,11 +270,11 @@ fn main() -> Result<()> {
     // Game library callbacks (ticket 03): rescan, add a user folder, launch.
     let ui_weak = ui.as_weak();
     let rescan_gaming = std::rc::Rc::clone(&gaming_shared);
-    let rescan_config = config.clone();
+    let rescan_config = std::rc::Rc::clone(&shared_config);
     ui.on_rescan_games(move || {
         let status = {
             let mut shared = rescan_gaming.borrow_mut();
-            scan_and_cache(&mut shared, &rescan_config)
+            scan_and_cache(&mut shared, &rescan_config.borrow())
         };
         if let Some(ui) = ui_weak.upgrade() {
             apply_games_to_ui(&ui, &rescan_gaming.borrow());
@@ -258,7 +284,7 @@ fn main() -> Result<()> {
 
     let ui_weak = ui.as_weak();
     let folder_gaming = std::rc::Rc::clone(&gaming_shared);
-    let mut folder_config = config.clone();
+    let folder_config = std::rc::Rc::clone(&shared_config);
     let folder_config_path = config_path.clone();
     ui.on_add_game_folder(move |folder| {
         let folder = folder.trim().to_owned();
@@ -268,15 +294,16 @@ fn main() -> Result<()> {
         } else {
             let normalized = game_library::normalize_path_str(&folder);
             let already_added = folder_config
+                .borrow()
                 .game_folders
                 .iter()
                 .any(|existing| game_library::normalize_path_str(existing) == normalized);
             if already_added {
                 format!("Folder already in the library scan list: {folder}")
             } else {
-                folder_config.game_folders.push(folder.clone());
+                folder_config.borrow_mut().game_folders.push(folder.clone());
                 should_scan = true;
-                if let Err(error) = folder_config.save_to(&folder_config_path) {
+                if let Err(error) = folder_config.borrow().save_to(&folder_config_path) {
                     warn!(%error, folder, "game folder could not be persisted");
                     format!("Folder added for this session but could not be saved: {folder}")
                 } else {
@@ -286,7 +313,7 @@ fn main() -> Result<()> {
         };
         let status = if should_scan {
             let mut shared = folder_gaming.borrow_mut();
-            let scan_status = scan_and_cache(&mut shared, &folder_config);
+            let scan_status = scan_and_cache(&mut shared, &folder_config.borrow());
             format!("{status} {scan_status}")
         } else {
             status
@@ -438,8 +465,37 @@ fn main() -> Result<()> {
         }
     });
 
-    // `config` itself is consumed by the clones above.
-    let _ = &mut config;
+    // Ignore/restore an app in the in-game traffic monitor (ticket 15 R2).
+    // Persisted normalized in settings.toml via the shared config handle.
+    let ui_weak = ui.as_weak();
+    let ignore_gaming = std::rc::Rc::clone(&gaming_shared);
+    let ignore_config = std::rc::Rc::clone(&shared_config);
+    let ignore_config_path = config_path.clone();
+    ui.on_toggle_ignore_app(move |app_key, ignored| {
+        let key = processes::normalize_exe_name(&app_key);
+        let persisted: Vec<String> = {
+            let mut shared = ignore_gaming.borrow_mut();
+            if ignored {
+                shared.ignored_apps.insert(key.clone());
+            } else {
+                shared.ignored_apps.remove(&key);
+            }
+            let mut values: Vec<String> = shared.ignored_apps.iter().cloned().collect();
+            values.sort();
+            values
+        };
+        let saved = {
+            let mut current = ignore_config.borrow_mut();
+            current.network_ignored_apps = persisted;
+            current.save_to(&ignore_config_path)
+        };
+        if let Err(error) = saved {
+            warn!(%error, "ignored-apps list could not be persisted");
+        }
+        if let Some(ui) = ui_weak.upgrade() {
+            apply_network_to_ui(&ui, &ignore_gaming.borrow());
+        }
+    });
 
     let (latest_snapshot, worker) = SamplingWorker::start(SamplingMode::Normal)
         .context("failed to start bounded telemetry worker")?;
@@ -632,6 +688,10 @@ struct GamingShared {
     requirements_path: PathBuf,
     hardware: game_settings::DetectedHardware,
     selected_game: Option<usize>,
+    ignored_apps: std::collections::HashSet<String>,
+    network_samples: Vec<network_monitor::AppTrafficSample>,
+    prev_io: std::collections::HashMap<u32, (u64, u64)>,
+    game_app_keys: std::collections::HashSet<String>,
 }
 
 impl GamingShared {
@@ -854,6 +914,65 @@ fn poll_playtime(
             .tracker
             .active_session()
             .map(|session| (session.game_name.clone(), session.started_at));
+        // Network monitor (ticket 15): only while a game runs (R4). The
+        // running game's own executables are always excluded (R3).
+        shared.game_app_keys = matched
+            .iter()
+            .filter_map(|(key, _)| shared.games.iter().find(|game| &game.key() == key))
+            .flat_map(|game| {
+                let mut keys: Vec<String> = game
+                    .exe_names
+                    .iter()
+                    .map(|name| processes::normalize_exe_name(name))
+                    .collect();
+                if let Some(exe_name) = game
+                    .exe_path
+                    .as_ref()
+                    .and_then(|path| path.file_name())
+                {
+                    keys.push(processes::normalize_exe_name(
+                        &exe_name.to_string_lossy(),
+                    ));
+                }
+                keys
+            })
+            .collect();
+        if now_active {
+            let counts = platform::tcp_connection_counts();
+            let mut samples = Vec::new();
+            for process in &processes {
+                let Some(&connections) = counts.get(&process.pid) else {
+                    continue;
+                };
+                let rate = match platform::process_io_total(process.pid) {
+                    Some(current) => {
+                        let rate = match shared.prev_io.get(&process.pid) {
+                            Some(&(previous, previous_at)) => {
+                                network_monitor::io_delta_per_sec(
+                                    previous,
+                                    current,
+                                    now.saturating_sub(previous_at) as f64,
+                                )
+                            }
+                            None => 0.0,
+                        };
+                        shared.prev_io.insert(process.pid, (current, now));
+                        rate
+                    }
+                    None => 0.0,
+                };
+                samples.push(network_monitor::AppTrafficSample::new(
+                    &process.exe_name,
+                    process.pid,
+                    rate,
+                    connections,
+                ));
+            }
+            shared.prev_io.retain(|pid, _| counts.contains_key(pid));
+            shared.network_samples = samples;
+        } else if !shared.network_samples.is_empty() {
+            shared.network_samples.clear();
+        }
         let gaming_changed = now_active != *was_gaming_active;
         *was_gaming_active = now_active;
         (changed, active_info, gaming_changed, now_active)
@@ -876,6 +995,67 @@ fn poll_playtime(
             set_active_game_ui(&ui, active_info);
         }
     }
+    // Traffic rows change every poll while gaming (ticket 15).
+    if now_active || gaming_changed {
+        if let Some(ui) = ui_weak.upgrade() {
+            apply_network_to_ui(&ui, &shared.borrow());
+        }
+    }
+}
+
+/// Rebuilds the Network page traffic list (ticket 15 R1/R2): visible apps
+/// first (sorted via `network_monitor`), then the user's ignored apps so
+/// they can be restored. The game itself never appears.
+fn apply_network_to_ui(ui: &MainWindow, shared: &GamingShared) {
+    let gaming_active = shared.tracker.active_session().is_some();
+    let visible = network_monitor::visible_rows(
+        &shared.network_samples,
+        &shared.ignored_apps,
+        &shared.game_app_keys,
+        gaming_active,
+    );
+    let ignored = network_monitor::ignored_rows(
+        &shared.network_samples,
+        &shared.ignored_apps,
+        gaming_active,
+    );
+    let mut entries: Vec<NetworkAppEntry> = visible
+        .iter()
+        .map(|sample| NetworkAppEntry {
+            name: sample.display_name.clone().into(),
+            detail: format!(
+                "≈ {} · {} connection(s)",
+                network_monitor::format_rate(sample.bytes_per_sec),
+                sample.connections
+            )
+            .into(),
+            app_key: sample.app_key.clone().into(),
+            ignored: false,
+        })
+        .collect();
+    entries.extend(ignored.iter().map(|sample| NetworkAppEntry {
+        name: sample.display_name.clone().into(),
+        detail: format!(
+            "≈ {} · ignored by you",
+            network_monitor::format_rate(sample.bytes_per_sec)
+        )
+        .into(),
+        app_key: sample.app_key.clone().into(),
+        ignored: true,
+    }));
+    let status = if !gaming_active {
+        "The traffic monitor activates while a game is running.".to_owned()
+    } else if entries.is_empty() {
+        "No app traffic detected right now — rates are approximate (process IO counters)."
+            .to_owned()
+    } else {
+        format!(
+            "{} app(s) with active connections — approximate IO-counter rates. The running game itself is excluded.",
+            entries.len()
+        )
+    };
+    ui.set_network_apps(ModelRc::new(VecModel::from(entries)));
+    ui.set_network_status(status.into());
 }
 
 fn page_subtitle(page: Page) -> &'static str {
@@ -892,7 +1072,7 @@ fn page_subtitle(page: Page) -> &'static str {
             "Read-only GPU and cooling telemetry. Controls are prohibited in this stage."
         }
         Page::Network => {
-            "Network usage and DNS benchmarking are planned. No DNS changes are ever made silently."
+            "In-game app traffic is monitored while a game runs. DNS benchmarking is planned; no DNS changes are ever made silently."
         }
         Page::Overlay => "A lightweight in-game overlay is planned. No injection is used.",
         Page::Recording => "Real recording is planned. Nothing is being captured today.",
@@ -966,6 +1146,9 @@ fn module_notice(page: Page) -> &'static str {
         }
         Page::Gaming => {
             "The library is scanned and cached locally. Launching starts the game through Steam or its own executable — TITAN never modifies a running game."
+        }
+        Page::Network => {
+            "Traffic rates are approximate (process IO counters). The monitor only runs while a game is active, and TITAN never changes DNS settings silently."
         }
         _ => {
             "This section is reserved for a later milestone; read-only hardware sampling remains active."

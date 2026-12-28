@@ -19,6 +19,13 @@ export struct GameEntry {
     detail: string,
 }
 
+export struct NetworkAppEntry {
+    name: string,
+    detail: string,
+    app-key: string,
+    ignored: bool,
+}
+
 export global ThemeTokens {
     // 0 = Vice City (default) · 1 = Cyberpunk · 2 = Tactical
     in-out property <int> theme-id: 0;
@@ -1220,121 +1227,199 @@ component CoolingGpuPage inherits Rectangle {
 }
 
 component NetworkPage inherits Rectangle {
-    VerticalLayout {
+    in property <[NetworkAppEntry]> network-apps;
+    in property <string> network-status;
+    callback toggle-ignore-app(string, bool);
+
+    Flickable {
         x: ThemeTokens.sp-xl;
         y: ThemeTokens.sp-md;
         width: parent.width - 48px;
         height: parent.height - 32px;
-        spacing: ThemeTokens.sp-sm;
+        content-height: network-page-layout.preferred-height;
 
-        FeatureHero {
-            title: "Network";
-            description: "Usage, connections and DNS benchmarking are planned. TITAN has no network code in this build and never changes Windows DNS settings without explicit approval.";
-            badge-text: "PLANNED";
-            badge-kind: 0;
-        }
-
-        Surface {
-            preferred-height: 196px;
-
-            VerticalLayout {
-                x: ThemeTokens.sp-lg;
-                y: ThemeTokens.sp-md;
-                width: parent.width - 40px;
-                spacing: ThemeTokens.sp-xs;
-
-                HorizontalLayout {
-                    spacing: ThemeTokens.sp-sm;
-
-                    SectionLabel { text: "PUBLIC DNS CANDIDATES"; }
-                    Rectangle { horizontal-stretch: 1; }
-                    StatusBadge { width: 180px; text: "NOT BENCHMARKED"; kind: 2; }
-                }
-
-                HorizontalLayout {
-                    spacing: ThemeTokens.sp-sm;
-                    preferred-height: 20px;
-
-                    Text { width: 150px; text: "Provider"; color: ThemeTokens.text-faint; font-size: 11px; font-weight: 600; }
-                    Text { width: 130px; text: "IPv4"; color: ThemeTokens.text-faint; font-size: 11px; font-weight: 600; }
-                    Text { width: 240px; text: "IPv6"; color: ThemeTokens.text-faint; font-size: 11px; font-weight: 600; }
-                    Text { horizontal-stretch: 1; text: "Privacy · Security · Family · Docs"; color: ThemeTokens.text-faint; font-size: 11px; font-weight: 600; }
-                    Text { width: 140px; text: "Status"; color: ThemeTokens.text-faint; font-size: 11px; font-weight: 600; }
-                }
-
-                Rectangle { preferred-height: 1px; background: ThemeTokens.border; }
-
-                HorizontalLayout {
-                    spacing: ThemeTokens.sp-sm;
-                    preferred-height: 22px;
-                    alignment: center;
-
-                    Text { width: 150px; text: "Cloudflare"; color: ThemeTokens.text; font-size: 12px; }
-                    Text { width: 130px; text: "1.1.1.1"; color: ThemeTokens.text-secondary; font-size: 12px; }
-                    Text { width: 240px; text: "2606:4700:4700::1111"; color: ThemeTokens.text-secondary; font-size: 12px; }
-                    Text { horizontal-stretch: 1; text: "Pending validation"; color: ThemeTokens.text-muted; font-size: 12px; }
-                    Text { width: 140px; text: "Not measured"; color: ThemeTokens.warning; font-size: 12px; }
-                }
-                HorizontalLayout {
-                    spacing: ThemeTokens.sp-sm;
-                    preferred-height: 22px;
-                    alignment: center;
-
-                    Text { width: 150px; text: "Google Public DNS"; color: ThemeTokens.text; font-size: 12px; }
-                    Text { width: 130px; text: "8.8.8.8"; color: ThemeTokens.text-secondary; font-size: 12px; }
-                    Text { width: 240px; text: "2001:4860:4860::8888"; color: ThemeTokens.text-secondary; font-size: 12px; }
-                    Text { horizontal-stretch: 1; text: "Pending validation"; color: ThemeTokens.text-muted; font-size: 12px; }
-                    Text { width: 140px; text: "Not measured"; color: ThemeTokens.warning; font-size: 12px; }
-                }
-                HorizontalLayout {
-                    spacing: ThemeTokens.sp-sm;
-                    preferred-height: 22px;
-                    alignment: center;
-
-                    Text { width: 150px; text: "Quad9"; color: ThemeTokens.text; font-size: 12px; }
-                    Text { width: 130px; text: "9.9.9.9"; color: ThemeTokens.text-secondary; font-size: 12px; }
-                    Text { width: 240px; text: "2620:fe::fe"; color: ThemeTokens.text-secondary; font-size: 12px; }
-                    Text { horizontal-stretch: 1; text: "Pending validation"; color: ThemeTokens.text-muted; font-size: 12px; }
-                    Text { width: 140px; text: "Not measured"; color: ThemeTokens.warning; font-size: 12px; }
-                }
-
-                Rectangle { vertical-stretch: 1; }
-
-                Text {
-                    text: "Candidate addresses are listed for the planned benchmark only. Average / median / p95 latency, timeout and success rates are not measured yet.";
-                    color: ThemeTokens.text-faint;
-                    font-size: 11px;
-                    wrap: word-wrap;
-                }
-            }
-        }
-
-        HorizontalLayout {
+        network-page-layout := VerticalLayout {
+            width: parent.width;
             spacing: ThemeTokens.sp-sm;
-            alignment: center;
 
-            ActionButton { label: "Run DNS benchmark"; active: false; }
-            Text {
-                text: "Disabled — benchmark backend is not implemented.";
-                color: ThemeTokens.text-faint;
-                font-size: 12px;
+            FeatureHero {
+                title: "Network";
+                description: "While a game runs, apps with active connections and approximate traffic are listed here. The game itself is always excluded; anything you ignore stays hidden until you restore it. DNS benchmarking stays planned — TITAN never changes Windows DNS silently.";
+                badge-text: "IN-GAME MONITOR";
+                badge-kind: 1;
             }
-        }
 
-        CapabilityRow {
-            name: "Network usage & per-process usage";
-            detail: "No network counters are collected in this build";
-            badge-text: "Planned";
-            badge-kind: 0;
-        }
-        CapabilityRow {
-            name: "Latency & packet-loss measurement";
-            detail: "Requires the planned network provider; nothing is measured today";
-            badge-text: "Planned";
-            badge-kind: 0;
-        }
+            Surface {
+                preferred-height: 240px;
 
-        Rectangle { vertical-stretch: 1; }
+                VerticalLayout {
+                    x: ThemeTokens.sp-lg;
+                    y: ThemeTokens.sp-md;
+                    width: parent.width - 40px;
+                    height: parent.height - 32px;
+                    spacing: ThemeTokens.sp-xs;
+
+                    HorizontalLayout {
+                        spacing: ThemeTokens.sp-sm;
+
+                        SectionLabel { text: "APP TRAFFIC (APPROXIMATE)"; }
+                        Rectangle { horizontal-stretch: 1; }
+                        StatusBadge { width: 190px; text: "ONLY DURING A GAME"; kind: 0; }
+                    }
+
+                    Text {
+                        text: root.network-status;
+                        color: ThemeTokens.text-muted;
+                        font-size: 11px;
+                        wrap: word-wrap;
+                        overflow: clip;
+                    }
+
+                    if root.network-apps.length == 0: Text {
+                        text: "No app traffic to show. Start a game and background apps with active connections will appear here with approximate rates.";
+                        color: ThemeTokens.text-faint;
+                        font-size: 12px;
+                        wrap: word-wrap;
+                    }
+
+                    for app[index] in root.network-apps: Surface {
+                        preferred-height: 44px;
+                        border-radius: ThemeTokens.radius-sm;
+
+                        HorizontalLayout {
+                            x: ThemeTokens.sp-md;
+                            width: parent.width - 32px;
+                            height: parent.height;
+                            spacing: ThemeTokens.sp-md;
+                            alignment: center;
+
+                            VerticalLayout {
+                                vertical-stretch: 1;
+                                spacing: 2px;
+
+                                Text {
+                                    text: app.name;
+                                    color: ThemeTokens.text;
+                                    font-size: 13px;
+                                    font-weight: 600;
+                                    overflow: elide;
+                                }
+
+                                Text {
+                                    text: app.detail;
+                                    color: ThemeTokens.text-muted;
+                                    font-size: 11px;
+                                    overflow: elide;
+                                }
+                            }
+
+                            SmallButton {
+                                label: app.ignored ? "Restore" : "Ignore";
+                                clicked => { root.toggle-ignore-app(app.app-key, !app.ignored); }
+                            }
+                        }
+                    }
+
+                    Rectangle { vertical-stretch: 1; }
+                }
+            }
+
+            Surface {
+                preferred-height: 196px;
+
+                VerticalLayout {
+                    x: ThemeTokens.sp-lg;
+                    y: ThemeTokens.sp-md;
+                    width: parent.width - 40px;
+                    spacing: ThemeTokens.sp-xs;
+
+                    HorizontalLayout {
+                        spacing: ThemeTokens.sp-sm;
+
+                        SectionLabel { text: "PUBLIC DNS CANDIDATES"; }
+                        Rectangle { horizontal-stretch: 1; }
+                        StatusBadge { width: 180px; text: "NOT BENCHMARKED"; kind: 2; }
+                    }
+
+                    HorizontalLayout {
+                        spacing: ThemeTokens.sp-sm;
+                        preferred-height: 20px;
+
+                        Text { width: 150px; text: "Provider"; color: ThemeTokens.text-faint; font-size: 11px; font-weight: 600; }
+                        Text { width: 130px; text: "IPv4"; color: ThemeTokens.text-faint; font-size: 11px; font-weight: 600; }
+                        Text { width: 240px; text: "IPv6"; color: ThemeTokens.text-faint; font-size: 11px; font-weight: 600; }
+                        Text { horizontal-stretch: 1; text: "Privacy · Security · Family · Docs"; color: ThemeTokens.text-faint; font-size: 11px; font-weight: 600; }
+                        Text { width: 140px; text: "Status"; color: ThemeTokens.text-faint; font-size: 11px; font-weight: 600; }
+                    }
+
+                    Rectangle { preferred-height: 1px; background: ThemeTokens.border; }
+
+                    HorizontalLayout {
+                        spacing: ThemeTokens.sp-sm;
+                        preferred-height: 22px;
+                        alignment: center;
+
+                        Text { width: 150px; text: "Cloudflare"; color: ThemeTokens.text; font-size: 12px; }
+                        Text { width: 130px; text: "1.1.1.1"; color: ThemeTokens.text-secondary; font-size: 12px; }
+                        Text { width: 240px; text: "2606:4700:4700::1111"; color: ThemeTokens.text-secondary; font-size: 12px; }
+                        Text { horizontal-stretch: 1; text: "Pending validation"; color: ThemeTokens.text-muted; font-size: 12px; }
+                        Text { width: 140px; text: "Not measured"; color: ThemeTokens.warning; font-size: 12px; }
+                    }
+                    HorizontalLayout {
+                        spacing: ThemeTokens.sp-sm;
+                        preferred-height: 22px;
+                        alignment: center;
+
+                        Text { width: 150px; text: "Google Public DNS"; color: ThemeTokens.text; font-size: 12px; }
+                        Text { width: 130px; text: "8.8.8.8"; color: ThemeTokens.text-secondary; font-size: 12px; }
+                        Text { width: 240px; text: "2001:4860:4860::8888"; color: ThemeTokens.text-secondary; font-size: 12px; }
+                        Text { horizontal-stretch: 1; text: "Pending validation"; color: ThemeTokens.text-muted; font-size: 12px; }
+                        Text { width: 140px; text: "Not measured"; color: ThemeTokens.warning; font-size: 12px; }
+                    }
+                    HorizontalLayout {
+                        spacing: ThemeTokens.sp-sm;
+                        preferred-height: 22px;
+                        alignment: center;
+
+                        Text { width: 150px; text: "Quad9"; color: ThemeTokens.text; font-size: 12px; }
+                        Text { width: 130px; text: "9.9.9.9"; color: ThemeTokens.text-secondary; font-size: 12px; }
+                        Text { width: 240px; text: "2620:fe::fe"; color: ThemeTokens.text-secondary; font-size: 12px; }
+                        Text { horizontal-stretch: 1; text: "Pending validation"; color: ThemeTokens.text-muted; font-size: 12px; }
+                        Text { width: 140px; text: "Not measured"; color: ThemeTokens.warning; font-size: 12px; }
+                    }
+
+                    Rectangle { vertical-stretch: 1; }
+
+                    Text {
+                        text: "Candidate addresses are listed for the planned benchmark only. Average / median / p95 latency, timeout and success rates are not measured yet.";
+                        color: ThemeTokens.text-faint;
+                        font-size: 11px;
+                        wrap: word-wrap;
+                    }
+                }
+            }
+
+            HorizontalLayout {
+                spacing: ThemeTokens.sp-sm;
+                alignment: center;
+
+                ActionButton { label: "Run DNS benchmark"; active: false; }
+                Text {
+                    text: "Disabled — benchmark backend is not implemented.";
+                    color: ThemeTokens.text-faint;
+                    font-size: 12px;
+                }
+            }
+
+            CapabilityRow {
+                name: "Latency & packet-loss measurement";
+                detail: "Requires the planned network provider; nothing is measured today";
+                badge-text: "Planned";
+                badge-kind: 0;
+            }
+
+            Rectangle { vertical-stretch: 1; }
+        }
     }
 }
 
@@ -1753,6 +1838,8 @@ export component MainWindow inherits Window {
     in-out property <string> active-game-name: "—";
     in-out property <string> active-game-status: "No known game is running.";
     in-out property <string> selected-game-name: "no game selected";
+    in-out property <[NetworkAppEntry]> network-apps;
+    in-out property <string> network-status: "The traffic monitor activates while a game is running.";
 
     callback navigate(int);
     callback apply-theme(int);
@@ -1763,6 +1850,7 @@ export component MainWindow inherits Window {
     callback rescan-games();
     callback add-game-folder(string);
     callback save-manual-spec(string, string, string, string, string);
+    callback toggle-ignore-app(string, bool);
 
     Rectangle {
         width: parent.width;
@@ -2118,6 +2206,9 @@ export component MainWindow inherits Window {
                         width: parent.width;
                         height: parent.height;
                         visible: root.active-page == 5;
+                        network-apps: root.network-apps;
+                        network-status: root.network-status;
+                        toggle-ignore-app(app, ignored) => { root.toggle-ignore-app(app, ignored); }
                     }
 
                     OverlayPage {

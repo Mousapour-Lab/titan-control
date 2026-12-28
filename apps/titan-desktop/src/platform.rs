@@ -10,7 +10,10 @@ use crate::{
     game_library::{LaunchPlan, UninstallEntry, steam_rungame_url},
     processes::ProcessInfo,
 };
-use std::path::{Path, PathBuf};
+use std::{
+    collections::HashMap,
+    path::{Path, PathBuf},
+};
 
 /// Steam install root, when it can be located on this machine.
 pub fn steam_root() -> Option<PathBuf> {
@@ -96,12 +99,44 @@ pub fn list_processes() -> Vec<ProcessInfo> {
     }
 }
 
+/// Active TCP/UDP connection count per owning pid (ticket 15). Empty on
+/// non-Windows hosts and when the OS tables cannot be read.
+pub fn tcp_connection_counts() -> HashMap<u32, u32> {
+    #[cfg(target_os = "windows")]
+    {
+        windows::tcp_connection_counts()
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        HashMap::new()
+    }
+}
+
+/// Total read+write bytes a process has transferred (IO counters), used
+/// for approximate per-app traffic rates. `None` when unavailable.
+pub fn process_io_total(pid: u32) -> Option<u64> {
+    #[cfg(target_os = "windows")]
+    {
+        windows::process_io_total(pid)
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        let _ = pid;
+        None
+    }
+}
+
 #[cfg(target_os = "windows")]
 mod windows {
     use super::*;
     use std::os::windows::ffi::OsStrExt;
+    use std::collections::HashMap;
     use windows_sys::Win32::{
         Foundation::{CloseHandle, FILETIME, HANDLE},
+        NetworkManagement::IpHelper::{
+            GetExtendedTcpTable, GetExtendedUdpTable, TCP_TABLE_OWNER_PID_ALL,
+            UDP_TABLE_OWNER_PID,
+        },
         System::{
             Diagnostics::ToolHelp::{
                 CreateToolhelp32Snapshot, PROCESSENTRY32W, Process32FirstW, Process32NextW,
@@ -112,8 +147,8 @@ mod windows {
                 RegOpenKeyExW, RegQueryValueExW,
             },
             Threading::{
-                GetProcessTimes, OpenProcess, PROCESS_QUERY_INFORMATION, PROCESS_VM_READ,
-                QueryFullProcessImageNameW,
+                GetProcessIoCounters, GetProcessTimes, IO_COUNTERS, OpenProcess,
+                PROCESS_QUERY_INFORMATION, PROCESS_VM_READ, QueryFullProcessImageNameW,
             },
         },
         UI::Shell::{SHELLEXECUTEINFOW, ShellExecuteExW},
@@ -208,6 +243,121 @@ mod windows {
 
     fn filetime_units(value: FILETIME) -> u64 {
         (u64::from(value.dwHighDateTime) << 32) | u64::from(value.dwLowDateTime)
+    }
+
+    /// AF_INET (IPv4) — the address family for the owner tables we read.
+    const AF_INET: u32 = 2;
+    /// ERROR_INSUFFICIENT_BUFFER from the IP Helper APIs.
+    const INSUFFICIENT_BUFFER: u32 = 122;
+
+    /// Two-call owner-table fetch: first call sizes the buffer, the second
+    /// fills it. Returns the raw table bytes (count header + fixed rows).
+    fn fetch_owner_table<F>(get_table: F, row_size: usize) -> Vec<u8>
+    where
+        F: Fn(*mut std::ffi::c_void, *mut u32) -> u32,
+    {
+        let mut size: u32 = 0;
+        // SAFETY: null table with a size out-pointer is the documented
+        // sizing call.
+        let status = get_table(std::ptr::null_mut(), &mut size);
+        if status != INSUFFICIENT_BUFFER || size == 0 {
+            return Vec::new();
+        }
+        let mut buffer = vec![0u8; size as usize];
+        // SAFETY: the buffer has `size` writable bytes.
+        let status = get_table(
+            buffer.as_mut_ptr() as *mut std::ffi::c_void,
+            &mut size,
+        );
+        if status != 0 {
+            return Vec::new();
+        }
+        let count = read_u32_le(&buffer, 0) as usize;
+        let needed = 4 + count.saturating_mul(row_size);
+        buffer.truncate(needed.min(buffer.len()));
+        buffer
+    }
+
+    fn read_u32_le(buffer: &[u8], offset: usize) -> u32 {
+        match buffer.get(offset..offset + 4) {
+            Some(bytes) => u32::from_le_bytes([bytes[0], bytes[1], bytes[2], bytes[3]]),
+            None => 0,
+        }
+    }
+
+    pub(super) fn tcp_connection_counts() -> HashMap<u32, u32> {
+        // SAFETY: the closure only forwards the raw pointers to the API.
+        let table = fetch_owner_table(
+            |ptr, size| unsafe {
+                GetExtendedTcpTable(
+                    ptr,
+                    size,
+                    0,
+                    AF_INET,
+                    TCP_TABLE_OWNER_PID_ALL,
+                    0,
+                )
+            },
+            24, // MIB_TCPROW_OWNER_PID
+        );
+        let count = (read_u32_le(&table, 0) as usize).min(table.len().saturating_sub(4) / 24);
+        let mut counts: HashMap<u32, u32> = HashMap::new();
+        for index in 0..count {
+            let base = 4 + index * 24;
+            let state = read_u32_le(&table, base);
+            let pid = read_u32_le(&table, base + 20);
+            // Skip LISTEN sockets (state 2): they carry no traffic yet.
+            if pid != 0 && state != 2 {
+                *counts.entry(pid).or_insert(0) += 1;
+            }
+        }
+        table_udp_into(&mut counts);
+        counts
+    }
+
+    fn table_udp_into(counts: &mut HashMap<u32, u32>) {
+        // SAFETY: see tcp_connection_counts.
+        let table = fetch_owner_table(
+            |ptr, size| unsafe {
+                GetExtendedUdpTable(ptr, size, 0, AF_INET, UDP_TABLE_OWNER_PID, 0)
+            },
+            12, // MIB_UDPROW_OWNER_PID
+        );
+        let count = (read_u32_le(&table, 0) as usize).min(table.len().saturating_sub(4) / 12);
+        for index in 0..count {
+            let pid = read_u32_le(&table, 4 + index * 12 + 8);
+            if pid != 0 {
+                *counts.entry(pid).or_insert(0) += 1;
+            }
+        }
+    }
+
+    pub(super) fn process_io_total(pid: u32) -> Option<u64> {
+        if pid == 0 {
+            return None;
+        }
+        // SAFETY: the handle is closed on every path below.
+        let handle: HANDLE = unsafe {
+            OpenProcess(
+                PROCESS_QUERY_INFORMATION | PROCESS_VM_READ,
+                0,
+                pid,
+            )
+        };
+        if handle.is_null() {
+            return None;
+        }
+        let mut counters: IO_COUNTERS = unsafe { std::mem::zeroed() };
+        // SAFETY: counters points to a writable, zero-initialized struct.
+        let ok = unsafe { GetProcessIoCounters(handle, &mut counters) };
+        // SAFETY: handle came from OpenProcess above and is closed once.
+        unsafe {
+            let _ = CloseHandle(handle);
+        }
+        if ok == 0 {
+            return None;
+        }
+        Some(counters.ReadTransferCount + counters.WriteTransferCount)
     }
 
     fn open_key(root: HKEY, subkey: &str) -> Option<HKEY> {
