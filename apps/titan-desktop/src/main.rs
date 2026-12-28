@@ -2,6 +2,8 @@
 
 mod config;
 mod game_library;
+mod playtime;
+mod processes;
 mod provider;
 mod providers;
 mod scheduler;
@@ -137,6 +139,18 @@ fn main() -> Result<()> {
     // Game library (ticket 03): show the cached scan immediately and
     // only rescan in a background thread when the cache is missing or
     // stale, or when the user presses Refresh (R6).
+    let tracker_state = std::rc::Rc::new(std::cell::RefCell::new(
+        playtime::SessionTracker::load(),
+    ));
+    let recovered_sessions = tracker_state.borrow_mut().recover_open_sessions();
+    if recovered_sessions {
+        if let Err(error) = tracker_state.borrow().save() {
+            warn!(%error, "recovered play sessions could not be persisted");
+        } else {
+            info!("open play sessions from the previous run were closed and marked recovered");
+        }
+    }
+
     let library_state = std::rc::Rc::new(std::cell::RefCell::new(
         Vec::<game_library::GameEntry>::new(),
     ));
@@ -152,6 +166,7 @@ fn main() -> Result<()> {
                 refresh_library_ui(
                     &ui,
                     &library_state.borrow(),
+                    &tracker_state.borrow(),
                     &format!("Cached library · {count} game(s) · loaded from local cache"),
                 );
             }
@@ -160,6 +175,7 @@ fn main() -> Result<()> {
                 refresh_library_ui(
                     &ui,
                     &library_state.borrow(),
+                    &tracker_state.borrow(),
                     "Cached library is stale — rescanning in the background…",
                 );
                 start_library_scan(scan_tx.clone(), library_folders.clone(), &scan_in_flight);
@@ -227,6 +243,7 @@ fn main() -> Result<()> {
 
     let (latest_snapshot, worker) = SamplingWorker::start(SamplingMode::Normal)
         .context("failed to start bounded telemetry worker")?;
+    let worker = std::rc::Rc::new(worker);
     let ui_weak = ui.as_weak();
     let timer = Timer::default();
     let mut last_snapshot: Option<Arc<TelemetrySnapshot>> = None;
@@ -234,6 +251,11 @@ fn main() -> Result<()> {
     let mut stale_notice_shown = false;
     let timer_library = std::rc::Rc::clone(&library_state);
     let timer_scan_in_flight = std::rc::Rc::clone(&scan_in_flight);
+    let timer_tracker = std::rc::Rc::clone(&tracker_state);
+    let timer_worker = std::rc::Rc::clone(&worker);
+    let mut poll_ticks: u64 = 0;
+    let mut current_mode = SamplingMode::Normal;
+    let mut last_session_persist = Instant::now();
     timer.start(TimerMode::Repeated, Duration::from_secs(1), move || {
         // Background library scan finished: persist to the local cache
         // and refresh the Gaming page (R6).
@@ -250,8 +272,84 @@ fn main() -> Result<()> {
                 refresh_library_ui(
                     &ui,
                     &timer_library.borrow(),
+                    &timer_tracker.borrow(),
                     &format!("Library · {count} game(s) · scanned just now"),
                 );
+            }
+        }
+        // Every ~5 s: map processes to a library game, advance the
+        // session tracker, and switch the sampling mode (R5).
+        poll_ticks += 1;
+        if poll_ticks % 5 == 0 {
+            let processes = processes::list_running_processes();
+            let matched: Option<(String, String)> = {
+                let library = timer_library.borrow();
+                playtime::match_running_game(&processes, &library, "titan-desktop.exe")
+                    .map(|game| (game.id.clone(), game.name.clone()))
+            };
+            let now = store::now_epoch_secs();
+            let outcome = {
+                let mut tracker = timer_tracker.borrow_mut();
+                tracker.observe(
+                    now,
+                    matched
+                        .as_ref()
+                        .map(|(id, name)| (id.as_str(), name.as_str())),
+                )
+            };
+            match &outcome {
+                playtime::ObserveOutcome::Started { game_id } => {
+                    info!(game_id = %game_id, "game session started");
+                }
+                playtime::ObserveOutcome::Ended { game_id } => {
+                    info!(game_id = %game_id, "game session ended");
+                }
+                playtime::ObserveOutcome::Switched { from, to } => {
+                    info!(from = %from, to = %to, "game session switched");
+                }
+                playtime::ObserveOutcome::Unchanged | playtime::ObserveOutcome::Heartbeat => {}
+            }
+            let persist_now = !matches!(
+                outcome,
+                playtime::ObserveOutcome::Unchanged | playtime::ObserveOutcome::Heartbeat
+            ) || last_session_persist.elapsed() >= Duration::from_secs(30);
+            if persist_now {
+                match timer_tracker.borrow().save() {
+                    Ok(()) => last_session_persist = Instant::now(),
+                    Err(error) => warn!(%error, "play sessions could not be persisted"),
+                }
+            }
+            let desired_mode = if timer_tracker.borrow().currently_playing().is_some() {
+                SamplingMode::Gaming
+            } else {
+                SamplingMode::Normal
+            };
+            if desired_mode != current_mode {
+                match timer_worker.set_mode(desired_mode) {
+                    Ok(()) => {
+                        info!(?desired_mode, "sampling mode switched for game session");
+                        current_mode = desired_mode;
+                    }
+                    Err(error) => warn!(%error, "could not switch sampling mode"),
+                }
+            }
+            if let Some(ui) = ui_weak.upgrade() {
+                let status = ui.get_library_status().to_string();
+                refresh_library_ui(
+                    &ui,
+                    &timer_library.borrow(),
+                    &timer_tracker.borrow(),
+                    &status,
+                );
+                let now_playing = match timer_tracker.borrow().currently_playing() {
+                    Some(session) => format!(
+                        "Now playing: {} · {}",
+                        session.game_name,
+                        playtime::format_duration(session.duration_secs())
+                    ),
+                    None => String::new(),
+                };
+                ui.set_now_playing(now_playing.into());
             }
         }
         let snapshot = match latest_snapshot.lock() {
@@ -418,14 +516,28 @@ fn start_library_scan(
 }
 
 /// Pushes the library model + status line to the Gaming page.
-fn refresh_library_ui(ui: &MainWindow, games: &[game_library::GameEntry], status: &str) {
+fn refresh_library_ui(
+    ui: &MainWindow,
+    games: &[game_library::GameEntry],
+    tracker: &playtime::SessionTracker,
+    status: &str,
+) {
     let rows: Vec<GameRow> = games
         .iter()
-        .map(|game| GameRow {
-            id: game.id.clone().into(),
-            name: game.name.clone().into(),
-            detail: game.detail().into(),
-            source: game.source.clone().into(),
+        .map(|game| {
+            let base = game.detail();
+            let summary = playtime::playtime_summary(tracker, game);
+            let detail = if summary.is_empty() {
+                base
+            } else {
+                format!("{base} · {summary}")
+            };
+            GameRow {
+                id: game.id.clone().into(),
+                name: game.name.clone().into(),
+                detail: detail.into(),
+                source: game.source.clone().into(),
+            }
         })
         .collect();
     ui.set_games(slint::ModelRc::new(slint::VecModel::from(rows)));

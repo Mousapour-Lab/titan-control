@@ -991,6 +991,7 @@ component GameRowCard inherits Surface {
 component GamingPage inherits Rectangle {
     in property <[GameRow]> games;
     in property <string> library-status: "Library not scanned yet.";
+    in property <string> now-playing: "";
     callback launch-game(string);
     callback refresh-library();
 
@@ -1045,6 +1046,14 @@ component GamingPage inherits Rectangle {
                         clicked => { root.refresh-library(); }
                     }
                 }
+            }
+
+            Text {
+                text: root.now-playing;
+                visible: root.now-playing != "";
+                color: ThemeTokens.success;
+                font-size: 12px;
+                font-weight: 600;
             }
 
             Surface {
@@ -1729,6 +1738,7 @@ export component MainWindow inherits Window {
     in-out property <bool> start-minimized-enabled: false;
     in-out property <[GameRow]> games;
     in-out property <string> library-status: "Library not scanned yet.";
+    in-out property <string> now-playing: "";
 
     callback navigate(int);
     callback apply-theme(int);
@@ -2045,6 +2055,11 @@ export component MainWindow inherits Window {
                         width: parent.width;
                         height: parent.height;
                         visible: root.active-page == 2;
+                        games: root.games;
+                        library-status: root.library-status;
+                        now-playing: root.now-playing;
+                        launch-game(id) => { root.launch-game(id); }
+                        refresh-library() => { root.refresh-library(); }
                     }
 
                     PerformancePage {
