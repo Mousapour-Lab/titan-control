@@ -289,6 +289,7 @@ fn main() -> Result<()> {
     );
     let result = ui.run().context("Slint event loop failed");
     timer.stop();
+    dns_worker.cancel();
     drop(worker);
     info!("application event loop ended");
     result
