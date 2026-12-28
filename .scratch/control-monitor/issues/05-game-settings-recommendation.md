@@ -2,7 +2,7 @@
 
 Category: تحلیل بازی
 Type: task
-Status: ready-for-agent
+Status: resolved
 Blocked by: 03
 
 ## What to build
@@ -11,11 +11,11 @@ Blocked by: 03
 
 ## Requirements
 
-- [ ] R1: دریافت pc_requirements از Steam Store API با کش محلی و timeout کوتاه؛ بدون اینترنت، برنامه کرش نکند.
-- [ ] R2: پارس نیازمندی‌های حداقل و توصیه‌شده (CPU، RAM، GPU، VRAM، ذخیره‌سازی).
-- [ ] R3: تطبیق با سخت‌افزار شناسایی‌شده (CPU، RAM، GPU) و خروجی سه سطح: احتمالاً روان، احتمالاً ناروان، نامشخص.
-- [ ] R4: بازی‌های exe مستقل: ورود دستی مشخصات توسط کاربر ذخیره شود.
-- [ ] R5: برچسب UI باید «پیشنهاد» باشد، نه قطعی.
+- [x] R1: دریافت pc_requirements از Steam Store API با کش محلی و timeout کوتاه؛ بدون اینترنت، برنامه کرش نکند.
+- [x] R2: پارس نیازمندی‌های حداقل و توصیه‌شده (CPU، RAM، GPU، VRAM، ذخیره‌سازی).
+- [x] R3: تطبیق با سخت‌افزار شناسایی‌شده (CPU، RAM، GPU) و خروجی سه سطح: احتمالاً روان، احتمالاً ناروان، نامشخص.
+- [x] R4: بازی‌های exe مستقل: ورود دستی مشخصات توسط کاربر ذخیره شود.
+- [x] R5: برچسب UI باید «پیشنهاد» باشد، نه قطعی.
 
 ## TDD plan (write these tests first, see them fail, then implement)
 

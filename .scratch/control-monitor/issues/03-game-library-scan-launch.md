@@ -2,7 +2,7 @@
 
 Category: لانچر بازی
 Type: task
-Status: ready-for-agent
+Status: resolved
 Blocked by: None (can start immediately)
 
 ## What to build
@@ -11,12 +11,12 @@ Blocked by: None (can start immediately)
 
 ## Requirements
 
-- [ ] R1: منابع اسکن: کتابخانه‌های استیم (libraryfolders.vdf و appmanifest_*.acf)، ثبت‌نام Uninstall ویندوز، منوی Start، و پوشه‌های انتخابی کاربر.
-- [ ] R2: بازی استیم با steam://rungameid/<appid> اجرا شود.
-- [ ] R3: بازی exe مستقل مستقیم اجرا شود (با پوشه کاری صحیح).
-- [ ] R4: فهرست بازی‌ها بدون تکرار باشد (کلید: appid یا مسیر exe نرمال‌شده).
-- [ ] R5: صفحه Gaming (Page::Gaming) از placeholder خارج شود و فهرست واقعی را نشان دهد.
-- [ ] R6: نتیجه اسکن در حافظه کش شود و هر بار کامل اسکن نشود.
+- [x] R1: منابع اسکن: کتابخانه‌های استیم (libraryfolders.vdf و appmanifest_*.acf)، ثبت‌نام Uninstall ویندوز، منوی Start، و پوشه‌های انتخابی کاربر.
+- [x] R2: بازی استیم با steam://rungameid/<appid> اجرا شود.
+- [x] R3: بازی exe مستقل مستقیم اجرا شود (با پوشه کاری صحیح).
+- [x] R4: فهرست بازی‌ها بدون تکرار باشد (کلید: appid یا مسیر exe نرمال‌شده).
+- [x] R5: صفحه Gaming (Page::Gaming) از placeholder خارج شود و فهرست واقعی را نشان دهد.
+- [x] R6: نتیجه اسکن در حافظه کش شود و هر بار کامل اسکن نشود.
 
 ## TDD plan (write these tests first, see them fail, then implement)
 
