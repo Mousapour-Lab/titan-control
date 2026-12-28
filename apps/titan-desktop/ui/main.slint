@@ -998,9 +998,9 @@ component GamingPage inherits Rectangle {
         width: parent.width;
         height: parent.height;
         viewport-width: parent.width;
-        viewport-height: page-layout.height;
+        viewport-height: page_layout.height;
 
-        VerticalLayout page-layout {
+        page_layout := VerticalLayout {
             x: ThemeTokens.sp-xl;
             y: ThemeTokens.sp-md;
             width: parent.width - 48px;
@@ -1056,9 +1056,9 @@ component GamingPage inherits Rectangle {
                     width: parent.width - 32px;
                     height: parent.height - 32px;
                     viewport-width: parent.width;
-                    viewport-height: rows-layout.height;
+                    viewport-height: rows_layout.height;
 
-                    VerticalLayout rows-layout {
+                    rows_layout := VerticalLayout {
                         width: parent.width;
                         spacing: ThemeTokens.sp-xs;
 
