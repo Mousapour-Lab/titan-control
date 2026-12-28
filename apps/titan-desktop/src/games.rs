@@ -460,7 +460,7 @@ fn run_reg_query(args: &[&str]) -> Option<String> {
 fn discover_steam_libraries() -> Vec<PathBuf> {
     let mut libraries: Vec<PathBuf> = Vec::new();
     let mut seen: HashSet<String> = HashSet::new();
-    let mut push = |path: PathBuf, libraries: &mut Vec<PathBuf>, seen: &mut HashSet<String>| {
+    let push = |path: PathBuf, libraries: &mut Vec<PathBuf>, seen: &mut HashSet<String>| {
         if path.join("steamapps").is_dir()
             && seen.insert(normalize_path_str(&path.to_string_lossy()))
         {

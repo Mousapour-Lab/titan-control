@@ -537,11 +537,12 @@ fn main() -> Result<()> {
 
     let ui_weak = ui.as_weak();
     let timer = Timer::default();
+    let telemetry_snapshot = Arc::clone(&latest_snapshot);
     let mut last_snapshot: Option<Arc<TelemetrySnapshot>> = None;
     let mut last_update = Instant::now();
     let mut stale_notice_shown = false;
     timer.start(TimerMode::Repeated, Duration::from_secs(1), move || {
-        let snapshot = match latest_snapshot.lock() {
+        let snapshot = match telemetry_snapshot.lock() {
             Ok(slot) => slot.as_ref().cloned(),
             Err(_) => {
                 warn!("telemetry mailbox lock poisoned; UI update skipped");
