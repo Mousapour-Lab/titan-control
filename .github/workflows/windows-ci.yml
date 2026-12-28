@@ -66,7 +66,7 @@ jobs:
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Continue'
-          cargo check --workspace 2>&1 | Tee-Object -FilePath "$env:RUNNER_TEMP/cargo-check.log"
+          cargo check --workspace --locked 2>&1 | Tee-Object -FilePath "$env:RUNNER_TEMP/cargo-check.log"
           $status = $LASTEXITCODE
           if ($status -ne 0) {
             Set-Content -Path "$env:RUNNER_TEMP/cargo-check.failed" -Value $status -NoNewline
@@ -101,7 +101,7 @@ jobs:
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Continue'
-          cargo test --workspace 2>&1 | Tee-Object -FilePath "$env:RUNNER_TEMP/cargo-test.log"
+          cargo test --workspace --locked 2>&1 | Tee-Object -FilePath "$env:RUNNER_TEMP/cargo-test.log"
           $status = $LASTEXITCODE
           if ($status -ne 0) {
             Set-Content -Path "$env:RUNNER_TEMP/cargo-test.failed" -Value $status -NoNewline
@@ -149,7 +149,7 @@ jobs:
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Continue'
-          cargo build --release --workspace --target x86_64-pc-windows-msvc 2>&1 | Tee-Object -FilePath "$env:RUNNER_TEMP/cargo-build.log"
+          cargo build --release --workspace --locked --target x86_64-pc-windows-msvc 2>&1 | Tee-Object -FilePath "$env:RUNNER_TEMP/cargo-build.log"
           $status = $LASTEXITCODE
           if ($status -ne 0) {
             Set-Content -Path "$env:RUNNER_TEMP/cargo-build.failed" -Value $status -NoNewline
@@ -196,8 +196,7 @@ jobs:
           Write-Output "::notice title=release-executable::$summary"
           Add-Content -Path $env:GITHUB_STEP_SUMMARY -Value $summary
 
-      # Cargo.lock is regenerated in-workspace by cargo (no --locked until a
-      # maintainer with a local toolchain commits a fresh lockfile). Publish
+      # Cargo.lock is committed and CI runs with --locked. Publish
       # the resolved direct-dependency versions as annotations so the exact
       # versions can be recorded in THIRD_PARTY_NOTICES.md.
       - name: Publish resolved dependency versions
@@ -218,55 +217,4 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 
-      # Stabilization harvest: publish the Cargo.lock resolved by this
-      # run so the exact pinned versions can be committed to the repo
-      # and --locked restored in CI.
-      - name: Upload resolved Cargo.lock
-        uses: actions/upload-artifact@v4
-        with:
-          name: cargo-lock-resolved
-          path: Cargo.lock
-          if-no-files-found: error
-          retention-days: 7
 
-      # Temporary harvest (Stabilization 2b): emit the resolved lockfile
-      # as gzip+base64 log annotations so it can be retrieved through the
-      # GitHub API. Removed together with the step above once --locked is
-      # restored with the committed Cargo.lock.
-      - name: Emit resolved Cargo.lock part 1 (harvest)
-        if: success()
-        shell: pwsh
-        run: |
-          $bytes = [System.IO.File]::ReadAllBytes("Cargo.lock")
-          $memory = [System.IO.MemoryStream]::new()
-          $gzip = [System.IO.Compression.GzipStream]::new($memory, [System.IO.Compression.CompressionMode]::Compress)
-          $gzip.Write($bytes, 0, $bytes.Length)
-          $gzip.Dispose()
-          $encoded = [Convert]::ToBase64String($memory.ToArray())
-          $chunkSize = 3500
-          $total = [int][Math]::Max(1, [Math]::Ceiling($encoded.Length / $chunkSize))
-          for ($index = 0; $index -le [Math]::Min(6, $total - 1); $index++) {
-            $offset = $index * $chunkSize
-            $length = [Math]::Min($chunkSize, $encoded.Length - $offset)
-            $chunk = if ($length -gt 0) { $encoded.Substring($offset, $length) } else { '' }
-            Write-Output "::error title=cargo-lock-part$index-of$total::TITAN_LOG_GZIP_CHUNK:$chunk"
-          }
-
-      - name: Emit resolved Cargo.lock part 2 (harvest)
-        if: success()
-        shell: pwsh
-        run: |
-          $bytes = [System.IO.File]::ReadAllBytes("Cargo.lock")
-          $memory = [System.IO.MemoryStream]::new()
-          $gzip = [System.IO.Compression.GzipStream]::new($memory, [System.IO.Compression.CompressionMode]::Compress)
-          $gzip.Write($bytes, 0, $bytes.Length)
-          $gzip.Dispose()
-          $encoded = [Convert]::ToBase64String($memory.ToArray())
-          $chunkSize = 3500
-          $total = [int][Math]::Max(1, [Math]::Ceiling($encoded.Length / $chunkSize))
-          for ($index = 7; $index -lt $total; $index++) {
-            $offset = $index * $chunkSize
-            $length = [Math]::Min($chunkSize, $encoded.Length - $offset)
-            $chunk = if ($length -gt 0) { $encoded.Substring($offset, $length) } else { '' }
-            Write-Output "::error title=cargo-lock-part$index-of$total::TITAN_LOG_GZIP_CHUNK:$chunk"
-          }
