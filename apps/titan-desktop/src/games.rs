@@ -340,20 +340,19 @@ fn same_game(a: &GameEntry, b: &GameEntry) -> bool {
         .any(|exe| a_keys.contains(&normalize_path_key_str(&exe.display().to_string())))
 }
 
-fn merge_into(target: &mut GameEntry, mut incoming: GameEntry) {
+fn merge_into(target: &mut GameEntry, incoming: GameEntry) {
     // Steam wins: it carries the stable appid and the preferred launch path.
     if target.source != GameSource::Steam && incoming.source == GameSource::Steam {
-        let target_exes = std::mem::take(&mut target.exe_candidates);
         let mut merged = incoming;
-        merged.exe_candidates.extend(target_exes);
+        if merged.name.is_empty() {
+            merged.name.clone_from(&target.name);
+        }
+        if merged.install_dir.is_none() {
+            merged.install_dir.clone_from(&target.install_dir);
+        }
+        let mut old_candidates = std::mem::take(&mut target.exe_candidates);
+        merged.exe_candidates.append(&mut old_candidates);
         *target = merged;
-        incoming = GameEntry::from_exe(
-            String::new(),
-            PathBuf::from(""),
-            GameSource::StartMenu,
-        );
-        // `incoming` was moved into target above; nothing left to merge.
-        let _ = incoming;
         return;
     }
     if target.name.is_empty() && !incoming.name.is_empty() {

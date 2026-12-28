@@ -1,6 +1,7 @@
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 
 mod config;
+mod games;
 mod provider;
 mod providers;
 mod scheduler;
@@ -10,6 +11,7 @@ mod theme;
 
 use anyhow::{Context, Result};
 use config::AppConfig;
+use games::GameEntry;
 use scheduler::{SamplingMode, SamplingWorker};
 use slint::{ComponentHandle, Timer, TimerMode};
 use state::{AppEvent, AppState, Page};
@@ -69,6 +71,17 @@ fn main() -> Result<()> {
     // Shared between the navigation and theme callbacks (single GUI thread).
     let state = std::rc::Rc::new(std::cell::RefCell::new(AppState::default()));
     state.borrow_mut().seed_theme(initial_theme);
+    // Shared with the launch/rescan callbacks below (single GUI thread).
+    let games_state = std::rc::Rc::new(std::cell::RefCell::new(initial_games));
+    refresh_gaming_ui(
+        &ui,
+        &games_state.borrow(),
+        if library_from_cache {
+            "Loaded from cache · Rescan library refreshes it."
+        } else {
+            "Scanned this PC · result cached for the next launch."
+        },
+    );
     let navigate_state = std::rc::Rc::clone(&state);
     ui.on_navigate(move |page_id| {
         let Some(page) = Page::from_id(page_id) else {
@@ -142,6 +155,59 @@ fn main() -> Result<()> {
             ui.set_start_minimized_enabled(enabled);
         }
     });
+    // Game launch (ticket 03): Steam games through the steam:// protocol,
+    // standalone games from their exe with the install dir as working dir.
+    let ui_weak = ui.as_weak();
+    let launch_games = std::rc::Rc::clone(&games_state);
+    ui.on_launch_game(move |index| {
+        let game = {
+            let games = launch_games.borrow();
+            usize::try_from(index)
+                .ok()
+                .and_then(|row| games.get(row).cloned())
+        };
+        let Some(game) = game else {
+            warn!(index, "launch requested for an unknown game row");
+            return;
+        };
+        let status = match games::launch_game(&game) {
+            Ok(()) => {
+                info!(game = %game.name, "game launch requested");
+                format!("Launched {} just now.", game.name)
+            }
+            Err(error) => {
+                warn!(%error, game = %game.name, "game launch failed");
+                format!("Could not launch {}: {error}", game.name)
+            }
+        };
+        if let Some(ui) = ui_weak.upgrade() {
+            ui.set_games_status(status.into());
+        }
+    });
+
+    // Explicit rescan (ticket 03, R6): refreshes every source and the cache.
+    let ui_weak = ui.as_weak();
+    let rescan_games = std::rc::Rc::clone(&games_state);
+    let rescan_roots = games::default_scan_roots(&config.game_folders);
+    let rescan_cache_path = library_cache_path.clone();
+    ui.on_rescan_library(move || {
+        let scanned = games::scan_library(&rescan_roots);
+        let count = scanned.len();
+        if let Some(path) = rescan_cache_path.as_deref() {
+            if let Err(error) =
+                games::save_library_cache(path, &scanned, games::now_unix_seconds())
+            {
+                warn!(%error, "could not persist rescanned game library");
+            }
+        }
+        *rescan_games.borrow_mut() = scanned;
+        info!(count, "game library rescanned");
+        if let Some(ui) = ui_weak.upgrade() {
+            let games = rescan_games.borrow();
+            refresh_gaming_ui(&ui, &games, "Rescanned this PC just now · cache updated.");
+        }
+    });
+
     // `config` itself is consumed by the clones above.
     let _ = &mut config;
 
@@ -293,13 +359,28 @@ fn install_panic_hook(log_path: std::path::PathBuf) {
     }));
 }
 
+/// Pushes the current library rows into the Gaming page models.
+fn refresh_gaming_ui(ui: &MainWindow, games: &[GameEntry], status: &str) {
+    let names: Vec<String> = games.iter().map(|game| game.name.clone()).collect();
+    let details: Vec<String> = games.iter().map(GameEntry::display_detail).collect();
+    ui.set_game_names(slint::ModelRc::new(slint::VecModel::from(names)));
+    ui.set_game_details(slint::ModelRc::new(slint::VecModel::from(details)));
+    let count = if games.len() == 1 {
+        "1 game".to_owned()
+    } else {
+        format!("{} games", games.len())
+    };
+    ui.set_games_count(count.into());
+    ui.set_games_status(status.into());
+}
+
 fn page_subtitle(page: Page) -> &'static str {
     match page {
         Page::Overview => {
             "Live system snapshot from the read-only provider — nothing here is simulated."
         }
         Page::Hardware => "Discovered devices and provider-reported sensor readings.",
-        Page::Gaming => "Game detection and library are planned; no process is touched today.",
+        Page::Gaming => "Installed games found on this PC — launch a game directly from its row.",
         Page::Performance => {
             "Frame-time analysis is planned; unsupported metrics stay unsupported."
         }
@@ -381,64 +462,6 @@ fn module_notice(page: Page) -> &'static str {
         }
         Page::Gaming => {
             "Steam games launch through Steam; standalone games launch from their exe. The full scan result is cached locally."
-        }
-        _ => {
-            "This section is reserved for a later milestone; read-only hardware sampling remains active."
-        }
-    }
-}
-
-fn apply_snapshot(ui: &MainWindow, snapshot: &TelemetrySnapshot, is_stale: bool) {
-    let stale_snapshot = if is_stale {
-        Some(
-            (*snapshot)
-                .clone()
-                .into_stale("last provider snapshot retained"),
-        )
-    } else {
-        None
-    };
-    let snapshot = stale_snapshot.as_ref().unwrap_or(snapshot);
-
-    let cpu = snapshot.reading("cpu.utilization");
-    let (cpu_value, cpu_status) = format_percent(cpu);
-    ui.set_cpu_value(cpu_value.into());
-    ui.set_cpu_status(cpu_status.into());
-    ui.set_cpu_percent(percent_value(cpu) as f32);
-
-    let gpu = snapshot.readings.iter().find(|reading| {
-        reading.device_id.starts_with("gpu:") && reading.display_name == "GPU utilization"
-    });
-    let (gpu_value, gpu_status) = format_percent(gpu);
-    ui.set_gpu_value(gpu_value.into());
-    ui.set_gpu_status(gpu_status.into());
-    ui.set_gpu_percent(percent_value(gpu) as f32);
-
-    let used = snapshot.readinne
-        }
-    };
-
-    let subscriber = tracing_subscriber::fmt().json().with_env_filter(filter);
-    if let Some(file) = file_writer {
-        let writer_file = Arc::clone(&file);
-        subscriber
-            .with_writer(move || TeeLogWriter {
-                file: Arc::clone(&writer_file),
-            })
-            .try_init()
-            .map_err(|error| anyhow::anyhow!("failed to initialize structured logging: {error}"))
-    } else {
-        subscriber
-            .with_writer(std::io::stderr)
-            .try_init()
-            .map_err(|error| anyhow::anyhow!("failed to initialize structured logging: {error}"))
-    }
-}
-
-fn module_notice(page: Page) -> &'static str {
-    match page {
-        Page::Overview | Page::Hardware => {
-            "Read-only provider data is provisional until compared with independent tools on the target PC."
         }
         _ => {
             "This section is reserved for a later milestone; read-only hardware sampling remains active."

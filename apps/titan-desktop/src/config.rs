@@ -16,6 +16,11 @@ pub struct AppConfig {
     /// Missing key (legacy files) and unknown values fall back to the safe
     /// default in [`AppConfig::load_from`] instead of failing to start.
     pub theme: String,
+    /// User-selected folders scanned for standalone `.exe` games
+    /// (ticket 03, R1). Empty by default; legacy files without the key
+    /// load an empty list via `#[serde(default)]`.
+    #[serde(default)]
+    pub game_folders: Vec<String>,
 }
 
 impl Default for AppConfig {
@@ -25,6 +30,7 @@ impl Default for AppConfig {
             start_minimized: false,
             launch_at_startup: false,
             theme: ThemeId::default().as_str().to_owned(),
+            game_folders: Vec::new(),
         }
     }
 }

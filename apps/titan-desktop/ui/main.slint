@@ -1658,11 +1658,17 @@ export component MainWindow inherits Window {
     in-out property <string> language-value: "en";
     in-out property <bool> startup-enabled: false;
     in-out property <bool> start-minimized-enabled: false;
+    in-out property <[string]> game-names;
+    in-out property <[string]> game-details;
+    in-out property <string> games-count: "0 games";
+    in-out property <string> games-status: "Waiting for the first library scan.";
 
     callback navigate(int);
     callback apply-theme(int);
     callback set-startup(bool);
     callback set-start-minimized(bool);
+    callback launch-game(int);
+    callback rescan-library;
 
     Rectangle {
         width: parent.width;
