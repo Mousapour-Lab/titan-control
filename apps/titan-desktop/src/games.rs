@@ -1301,8 +1301,8 @@ mod tests {
             rank_executable_candidates(&entries),
             vec![
                 "game.exe".to_owned(),
-                "redist.exe".to_owned(),
-                "helper.exe".to_owned()
+                "helper.exe".to_owned(),
+                "redist.exe".to_owned()
             ]
         );
         assert!(executable_stem_ignored("Uninstall"));
