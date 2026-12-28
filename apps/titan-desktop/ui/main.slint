@@ -1209,7 +1209,7 @@ component GamingPage inherits Rectangle {
                         overflow: clip;
                     }
 
-                    if root.gaming-closed.length > 0: Text {
+                    if root.gaming-closed != "": Text {
                         text: root.gaming-closed;
                         color: ThemeTokens.warning;
                         font-size: 12px;
