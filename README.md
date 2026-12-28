@@ -1,6 +1,6 @@
 # TITAN Control
 
-TITAN Control is a lightweight native Windows hardware-monitoring and gaming-control application under staged development. The repository contains the Milestone 1 shell and an integrated Milestone 2 **read-only preview**. Game detection, history, recording, and system controls are not implemented.
+TITAN Control is a lightweight native Windows control and analysis application for hardware monitoring, fan and RGB control, game launching, and gaming sessions. The direction is recorded in ADR 0005. The repository currently contains the Milestone 1 shell and a Milestone 2 read-only telemetry preview; control, launcher, overlay, and DNS features are planned, not implemented.
 
 ## Current status
 
@@ -54,10 +54,11 @@ Tracing events are JSON on `stderr` and teed to `logs/titan.log` next to `settin
 
 ## Scope boundaries
 
-- Default posture is read-only; no administrator requirement or system modification is introduced by the telemetry adapters.
-- No production mock readings, persistent telemetry history, game detection, FPS/frame-time path, recording path, or background service.
-- Sampling starts in Normal mode (3 seconds). Idle (10 seconds) and Gaming (1 second) intervals exist, but automatic transitions await game/visibility detection.
-- No capability is claimed as verified until tested on the exact Windows 11 target and compared with an independent tool.
-- Fan control, GPU tuning, overclocking, voltage modification, game injection, and recording remain prohibited in this stage.
+The product direction is control and analysis, decided in `docs/ADR/0005-control-and-analysis-direction.md` and described in `docs/PRODUCT_SPEC.md`. The earlier read-only scope no longer applies.
 
-See `docs/ARCHITECTURE.md`, `docs/HARDWARE_SUPPORT.md`, `docs/RESOURCE_BUDGET.md`, `docs/VERIFICATION.md`, and `docs/ADR/` for current decisions and open validation work.
+- The whole application runs with administrator rights and starts with Windows (see ticket 02).
+- Planned capabilities: fan control with automatic policy for non-protected case fans, RGB/ARGB effects, a game launcher with play-time tracking, an FPS overlay, a DNS benchmark with automatic switching during games, and a gaming mode that closes selected nuisance applications.
+- Not yet implemented: fan and RGB control, launcher, overlay, DNS switching and gaming mode. Their status is tracked in `.scratch/control-monitor/map.md`.
+- Anti-cheat protected games never receive injected code.
+- No capability is claimed as verified until tested on the exact Windows 11 target and compared with an independent tool.
+

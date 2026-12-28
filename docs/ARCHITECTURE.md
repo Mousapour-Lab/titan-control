@@ -2,7 +2,9 @@
 
 ## Status and scope
 
-This document describes the integrated Milestone 2 read-only preview and the follow-up lifecycle correction in the working tree. It is not a claim of Windows runtime or hardware acceptance. The application remains a modular monolith: one Rust process, one Slint window, no helper service, embedded browser, database, or privileged control path.
+The product direction is control and analysis (ADR 0005, `docs/PRODUCT_SPEC.md`). The current code is the read-only telemetry preview. Planned modules, none of them implemented yet: `autostart` (elevated scheduled task), `games` (library scan and launch), `playtime` (sessions), `overlay` (ETW FPS, injection only for unprotected non-store games), `fan` and `rgb` (one low-level hardware path, protected fans never switched off), `network` (DNS benchmark, in-game traffic, automatic DNS switching), and `gaming_mode` (filtered nuisance-app closing).
+
+This document describes the integrated Milestone 2 read-only preview and the follow-up lifecycle correction in the working tree. It is not a claim of Windows runtime or hardware acceptance. The application remains a modular monolith: one Rust process, one Slint window, no helper service, embedded browser, or database. Privileged control is planned for the whole process (ADR 0005), not for a separate service.
 
 ## Current shape
 
