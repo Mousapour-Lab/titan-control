@@ -77,10 +77,7 @@ impl HardwareProfile {
         let vram_mb = snapshot
             .readings
             .iter()
-            .find(|r| {
-                r.device_id.starts_with("gpu:")
-                    && r.display_name == "GPU memory total"
-            })
+            .find(|r| r.device_id.starts_with("gpu:") && r.display_name == "GPU memory total")
             .and_then(valid_value)
             .map(|bytes| (bytes / 1_048_576.0) as u64);
         fn valid_value(reading: &crate::telemetry::SensorReading) -> Option<f64> {
@@ -438,10 +435,7 @@ pub fn parse_steam_appdetails(json: &str, appid: u32) -> Option<PcRequirements> 
 // Persistent stores: Steam cache + manual specs (JSON files).
 // ---------------------------------------------------------------------------
 
-fn load_json_map<T: for<'de> serde::Deserialize<'de>>(
-    path: &Path,
-    what: &str,
-) -> Result<T, String>
+fn load_json_map<T: for<'de> serde::Deserialize<'de>>(path: &Path, what: &str) -> Result<T, String>
 where
     T: Default,
 {
@@ -682,9 +676,9 @@ pub fn drain_fetch_results(
 #[cfg(target_os = "windows")]
 fn fetch_https_text(host: &str, path: &str) -> Result<String, String> {
     use windows_sys::Win32::Networking::WinHttp::{
-        WINHTTP_FLAG_SECURE, WinHttpCloseHandle, WinHttpConnect, WinHttpOpen,
-        WinHttpOpenRequest, WinHttpQueryDataAvailable, WinHttpReadData, WinHttpReceiveResponse,
-        WinHttpSendRequest, WinHttpSetTimeouts,
+        WINHTTP_FLAG_SECURE, WinHttpCloseHandle, WinHttpConnect, WinHttpOpen, WinHttpOpenRequest,
+        WinHttpQueryDataAvailable, WinHttpReadData, WinHttpReceiveResponse, WinHttpSendRequest,
+        WinHttpSetTimeouts,
     };
 
     struct Handle(*mut std::ffi::c_void);
@@ -719,13 +713,7 @@ fn fetch_https_text(host: &str, path: &str) -> Result<String, String> {
             return Err("WinHttpOpen failed".to_owned());
         }
         let session = Handle(session_raw);
-        WinHttpSetTimeouts(
-            session.0,
-            TIMEOUT_MS,
-            TIMEOUT_MS,
-            TIMEOUT_MS,
-            TIMEOUT_MS,
-        );
+        WinHttpSetTimeouts(session.0, TIMEOUT_MS, TIMEOUT_MS, TIMEOUT_MS, TIMEOUT_MS);
         let host_wide = wide(host);
         let connect_raw = WinHttpConnect(session.0, host_wide.as_ptr(), 443, 0);
         if connect_raw.is_null() {
@@ -831,7 +819,11 @@ mod tests {
         assert_eq!(minimum.vram_mb, Some(3 * 1024));
         assert_eq!(minimum.storage_mb, Some(60 * 1024));
         assert!(minimum.cpu_text.contains("i5-8400"), "{}", minimum.cpu_text);
-        assert!(minimum.gpu_text.contains("GTX 1060"), "{}", minimum.gpu_text);
+        assert!(
+            minimum.gpu_text.contains("GTX 1060"),
+            "{}",
+            minimum.gpu_text
+        );
         let recommended = requirements.recommended.expect("recommended tier");
         assert_eq!(recommended.ram_mb, Some(16 * 1024));
         assert_eq!(recommended.vram_mb, Some(8 * 1024));
@@ -841,11 +833,7 @@ mod tests {
     fn steam_json_rejections_are_clean_nones() {
         assert!(parse_steam_appdetails("not json", 570).is_none());
         assert!(parse_steam_appdetails(STEAM_JSON, 730).is_none());
-        assert!(parse_steam_appdetails(
-            r#"{"570":{"success":false,"data":{}}}"#,
-            570
-        )
-        .is_none());
+        assert!(parse_steam_appdetails(r#"{"570":{"success":false,"data":{}}}"#, 570).is_none());
         assert!(parse_steam_appdetails(r#"{"570":{"success":true,"data":{}}}"#, 570).is_none());
     }
 
@@ -892,7 +880,11 @@ mod tests {
         for ram in [16384, 32768] {
             let report = evaluate(&requirements, &hardware(Some(ram), Some(8192)));
             assert_eq!(report.level, SuggestionLevel::LikelySmooth, "{report:?}");
-            assert!(report.detail.contains("recommended tier"), "{}", report.detail);
+            assert!(
+                report.detail.contains("recommended tier"),
+                "{}",
+                report.detail
+            );
         }
     }
 
@@ -908,7 +900,10 @@ mod tests {
         assert!(report.line().starts_with("Suggestion: unknown"));
 
         // No requirements at all.
-        let report = evaluate(&PcRequirements::default(), &hardware(Some(8192), Some(3072)));
+        let report = evaluate(
+            &PcRequirements::default(),
+            &hardware(Some(8192), Some(3072)),
+        );
         assert_eq!(report.level, SuggestionLevel::Unknown);
 
         // Requirements without any comparable quantity.
@@ -1003,7 +998,11 @@ mod tests {
             "exe:c:/games/empty/empty.exe".to_owned(),
             ManualSpec::default(),
         );
-        assert!(manual.requirements_for("exe:c:/games/empty/empty.exe").is_none());
+        assert!(
+            manual
+                .requirements_for("exe:c:/games/empty/empty.exe")
+                .is_none()
+        );
     }
 
     #[test]
@@ -1012,8 +1011,8 @@ mod tests {
             .duration_since(std::time::SystemTime::UNIX_EPOCH)
             .expect("clock before epoch")
             .as_nanos();
-        let dir = std::env::temp_dir()
-            .join(format!("titan-req-test-{}-{nonce}", std::process::id()));
+        let dir =
+            std::env::temp_dir().join(format!("titan-req-test-{}-{nonce}", std::process::id()));
         let cache_path = dir.join("steam-requirements.json");
         let manual_path = dir.join("manual-specs.json");
 
@@ -1024,7 +1023,10 @@ mod tests {
         );
         cache.save_to(&cache_path).expect("save cache");
         let loaded = RequirementsCache::load_from(&cache_path).expect("load cache");
-        assert_eq!(loaded.get(570).unwrap().minimum.as_ref().unwrap().ram_mb, Some(8192));
+        assert_eq!(
+            loaded.get(570).unwrap().minimum.as_ref().unwrap().ram_mb,
+            Some(8192)
+        );
 
         let mut manual = ManualSpecs::default();
         manual.insert(

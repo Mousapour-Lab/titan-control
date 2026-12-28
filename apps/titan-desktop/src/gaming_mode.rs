@@ -110,21 +110,21 @@ const SYSTEM_PROCESS_NAMES: &[&str] = &[
 
 /// Security / anti-virus processes that must never be touched.
 const SECURITY_PROCESS_NAMES: &[&str] = &[
-    "msmpeng.exe",                    // Microsoft Defender always-on
-    "nissrv.exe",                     // Defender network inspection
-    "securityhealthservice.exe",      // Defender health service
-    "securityhealthsystray.exe",      // Defender tray
-    "sense.exe",                      // Defender for Endpoint
+    "msmpeng.exe",               // Microsoft Defender always-on
+    "nissrv.exe",                // Defender network inspection
+    "securityhealthservice.exe", // Defender health service
+    "securityhealthsystray.exe", // Defender tray
+    "sense.exe",                 // Defender for Endpoint
     "mssecsvc.exe",
-    "avp.exe",                        // Kaspersky
-    "ekrn.exe",                       // ESET
-    "avgnt.exe",                      // Avira
-    "mcshield.exe",                   // McAfee
-    "mfefirek.exe",                   // McAfee firewall core
-    "mbam.exe",                       // Malwarebytes
+    "avp.exe",      // Kaspersky
+    "ekrn.exe",     // ESET
+    "avgnt.exe",    // Avira
+    "mcshield.exe", // McAfee
+    "mfefirek.exe", // McAfee firewall core
+    "mbam.exe",     // Malwarebytes
     "mbamtray.exe",
     "nortonsecurity.exe",
-    "smc.exe",                        // Symantec/Norton
+    "smc.exe", // Symantec/Norton
     "hipsdaemon.exe",
     "superantispyware.exe",
 ];
@@ -230,7 +230,11 @@ pub fn find_candidates(
         b.cpu_percent
             .partial_cmp(&a.cpu_percent)
             .unwrap_or(std::cmp::Ordering::Equal)
-            .then_with(|| a.process_name.to_lowercase().cmp(&b.process_name.to_lowercase()))
+            .then_with(|| {
+                a.process_name
+                    .to_lowercase()
+                    .cmp(&b.process_name.to_lowercase())
+            })
     });
     candidates
 }
@@ -407,13 +411,15 @@ mod tests {
         );
         // Even if a future nuisance rule matched discord.exe, the
         // protection filter runs before candidacy.
-        assert!(find_candidates(
-            std::slice::from_ref(&discord),
-            &all_enabled(),
-            1,
-            &protected_keys
-        )
-        .is_empty());
+        assert!(
+            find_candidates(
+                std::slice::from_ref(&discord),
+                &all_enabled(),
+                1,
+                &protected_keys
+            )
+            .is_empty()
+        );
     }
 
     #[test]

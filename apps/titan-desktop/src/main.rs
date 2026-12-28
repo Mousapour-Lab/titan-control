@@ -17,17 +17,15 @@ mod theme;
 use anyhow::{Context, Result};
 use config::AppConfig;
 use games::{GameEntry, GameLibrary, ScanOptions, default_steam_dirs};
-use processes::{ProcessInfo, ProcessPoller};
 use gaming_mode::{ClosedRecord, NuisanceCandidate};
 use network_apps::AppTraffic;
-use requirements::{
-    HardwareProfile, ManualSpec, ManualSpecs, PcRequirements, RequirementsCache,
-};
-use sessions::{SessionTracker, format_duration, format_unix_datetime};
-use std::collections::HashSet;
+use processes::{ProcessInfo, ProcessPoller};
+use requirements::{HardwareProfile, ManualSpec, ManualSpecs, PcRequirements, RequirementsCache};
 use scheduler::{SamplingMode, SamplingWorker};
+use sessions::{SessionTracker, format_duration, format_unix_datetime};
 use slint::{ComponentHandle, Timer, TimerMode};
 use state::{AppEvent, AppState, Page};
+use std::collections::HashSet;
 use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime};
 use telemetry::{DeviceClass, DeviceStatus, ReadingStatus, SensorReading, TelemetrySnapshot, Unit};
@@ -357,9 +355,7 @@ fn main() -> Result<()> {
     ui.on_save_manual_spec(move |index_text, ram_text, vram_text| {
         let parsed_index = index_text.trim().parse::<usize>().ok();
         let mut runtime = manual_gaming.borrow_mut();
-        let status = match parsed_index
-            .and_then(|index| runtime.library.get(index).cloned())
-        {
+        let status = match parsed_index.and_then(|index| runtime.library.get(index).cloned()) {
             None => "Manual spec: game # not found in the list.".to_owned(),
             Some(game) => {
                 let spec = ManualSpec {
@@ -375,7 +371,10 @@ fn main() -> Result<()> {
                             warn!(%error, "could not persist manual game spec");
                         }
                     }
-                    format!("Manual spec saved for {} (used as a suggestion).", game.name)
+                    format!(
+                        "Manual spec saved for {} (used as a suggestion).",
+                        game.name
+                    )
                 }
             }
         };
@@ -435,17 +434,14 @@ fn main() -> Result<()> {
             drain_requirements(&mut runtime);
             // Traffic (15) + nuisance watching (18) run only while a
             // game is playing (15 R4 / 18 depends on 04 detection).
-            let active_game = runtime
-                .tracker
-                .active_key()
-                .and_then(|key| {
-                    runtime
-                        .library
-                        .games()
-                        .iter()
-                        .find(|game| game.key() == key)
-                        .cloned()
-                });
+            let active_game = runtime.tracker.active_key().and_then(|key| {
+                runtime
+                    .library
+                    .games()
+                    .iter()
+                    .find(|game| game.key() == key)
+                    .cloned()
+            });
             if let Some(game) = &active_game {
                 let counts = network_apps::connection_counts_by_pid();
                 let apps = network_apps::aggregate_traffic(&processes, &counts);
@@ -455,8 +451,7 @@ fn main() -> Result<()> {
                     game,
                     &processes,
                 );
-                let enabled_rules =
-                    gaming_mode::enabled_rule_keys(&runtime.nuisance_toggles);
+                let enabled_rules = gaming_mode::enabled_rule_keys(&runtime.nuisance_toggles);
                 let candidates = gaming_mode::find_candidates(
                     &processes,
                     &enabled_rules,
@@ -702,8 +697,7 @@ fn refresh_library_ui(ui: &MainWindow, runtime: &GamingRuntime, now: i64, status
         .map(|(app, ignored)| TrafficRow {
             key: app.key.clone().into(),
             name: app.name.clone().into(),
-            detail: format!("{} active connections (approx. traffic)", app.connections)
-                .into(),
+            detail: format!("{} active connections (approx. traffic)", app.connections).into(),
             ignored: *ignored,
         })
         .collect();
@@ -722,12 +716,14 @@ fn refresh_library_ui(ui: &MainWindow, runtime: &GamingRuntime, now: i64, status
                 .filter(|candidate| candidate.rule_key == rule.key)
                 .collect();
             let (candidate, detail) = if !enabled {
-                (false, "Off — this group is ignored in gaming mode".to_owned())
+                (
+                    false,
+                    "Off — this group is ignored in gaming mode".to_owned(),
+                )
             } else if matching.is_empty() {
                 (
                     false,
-                    "Watching — nothing over the CPU/thread threshold right now"
-                        .to_owned(),
+                    "Watching — nothing over the CPU/thread threshold right now".to_owned(),
                 )
             } else {
                 let first = matching[0];
@@ -746,8 +742,7 @@ fn refresh_library_ui(ui: &MainWindow, runtime: &GamingRuntime, now: i64, status
             };
             NuisanceRow {
                 idx: index as i32,
-                name: format!("{} ({})", rule.display_name, rule.process_names.join(", "))
-                    .into(),
+                name: format!("{} ({})", rule.display_name, rule.process_names.join(", ")).into(),
                 detail: detail.into(),
                 enabled,
                 candidate,
@@ -764,11 +759,8 @@ fn refresh_library_ui(ui: &MainWindow, runtime: &GamingRuntime, now: i64, status
 /// cache first, manual spec second, honest unknown otherwise. The
 /// hardware side comes from the latest telemetry snapshot.
 fn suggestion_text(runtime: &GamingRuntime, game: &GameEntry, index: usize) -> String {
-    match requirements::requirements_for_game(game, &runtime.req_cache, &runtime.manual_specs)
-    {
-        Some(requirements) => {
-            requirements::evaluate(&requirements, &runtime.hw_profile).line()
-        }
+    match requirements::requirements_for_game(game, &runtime.req_cache, &runtime.manual_specs) {
+        Some(requirements) => requirements::evaluate(&requirements, &runtime.hw_profile).line(),
         None => {
             if game.appid.is_some() {
                 "Suggestion: unknown — Steam requirements not cached yet (fetched once in the background when online)"
@@ -783,10 +775,8 @@ fn suggestion_text(runtime: &GamingRuntime, game: &GameEntry, index: usize) -> S
 /// Status line above the nuisance list (ticket 18, R3).
 fn gaming_status_text(runtime: &GamingRuntime) -> String {
     match runtime.tracker.active_session() {
-        None => {
-            "Gaming mode waits for a running game; nuisance watching starts with the session."
-                .to_owned()
-        }
+        None => "Gaming mode waits for a running game; nuisance watching starts with the session."
+            .to_owned(),
         Some(session) => {
             if runtime.gaming_auto_close {
                 format!(

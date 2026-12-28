@@ -41,10 +41,7 @@ pub fn aggregate_traffic(
 ) -> Vec<AppTraffic> {
     let mut by_key: HashMap<String, AppTraffic> = HashMap::new();
     for process in processes {
-        let count = connections_by_pid
-            .get(&process.pid)
-            .copied()
-            .unwrap_or(0);
+        let count = connections_by_pid.get(&process.pid).copied().unwrap_or(0);
         if count == 0 {
             continue;
         }
@@ -282,9 +279,7 @@ mod tests {
             exe_path: Some(PathBuf::from(
                 r"D:\Steam\steamapps\common\dota 2 beta\game\bin\win64\dota2.exe",
             )),
-            install_dir: Some(PathBuf::from(
-                r"D:\Steam\steamapps\common\dota 2 beta",
-            )),
+            install_dir: Some(PathBuf::from(r"D:\Steam\steamapps\common\dota 2 beta")),
             source: GameSource::Steam,
         }
     }
@@ -292,8 +287,16 @@ mod tests {
     #[test]
     fn aggregates_by_app_and_sorts_busiest_first() {
         let processes = vec![
-            proc(11, "Discord.exe", Some(r"C:\Users\x\AppData\Discord\Discord.exe")),
-            proc(12, "discord.exe", Some(r"C:\Users\x\AppData\Discord\Discord.exe")),
+            proc(
+                11,
+                "Discord.exe",
+                Some(r"C:\Users\x\AppData\Discord\Discord.exe"),
+            ),
+            proc(
+                12,
+                "discord.exe",
+                Some(r"C:\Users\x\AppData\Discord\Discord.exe"),
+            ),
             proc(13, "TeamSpeak3.exe", Some(r"C:\TS\TeamSpeak3.exe")),
             proc(14, "idle.exe", Some(r"C:\Idle\idle.exe")),
         ];
@@ -315,7 +318,11 @@ mod tests {
     fn visible_apps_exclude_game_and_ignored() {
         let game = game();
         let processes = vec![
-            proc(20, "dota2.exe", Some(r"D:\Steam\steamapps\common\dota 2 beta\game\bin\win64\dota2.exe")),
+            proc(
+                20,
+                "dota2.exe",
+                Some(r"D:\Steam\steamapps\common\dota 2 beta\game\bin\win64\dota2.exe"),
+            ),
             proc(21, "Discord.exe", Some(r"C:\Discord\Discord.exe")),
             proc(22, "TeamSpeak3.exe", Some(r"C:\TS\TeamSpeak3.exe")),
         ];
@@ -345,7 +352,11 @@ mod tests {
     fn ui_rows_flag_ignored_and_sort_them_last() {
         let game = game();
         let processes = vec![
-            proc(20, "dota2.exe", Some(r"D:\Steam\steamapps\common\dota 2 beta\game\bin\win64\dota2.exe")),
+            proc(
+                20,
+                "dota2.exe",
+                Some(r"D:\Steam\steamapps\common\dota 2 beta\game\bin\win64\dota2.exe"),
+            ),
             proc(21, "Discord.exe", Some(r"C:\Discord\Discord.exe")),
             proc(22, "TeamSpeak3.exe", Some(r"C:\TS\TeamSpeak3.exe")),
         ];
@@ -381,7 +392,11 @@ mod tests {
     fn game_process_keys_match_by_install_folder() {
         let game = game();
         let processes = vec![
-            proc(20, "dota2.exe", Some(r"D:\Steam\steamapps\common\dota 2 beta\game\bin\win64\dota2.exe")),
+            proc(
+                20,
+                "dota2.exe",
+                Some(r"D:\Steam\steamapps\common\dota 2 beta\game\bin\win64\dota2.exe"),
+            ),
             proc(21, "Discord.exe", Some(r"C:\Discord\Discord.exe")),
         ];
         let keys = game_process_keys(&processes, &game);
