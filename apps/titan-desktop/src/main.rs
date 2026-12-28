@@ -265,9 +265,9 @@ fn main() -> Result<()> {
         {
             let mut runtime = ignore_gaming.borrow_mut();
             if ignored {
-                runtime.ignored_network.insert(key.clone());
+                runtime.ignored_network.insert(key.to_string());
             } else {
-                runtime.ignored_network.remove(&key);
+                runtime.ignored_network.remove(key.as_str());
             }
             let mut persisted: Vec<String> = runtime.ignored_network.iter().cloned().collect();
             persisted.sort();

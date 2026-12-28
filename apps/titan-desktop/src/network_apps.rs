@@ -140,8 +140,8 @@ pub mod platform {
     use std::collections::HashMap;
 
     const AF_INET: u32 = 2;
-    const TCP_TABLE_OWNER_PID_ALL: u32 = 5;
-    const UDP_TABLE_OWNER_PID: u32 = 1;
+    const TCP_TABLE_OWNER_PID_ALL: i32 = 5;
+    const UDP_TABLE_OWNER_PID: i32 = 1;
     const ERROR_INSUFFICIENT_BUFFER: u32 = 122;
     /// MIB_TCP_STATE_ESTABLISHED.
     const TCP_STATE_ESTABLISHED: u32 = 5;

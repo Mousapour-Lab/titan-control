@@ -186,7 +186,7 @@ fn enumerate_process_samples() -> Vec<ProcessSample> {
         }
         let mut entry = std::mem::zeroed::<PROCESSENTRY32W>();
         entry.dwSize = std::mem::size_of::<PROCESSENTRY32W>() as u32;
-        if Process32First(snapshot, &mut entry) != 0 {
+        if Process32FirstW(snapshot, &mut entry) != 0 {
             loop {
                 let pid = entry.th32ProcessID;
                 let name = wide_to_string(&entry.szExeFile);
@@ -203,7 +203,7 @@ fn enumerate_process_samples() -> Vec<ProcessSample> {
                     },
                     cpu_time_100ns,
                 });
-                if Process32Next(snapshot, &mut entry) == 0 {
+                if Process32NextW(snapshot, &mut entry) == 0 {
                     break;
                 }
             }
