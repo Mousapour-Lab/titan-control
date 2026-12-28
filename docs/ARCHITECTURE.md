@@ -15,6 +15,8 @@ Slint UI (apps/titan-desktop/ui/main.slint)
 
 Rust bootstrap
   ├── config.rs → per-user TOML settings
+  ├── dns_bench.rs → read-only DNS benchmark worker and local report
+  ├── dns_ranking.rs → pure latency/jitter/loss scoring and ranking
   ├── scheduler.rs → one named sampling worker and bounded control channel
   ├── provider.rs → platform provider selection
   ├── providers/windows.rs → target-gated read-only Windows adapters
@@ -53,6 +55,36 @@ The Windows provider uses documented read-only APIs:
 - Local WMI queries for baseboard, BIOS, and physical disk identity/capacity. The app does not request disk serial numbers.
 
 CPU temperature/power, DIMM temperature, motherboard temperature/fan RPM, storage temperature, and VRAM temperature are explicitly unsupported unless a verified provider is added later. The dashboard currently selects the first GPU reading; multiple-GPU presentation is not implemented.
+
+## DNS benchmark (ticket 14)
+
+The Network page is backed by a read-only benchmark that starts at launch and
+can be re-run from the interface. Candidates are the DNS servers read from
+`Win32_NetworkAdapterConfiguration` through WMI (no elevation) followed by five
+public resolvers (Cloudflare, Google, Quad9, OpenDNS, AdGuard); duplicate IPv4
+endpoints are listed once. Only IPv4 endpoints are probed — IPv6 addresses are
+recorded for the later switching work.
+
+Each resolver receives six standard UDP A queries for `example.com` with an
+800 ms timeout. Timeouts, refused replies and malformed answers count as lost
+queries. `dns_ranking.rs` is pure (no sockets, no clock): mean RTT, jitter as
+the population standard deviation of the successful RTTs, loss percentage, the
+weighted score `mean + 2 × jitter + 5 × loss`, and the thresholds
+`mean ≤ 120 ms`, `jitter ≤ 30 ms`, `loss ≤ 5 %`. A resolver above any threshold
+is rejected; the rest are ranked by score with name tie-breaking.
+
+The run happens on a dedicated `dns-benchmark` thread whose priority is lowered
+with `SetThreadPriority(THREAD_PRIORITY_BELOW_NORMAL)` on Windows. A channel
+delivers the result to a Slint timer, so the UI thread never blocks. The report
+is written atomically to `dns-benchmark.toml` next to `settings.toml` (TOML,
+schema version 1) and reloaded at startup. Nothing in this path writes DNS
+settings or requires administrator rights; automatic switching remains ticket
+17 and is not implemented.
+
+Limitations: the measurement is a single-machine sample without ICMP or TCP
+fallback, system discovery is Windows-only (other platforms read
+`/etc/resolv.conf` for development), and no target-PC run has yet compared the
+numbers with an independent tool.
 
 ## Configuration and logging
 
