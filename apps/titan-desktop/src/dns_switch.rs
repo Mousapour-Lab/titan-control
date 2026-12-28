@@ -66,17 +66,49 @@ pub enum Decision {
 
 /// True when the sample breaks any limit. A missing reply is bad.
 pub fn is_degraded(health: &Health, limits: &Limits) -> bool {
-    todo!("ticket 17: is_degraded({health:?}, {limits:?})")
+    let ping_bad = match health.ping_ms {
+        None => true,
+        Some(ping) => ping > limits.max_ping_ms,
+    };
+    ping_bad || health.jitter_ms > limits.max_jitter_ms || health.loss_pct > limits.max_loss_pct
 }
 
 /// Update `state` with this sample and decide whether to switch resolver.
 pub fn decide(state: &mut State, policy: &Policy, limits: &Limits, input: &Input) -> Decision {
-    todo!("ticket 17: decide(...) at {}", input.now_ms)
+    if !policy.enabled {
+        state.consecutive_bad = 0;
+        return Decision::Stay;
+    }
+    if !is_degraded(&input.health, limits) {
+        state.consecutive_bad = 0;
+        return Decision::Stay;
+    }
+    state.consecutive_bad = state.consecutive_bad.saturating_add(1);
+    if input.now_ms < state.cooldown_until_ms || state.consecutive_bad < policy.bad_samples_required {
+        return Decision::Stay;
+    }
+    let best = input
+        .candidates
+        .iter()
+        .filter(|candidate| candidate.name != input.current)
+        .min_by(|a, b| a.score.total_cmp(&b.score));
+    match best {
+        Some(candidate) if input.current_score - candidate.score >= policy.min_score_gain => {
+            state.consecutive_bad = 0;
+            state.cooldown_until_ms = input.now_ms + policy.cooldown_ms;
+            Decision::Switch(candidate.name.clone())
+        }
+        _ => Decision::Stay,
+    }
 }
 
 /// Resolver to restore after the game ends. `None` when nothing to restore.
 pub fn restore_target(original: &str, current: &str, game_running: bool) -> Option<String> {
-    todo!("ticket 17: restore_target({original}, {current}, {game_running})")
+    if game_running || original == current {
+        None
+    } else {
+        Some(original.to_owned())
+    }
 }
 
 #[cfg(test)]
