@@ -362,7 +362,10 @@ pub fn verdict_model(required: Option<&str>, detected: Option<&str>) -> Verdict 
 /// Vendor family of a model string, used to keep number comparisons
 /// meaningful.
 fn vendor_family(text: &str) -> Option<&'static str> {
-    if text.contains("nvidia") || text.contains("geforce") || text.contains("gtx") || text.contains("rtx")
+    if text.contains("nvidia")
+        || text.contains("geforce")
+        || text.contains("gtx")
+        || text.contains("rtx")
     {
         Some("nvidia")
     } else if text.contains("amd") || text.contains("radeon") || text.contains(" rx ") {
