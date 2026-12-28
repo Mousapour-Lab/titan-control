@@ -1,8 +1,12 @@
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 
 mod config;
+#[allow(dead_code)]
+mod fan;
 mod provider;
 mod providers;
+#[allow(dead_code)]
+mod rgb;
 mod scheduler;
 mod state;
 mod telemetry;

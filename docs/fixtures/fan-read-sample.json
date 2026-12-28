@@ -1,0 +1,27 @@
+{
+  "fixture_version": 1,
+  "mode": "read_only",
+  "note": "Synthetic read-only sample readings for two motherboard Super I/O archetypes (Ticket 09 spike). No write operations.",
+  "samples": [
+    {
+      "motherboard_archetype": "Nuvoton NCT6798D (e.g. ATX Z-series)",
+      "bus": "ISA/LPC 0x2E/0x2F",
+      "fans": [
+        { "sensor_id": "nct6798d.fan1", "name": "CPU AIO Fan 1", "rpm": 1150, "source": "SuperIO:NCT6798D", "role": "cpu_aio" },
+        { "sensor_id": "nct6798d.fan2", "name": "CPU AIO Fan 2", "rpm": 1140, "source": "SuperIO:NCT6798D", "role": "cpu_aio" },
+        { "sensor_id": "nct6798d.fan3", "name": "CPU AIO Fan 3", "rpm": 1165, "source": "SuperIO:NCT6798D", "role": "cpu_aio" },
+        { "sensor_id": "nct6798d.fan4", "name": "Case Front Fan", "rpm": 820, "source": "SuperIO:NCT6798D", "role": "case" },
+        { "sensor_id": "nct6798d.fan5", "name": "Case Rear Fan", "rpm": 0, "source": "SuperIO:NCT6798D", "role": "case" }
+      ]
+    },
+    {
+      "motherboard_archetype": "ITE IT8688E (e.g. ATX B-series)",
+      "bus": "ISA/LPC 0x2E/0x2F",
+      "fans": [
+        { "sensor_id": "it8688e.fan1", "name": "CPU Fan", "rpm": 1320, "source": "SuperIO:IT8688E", "role": "cpu_aio" },
+        { "sensor_id": "it8688e.fan2", "name": "Chassis Fan 1", "rpm": 910, "source": "SuperIO:IT8688E", "role": "case" },
+        { "sensor_id": "it8688e.fan3", "name": "Chassis Fan 2", "rpm": 99999, "source": "SuperIO:IT8688E", "role": "case" }
+      ]
+    }
+  ]
+}
