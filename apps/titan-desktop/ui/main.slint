@@ -11,6 +11,14 @@
 //   * Rust owns data and persistence; this file only renders and emits
 //     callbacks (navigate, apply-theme, set-startup, set-start-minimized).
 
+import { LineEdit } from "std-widgets.slint";
+
+export struct GameEntry {
+    name: string,
+    source: string,
+    detail: string,
+}
+
 export global ThemeTokens {
     // 0 = Vice City (default) · 1 = Cyberpunk · 2 = Tactical
     in-out property <int> theme-id: 0;
@@ -405,6 +413,36 @@ component ActionButton inherits Rectangle {
         color: root.active ? ThemeTokens.on-accent : ThemeTokens.text-faint;
         font-size: 13px;
         font-weight: 600;
+    }
+
+    TouchArea {
+        enabled: root.active;
+        clicked => { root.clicked(); }
+    }
+}
+
+component SmallButton inherits Rectangle {
+    in property <string> label;
+    in property <bool> active: true;
+    callback clicked;
+
+    width: 118px;
+    height: 30px;
+    border-radius: ThemeTokens.radius-sm;
+    background: root.active ? ThemeTokens.accent : ThemeTokens.card-hover;
+    border-width: 1px;
+    border-color: root.active ? ThemeTokens.accent : ThemeTokens.border;
+
+    Text {
+        width: parent.width;
+        height: parent.height;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+        text: root.label;
+        color: root.active ? ThemeTokens.on-accent : ThemeTokens.text-faint;
+        font-size: 12px;
+        font-weight: 600;
+        overflow: elide;
     }
 
     TouchArea {
@@ -903,6 +941,12 @@ component HardwarePage inherits Rectangle {
 }
 
 component GamingPage inherits Rectangle {
+    in property <[GameEntry]> games;
+    in property <string> gaming-status;
+    callback launch-game(int);
+    callback rescan-games();
+    callback add-game-folder(string);
+
     VerticalLayout {
         x: ThemeTokens.sp-xl;
         y: ThemeTokens.sp-md;
@@ -912,35 +956,99 @@ component GamingPage inherits Rectangle {
 
         FeatureHero {
             title: "Gaming";
-            description: "Detect running games, build a library and track sessions — planned for a later milestone. TITAN does not stop, suspend or modify unrelated processes.";
-            badge-text: "PLANNED";
-            badge-kind: 0;
+            description: "Games found on this PC are listed below. Launching runs a Steam game through steam://rungameid/<appid> or a standalone executable directly, with its install folder as the working directory.";
+            badge-text: "LOCAL LIBRARY";
+            badge-kind: 1;
         }
 
-        EmptyState {
+        HorizontalLayout {
+            spacing: ThemeTokens.sp-sm;
+            alignment: center;
+
+            SmallButton {
+                label: "Rescan library";
+                clicked => { root.rescan-games(); }
+            }
+
+            folder-edit := LineEdit {
+                placeholder-text: "Folder containing games, e.g. D:\\Games";
+                horizontal-stretch: 1;
+            }
+
+            SmallButton {
+                label: "Add folder";
+                clicked => { root.add-game-folder(folder-edit.text); }
+            }
+        }
+
+        Text {
+            text: root.gaming-status;
+            color: ThemeTokens.text-secondary;
+            font-size: 12px;
+            wrap: word-wrap;
+            overflow: clip;
+        }
+
+        if root.games.length == 0: EmptyState {
             glyph: "GM";
-            title: "No game has been detected";
-            message: "Game detection is not implemented in this build, so the library is intentionally empty. No process list is inspected today.";
-            badge-text: "DETECTION NOT IMPLEMENTED";
+            title: "No games found yet";
+            message: "Rescan the library, or add a folder that contains games. Sources: the Steam library, Windows game registrations, the Start menu and your folders.";
+            badge-text: "LIBRARY EMPTY";
         }
 
-        CapabilityRow {
-            name: "Game detection";
-            detail: "Verified window/process detection method still to be integrated and validated";
-            badge-text: "Planned";
-            badge-kind: 0;
+        if root.games.length > 0: Flickable {
+            preferred-height: 310px;
+            viewport-height: games-list.preferred-height;
+
+            VerticalLayout games-list {
+                spacing: ThemeTokens.sp-xs;
+                width: parent.width;
+
+                for a-game[index] in root.games: Surface {
+                    preferred-height: 62px;
+                    border-radius: ThemeTokens.radius-sm;
+
+                    HorizontalLayout {
+                        x: ThemeTokens.sp-md;
+                        width: parent.width - 32px;
+                        height: parent.height;
+                        spacing: ThemeTokens.sp-md;
+                        alignment: center;
+
+                        VerticalLayout {
+                            vertical-stretch: 1;
+                            spacing: 2px;
+
+                            Text {
+                                text: a-game.name;
+                                color: ThemeTokens.text;
+                                font-size: 14px;
+                                font-weight: 600;
+                                overflow: elide;
+                            }
+
+                            Text {
+                                text: a-game.source + " · " + a-game.detail;
+                                color: ThemeTokens.text-muted;
+                                font-size: 11px;
+                                overflow: elide;
+                            }
+                        }
+
+                        SmallButton {
+                            label: "Launch";
+                            clicked => { root.launch-game(index); }
+                        }
+                    }
+                }
+            }
         }
-        CapabilityRow {
-            name: "Game library & profiles";
-            detail: "Per-game profiles require detection and a local store first";
-            badge-text: "Not implemented";
-            badge-kind: 2;
-        }
-        CapabilityRow {
-            name: "Playtime & sessions";
-            detail: "Requires detection plus persistent history (SQLite roadmap)";
-            badge-text: "Not implemented";
-            badge-kind: 2;
+
+        Text {
+            text: "The scan result is cached locally and re-used until you rescan. Entries from the registry and common folders are heuristic-filtered; everything in a folder you add is listed.";
+            color: ThemeTokens.text-faint;
+            font-size: 11px;
+            wrap: word-wrap;
         }
 
         Rectangle { vertical-stretch: 1; }
@@ -1586,11 +1694,16 @@ export component MainWindow inherits Window {
     in-out property <string> language-value: "en";
     in-out property <bool> startup-enabled: false;
     in-out property <bool> start-minimized-enabled: false;
+    in-out property <[GameEntry]> games;
+    in-out property <string> gaming-status: "Library not scanned yet — open this page or press Rescan.";
 
     callback navigate(int);
     callback apply-theme(int);
     callback set-startup(bool);
     callback set-start-minimized(bool);
+    callback launch-game(int);
+    callback rescan-games();
+    callback add-game-folder(string);
 
     Rectangle {
         width: parent.width;
@@ -1900,6 +2013,11 @@ export component MainWindow inherits Window {
                         width: parent.width;
                         height: parent.height;
                         visible: root.active-page == 2;
+                        games: root.games;
+                        gaming-status: root.gaming-status;
+                        launch-game(index) => { root.launch-game(index); }
+                        rescan-games() => { root.rescan-games(); }
+                        add-game-folder(folder) => { root.add-game-folder(folder); }
                     }
 
                     PerformancePage {

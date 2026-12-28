@@ -46,6 +46,12 @@ impl Page {
         }
     }
 
+    /// True for pages that still show only the reserved/planned surface.
+    /// Gaming stopped being a placeholder with the game library (ticket 03).
+    pub const fn is_placeholder(self) -> bool {
+        !matches!(self, Self::Gaming)
+    }
+
     pub const fn from_id(id: i32) -> Option<Self> {
         match id {
             0 => Some(Self::Overview),
@@ -135,6 +141,14 @@ mod tests {
     fn invalid_page_ids_are_rejected() {
         assert_eq!(Page::from_id(-1), None);
         assert_eq!(Page::from_id(11), None);
+    }
+
+    #[test]
+    fn gaming_page_is_no_longer_a_placeholder() {
+        // Ticket 03 TDD: Page::Gaming shows the real scanned library.
+        assert!(!Page::Gaming.is_placeholder());
+        assert!(Page::Overview.is_placeholder());
+        assert!(Page::Recording.is_placeholder());
     }
 
     #[test]

@@ -1,6 +1,8 @@
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 
 mod config;
+mod game_library;
+mod platform;
 mod provider;
 mod providers;
 mod scheduler;
@@ -10,9 +12,14 @@ mod theme;
 
 use anyhow::{Context, Result};
 use config::AppConfig;
+use game_library::{
+    Game, LibrarySnapshot, ScanRoots, common_game_folders, launch_plan, scan_library,
+    start_menu_dirs, steam_library_paths,
+};
 use scheduler::{SamplingMode, SamplingWorker};
-use slint::{ComponentHandle, Timer, TimerMode};
+use slint::{ComponentHandle, ModelRc, Timer, TimerMode, VecModel};
 use state::{AppEvent, AppState, Page};
+use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime};
 use telemetry::{DeviceClass, DeviceStatus, ReadingStatus, SensorReading, TelemetrySnapshot, Unit};
@@ -43,6 +50,27 @@ fn main() -> Result<()> {
     }
     let config_path = AppConfig::default_path().context("could not determine config path")?;
 
+    // Game library (ticket 03): reuse the persisted scan cache from the last
+    // run instead of rescanning on every start (R6). The first visit to the
+    // Gaming page scans when no cache exists; Rescan always rescans.
+    let library_cache_path = AppConfig::default_directory()
+        .unwrap_or_else(|_| {
+            config_path
+                .parent()
+                .map(std::path::Path::to_path_buf)
+                .unwrap_or_default()
+        })
+        .join("game-library.json");
+    let cached_library = LibrarySnapshot::load_from(&library_cache_path);
+    let gaming_shared = std::rc::Rc::new(std::cell::RefCell::new(GamingShared {
+        games: cached_library
+            .as_ref()
+            .map(|snapshot| snapshot.games.clone())
+            .unwrap_or_default(),
+        cache_path: library_cache_path.clone(),
+        scanned: cached_library.is_some(),
+    }));
+
     let ui = MainWindow::new().context("failed to create Slint window")?;
     ui.set_module_notice("Read-only discovery is active where a platform provider is available; target-PC validation is pending.".into());
     // Apply the persisted theme before the first frame (restart persistence).
@@ -52,11 +80,31 @@ fn main() -> Result<()> {
     ui.set_startup_enabled(config.launch_at_startup);
     ui.set_start_minimized_enabled(config.start_minimized);
     ui.set_telemetry_state("Waiting".into());
+    {
+        let shared = gaming_shared.borrow();
+        apply_games_to_ui(&ui, &shared.games);
+        if shared.scanned {
+            ui.set_gaming_status(
+                format!(
+                    "Loaded {} cached game(s) from the last scan — Rescan searches this PC again.",
+                    shared.games.len()
+                )
+                .into(),
+            );
+        } else {
+            ui.set_gaming_status(
+                "No scan cache yet — opening Gaming scans Steam, Windows game registrations, the Start menu and your folders."
+                    .into(),
+            );
+        }
+    }
     let ui_weak = ui.as_weak();
     // Shared between the navigation and theme callbacks (single GUI thread).
     let state = std::rc::Rc::new(std::cell::RefCell::new(AppState::default()));
     state.borrow_mut().seed_theme(initial_theme);
     let navigate_state = std::rc::Rc::clone(&state);
+    let navigate_gaming = std::rc::Rc::clone(&gaming_shared);
+    let navigate_gaming_config = config.clone();
     ui.on_navigate(move |page_id| {
         let Some(page) = Page::from_id(page_id) else {
             warn!(page_id, "ignored invalid navigation request");
@@ -69,11 +117,22 @@ fn main() -> Result<()> {
             state.current_page()
         };
         info!(page = current_page.title(), "navigation changed");
+        // First Gaming visit without a cache: scan once, then rely on the
+        // in-memory/persisted cache (R6) until the user presses Rescan.
+        let mut gaming_status: Option<String> = None;
+        if current_page == Page::Gaming && !navigate_gaming.borrow().scanned {
+            let mut shared = navigate_gaming.borrow_mut();
+            gaming_status = Some(scan_and_cache(&mut shared, &navigate_gaming_config));
+        }
         if let Some(ui) = ui_weak.upgrade() {
             ui.set_active_page(current_page.id());
             ui.set_active_page_title(current_page.title().into());
             ui.set_active_page_subtitle(page_subtitle(current_page).into());
             ui.set_module_notice(module_notice(current_page).into());
+            if let Some(status) = gaming_status {
+                apply_games_to_ui(&ui, &navigate_gaming.borrow().games);
+                ui.set_gaming_status(status.into());
+            }
         } else {
             warn!("window closed before navigation update");
         }
@@ -129,6 +188,92 @@ fn main() -> Result<()> {
             ui.set_start_minimized_enabled(enabled);
         }
     });
+    // Game library callbacks (ticket 03): rescan, add a user folder, launch.
+    let ui_weak = ui.as_weak();
+    let rescan_gaming = std::rc::Rc::clone(&gaming_shared);
+    let rescan_config = config.clone();
+    ui.on_rescan_games(move || {
+        let status = {
+            let mut shared = rescan_gaming.borrow_mut();
+            scan_and_cache(&mut shared, &rescan_config)
+        };
+        if let Some(ui) = ui_weak.upgrade() {
+            apply_games_to_ui(&ui, &rescan_gaming.borrow().games);
+            ui.set_gaming_status(status.into());
+        }
+    });
+
+    let ui_weak = ui.as_weak();
+    let folder_gaming = std::rc::Rc::clone(&gaming_shared);
+    let mut folder_config = config.clone();
+    let folder_config_path = config_path.clone();
+    ui.on_add_game_folder(move |folder| {
+        let folder = folder.trim().to_owned();
+        let mut should_scan = false;
+        let status = if folder.is_empty() {
+            "Type a folder path first (for example D:\\Games).".to_owned()
+        } else {
+            let normalized = game_library::normalize_path_str(&folder);
+            let already_added = folder_config
+                .game_folders
+                .iter()
+                .any(|existing| game_library::normalize_path_str(existing) == normalized);
+            if already_added {
+                format!("Folder already in the library scan list: {folder}")
+            } else {
+                folder_config.game_folders.push(folder.clone());
+                should_scan = true;
+                if let Err(error) = folder_config.save_to(&folder_config_path) {
+                    warn!(%error, folder, "game folder could not be persisted");
+                    format!("Folder added for this session but could not be saved: {folder}")
+                } else {
+                    format!("Added folder {folder} — rescanning.")
+                }
+            }
+        };
+        let status = if should_scan {
+            let mut shared = folder_gaming.borrow_mut();
+            let scan_status = scan_and_cache(&mut shared, &folder_config);
+            format!("{status} {scan_status}")
+        } else {
+            status
+        };
+        if let Some(ui) = ui_weak.upgrade() {
+            apply_games_to_ui(&ui, &folder_gaming.borrow().games);
+            ui.set_gaming_status(status.into());
+        }
+    });
+
+    let ui_weak = ui.as_weak();
+    let launch_gaming = std::rc::Rc::clone(&gaming_shared);
+    ui.on_launch_game(move |index| {
+        let game = launch_gaming
+            .borrow()
+            .games
+            .get(index as usize)
+            .cloned();
+        let Some(game) = game else {
+            warn!(index, "launch requested for a missing library entry");
+            return;
+        };
+        let status = match launch_plan(&game) {
+            Some(plan) => match platform::execute_launch(&plan) {
+                Ok(()) => {
+                    info!(game = %game.name, "game launch requested");
+                    format!("Launching {} …", game.name)
+                }
+                Err(error) => {
+                    warn!(game = %game.name, %error, "game launch failed");
+                    format!("Could not launch {}: {error}", game.name)
+                }
+            },
+            None => format!("{} has no launchable target (no Steam appid or executable).", game.name),
+        };
+        if let Some(ui) = ui_weak.upgrade() {
+            ui.set_gaming_status(status.into());
+        }
+    });
+
     // `config` itself is consumed by the clones above.
     let _ = &mut config;
 
@@ -280,13 +425,68 @@ fn install_panic_hook(log_path: std::path::PathBuf) {
     }));
 }
 
+/// Shared game-library state for the GUI thread (ticket 03).
+struct GamingShared {
+    games: Vec<Game>,
+    cache_path: PathBuf,
+    scanned: bool,
+}
+
+fn run_library_scan(config: &AppConfig) -> Vec<Game> {
+    let steam_libraries = platform::steam_root()
+        .map(|root| steam_library_paths(&root))
+        .unwrap_or_default();
+    let roots = ScanRoots {
+        steam_libraries,
+        start_menu_dirs: start_menu_dirs(),
+        user_folders: config
+            .game_folders
+            .iter()
+            .filter(|folder| !folder.trim().is_empty())
+            .map(PathBuf::from)
+            .collect(),
+        common_folders: common_game_folders(),
+        uninstall_entries: platform::uninstall_entries(),
+    };
+    scan_library(&roots)
+}
+
+/// Runs a full scan, updates the in-memory cache and persists it so the next
+/// start does not rescan (R6). Returns the status line for the Gaming page.
+fn scan_and_cache(shared: &mut GamingShared, config: &AppConfig) -> String {
+    let games = run_library_scan(config);
+    let count = games.len();
+    shared.games = games;
+    shared.scanned = true;
+    let snapshot = LibrarySnapshot::new(shared.games.clone());
+    if let Err(error) = snapshot.save_to(&shared.cache_path) {
+        warn!(%error, "game library cache could not be saved");
+    }
+    info!(games = count, "game library scan finished");
+    format!("Found {count} game(s). The result is cached; press Rescan to search again.")
+}
+
+fn apply_games_to_ui(ui: &MainWindow, games: &[Game]) {
+    let entries: Vec<GameEntry> = games
+        .iter()
+        .map(|game| GameEntry {
+            name: game.name.clone().into(),
+            source: game.source.label().into(),
+            detail: game.detail().into(),
+        })
+        .collect();
+    ui.set_games(ModelRc::new(VecModel::from(entries)));
+}
+
 fn page_subtitle(page: Page) -> &'static str {
     match page {
         Page::Overview => {
             "Live system snapshot from the read-only provider — nothing here is simulated."
         }
         Page::Hardware => "Discovered devices and provider-reported sensor readings.",
-        Page::Gaming => "Game detection and library are planned; no process is touched today.",
+        Page::Gaming => {
+            "Installed games found on this PC — launch them or add your own folders."
+        }
         Page::Performance => {
             "Frame-time analysis is planned; unsupported metrics stay unsupported."
         }
@@ -365,6 +565,9 @@ fn module_notice(page: Page) -> &'static str {
     match page {
         Page::Overview | Page::Hardware => {
             "Read-only provider data is provisional until compared with independent tools on the target PC."
+        }
+        Page::Gaming => {
+            "The library is scanned and cached locally. Launching starts the game through Steam or its own executable — TITAN never modifies a running game."
         }
         _ => {
             "This section is reserved for a later milestone; read-only hardware sampling remains active."

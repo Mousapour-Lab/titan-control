@@ -16,6 +16,9 @@ pub struct AppConfig {
     /// Missing key (legacy files) and unknown values fall back to the safe
     /// default in [`AppConfig::load_from`] instead of failing to start.
     pub theme: String,
+    /// Folders the user pointed the game library at (ticket 03). Every
+    /// executable found under them is listed; missing key means none.
+    pub game_folders: Vec<String>,
 }
 
 impl Default for AppConfig {
@@ -25,6 +28,7 @@ impl Default for AppConfig {
             start_minimized: false,
             launch_at_startup: false,
             theme: ThemeId::default().as_str().to_owned(),
+            game_folders: Vec::new(),
         }
     }
 }
@@ -147,6 +151,7 @@ mod tests {
             start_minimized: true,
             launch_at_startup: false,
             theme: "tactical".to_owned(),
+            game_folders: vec![r"D:\Games".to_owned()],
         };
         config.save_to(&path).expect("config should save");
         assert_eq!(
@@ -193,6 +198,18 @@ mod tests {
         let config = AppConfig::load_from(&path).expect("unknown theme should fall back");
         assert_eq!(config.theme_id(), ThemeId::default());
         assert_eq!(config.theme, ThemeId::default().as_str());
+        let _ = fs::remove_dir_all(path.parent().expect("test path parent"));
+    }
+
+    #[test]
+    fn legacy_config_without_game_folders_loads_with_none() {
+        let path = unique_test_path();
+        fs::create_dir_all(path.parent().expect("test path parent"))
+            .expect("create test directory");
+        fs::write(&path, "language = \"en\"\ntheme = \"vice-city\"\n")
+            .expect("write legacy config");
+        let config = AppConfig::load_from(&path).expect("legacy config should load");
+        assert!(config.game_folders.is_empty());
         let _ = fs::remove_dir_all(path.parent().expect("test path parent"));
     }
 
