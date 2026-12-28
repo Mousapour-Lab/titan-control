@@ -17,7 +17,6 @@ use crate::{
 };
 use serde::{Deserialize, Serialize};
 use std::{collections::BTreeMap, path::PathBuf};
-use tracing::warn;
 
 pub const REQ_CACHE_FILE_NAME: &str = "steam-requirements.toml";
 pub const MANUAL_SPECS_FILE_NAME: &str = "manual-game-specs.toml";
@@ -619,7 +618,7 @@ pub fn recommend(hw: &HardwareProfile, requirements: &RequirementSet) -> (Verdic
         .collect();
     if !below.is_empty() {
         return (
-            Verdict::Rough,
+            Verdict::ProbablyRough,
             format!("below the minimum on: {}", below.join(", ")),
         );
     }
@@ -630,7 +629,7 @@ pub fn recommend(hw: &HardwareProfile, requirements: &RequirementSet) -> (Verdic
         .collect();
     if !minimum_only.is_empty() {
         return (
-            Verdict::Rough,
+            Verdict::ProbablyRough,
             format!(
                 "meets the minimum, but not the recommended level, on: {}",
                 minimum_only.join(", ")
@@ -638,7 +637,7 @@ pub fn recommend(hw: &HardwareProfile, requirements: &RequirementSet) -> (Verdic
         );
     }
     (
-        Verdict::Smooth,
+        Verdict::ProbablySmooth,
         "meets or exceeds the recommended level on every checked part".to_owned(),
     )
 }
@@ -816,7 +815,7 @@ mod windows {
     use windows_sys::Win32::{
         Foundation::{GetLastError, HANDLE},
         Networking::WinHttp::{
-            HINTERNET, WinHttpCloseHandle, WinHttpConnect, WinHttpOpen, WinHttpOpenRequest,
+            WinHttpCloseHandle, WinHttpConnect, WinHttpOpen, WinHttpOpenRequest,
             WinHttpQueryDataAvailable, WinHttpQueryHeaders, WinHttpReadData,
             WinHttpReceiveResponse, WinHttpSendRequest, WinHttpSetTimeouts,
         },
@@ -827,7 +826,10 @@ mod windows {
     const WINHTTP_QUERY_STATUS_CODE: u32 = 19;
     const WINHTTP_QUERY_FLAG_NUMBER: u32 = 0x2000_0000;
 
-    struct InternetHandle(HINTERNET);
+    /// `HINTERNET`; windows-sys does not re-export the alias here.
+    type HInternet = *mut std::ffi::c_void;
+
+    struct InternetHandle(HInternet);
 
     impl Drop for InternetHandle {
         fn drop(&mut self) {
