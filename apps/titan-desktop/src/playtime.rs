@@ -70,9 +70,16 @@ pub enum ObserveOutcome {
     Unchanged,
     /// The same game is still running; last-seen was refreshed.
     Heartbeat,
-    Started { game_id: String },
-    Ended { game_id: String },
-    Switched { from: String, to: String },
+    Started {
+        game_id: String,
+    },
+    Ended {
+        game_id: String,
+    },
+    Switched {
+        from: String,
+        to: String,
+    },
 }
 
 #[derive(Debug, Default)]
@@ -91,10 +98,7 @@ impl SessionTracker {
         let data = sessions_path()
             .and_then(|path| crate::store::load_toml::<SessionStoreData>(&path))
             .unwrap_or_default();
-        let open_index = data
-            .sessions
-            .iter()
-            .rposition(|session| session.is_open());
+        let open_index = data.sessions.iter().rposition(|session| session.is_open());
         Self {
             sessions: data.sessions,
             open_index,
@@ -272,7 +276,9 @@ pub fn match_running_game<'a>(
 
     // Pass 1: exact normalized exe path.
     for game in library {
-        let Some(exe_path) = &game.exe_path else { continue };
+        let Some(exe_path) = &game.exe_path else {
+            continue;
+        };
         let wanted = normalize_path_key(exe_path);
         if wanted.is_empty() {
             continue;
@@ -483,8 +489,8 @@ mod tests {
         ];
         // Indie matches exactly (pass 1) even though CS2's exe name also
         // appears (pass 2 would find CS2 first).
-        let matched = match_running_game(&processes, &library, "titan-desktop.exe")
-            .expect("a game matches");
+        let matched =
+            match_running_game(&processes, &library, "titan-desktop.exe").expect("a game matches");
         assert_eq!(matched.id, "exe:e:/games/indie/indie.exe");
     }
 
@@ -499,17 +505,14 @@ mod tests {
         // Known exe name, unknown path (protected process).
         let by_name = vec![process(50, "CS2.EXE", None)];
         assert_eq!(
-            match_running_game(&by_name, &library, "titan-desktop.exe")
-                .map(|g| g.appid),
+            match_running_game(&by_name, &library, "titan-desktop.exe").map(|g| g.appid),
             Some(Some(730))
         );
         // Unknown exe name but inside the install directory.
         let by_dir = vec![process(
             51,
             "gameoverlayui64.exe",
-            Some(
-                r"C:\Steam\steamapps\common\Counter-Strike Global Offensive\gameoverlayui64.exe",
-            ),
+            Some(r"C:\Steam\steamapps\common\Counter-Strike Global Offensive\gameoverlayui64.exe"),
         )];
         assert_eq!(
             match_running_game(&by_dir, &library, "titan-desktop.exe").map(|g| g.appid),
@@ -527,7 +530,11 @@ mod tests {
             "Folder",
         )];
         let processes = vec![
-            process(4, "titan-desktop.exe", Some(r"E:\Games\Indie\titan-desktop.exe")),
+            process(
+                4,
+                "titan-desktop.exe",
+                Some(r"E:\Games\Indie\titan-desktop.exe"),
+            ),
             process(0, "indie.exe", Some(r"E:\Games\Indie\indie.exe")),
         ];
         assert!(match_running_game(&processes, &library, "titan-desktop.exe").is_none());
@@ -546,8 +553,7 @@ mod tests {
         tracker.observe(460, Some(("steam:730", "CS2")));
         tracker.save_to(&path).expect("sessions save");
 
-        let loaded: SessionStoreData =
-            crate::store::load_toml(&path).expect("sessions load");
+        let loaded: SessionStoreData = crate::store::load_toml(&path).expect("sessions load");
         assert_eq!(loaded.sessions.len(), 1);
         assert_eq!(loaded.sessions[0].ended_at, None);
         assert_eq!(loaded.sessions[0].last_seen_at, 460);

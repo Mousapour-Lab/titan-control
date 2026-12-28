@@ -71,8 +71,8 @@ mod windows {
                 TH32CS_SNAPPROCESS,
             },
             Threading::{
-                GetProcessTimes, OpenProcess, QueryFullProcessImageNameW, TerminateProcess,
-                PROCESS_QUERY_INFORMATION, PROCESS_TERMINATE,
+                GetProcessTimes, OpenProcess, PROCESS_QUERY_INFORMATION, PROCESS_TERMINATE,
+                QueryFullProcessImageNameW, TerminateProcess,
             },
         },
     };
@@ -154,15 +154,8 @@ mod windows {
         let mut kernel = FILETIME::default();
         let mut user = FILETIME::default();
         // SAFETY: all out-pointers reference writable FILETIME values.
-        let ok = unsafe {
-            GetProcessTimes(
-                handle,
-                &mut creation,
-                &mut exit,
-                &mut kernel,
-                &mut user,
-            )
-        };
+        let ok =
+            unsafe { GetProcessTimes(handle, &mut creation, &mut exit, &mut kernel, &mut user) };
         // SAFETY: handle from OpenProcess above.
         unsafe {
             CloseHandle(handle);
@@ -208,8 +201,10 @@ mod tests {
             processes.iter().any(|p| p.pid == std::process::id()),
             "the ToolHelp snapshot should contain TITAN itself"
         );
-        assert!(processes
-            .iter()
-            .all(|p| p.exe_name.ends_with(".exe") && !p.exe_name.contains('\\')));
+        assert!(
+            processes
+                .iter()
+                .all(|p| p.exe_name.ends_with(".exe") && !p.exe_name.contains('\\'))
+        );
     }
 }

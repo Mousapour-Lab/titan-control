@@ -139,9 +139,7 @@ fn main() -> Result<()> {
     // Game library (ticket 03): show the cached scan immediately and
     // only rescan in a background thread when the cache is missing or
     // stale, or when the user presses Refresh (R6).
-    let tracker_state = std::rc::Rc::new(std::cell::RefCell::new(
-        playtime::SessionTracker::load(),
-    ));
+    let tracker_state = std::rc::Rc::new(std::cell::RefCell::new(playtime::SessionTracker::load()));
     let recovered_sessions = tracker_state.borrow_mut().recover_open_sessions();
     if recovered_sessions {
         if let Err(error) = tracker_state.borrow().save() {
